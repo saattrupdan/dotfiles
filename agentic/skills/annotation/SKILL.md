@@ -1,13 +1,21 @@
 ---
 name: annotation
 description: >-
-  Build task-specific, keyboard-first HTML annotation interfaces for reviewing
-  examples, editing labels, comparing model predictions and autosaving decisions.
-  Use when creating or updating an annotation or dataset review page.
-last-updated: 2026-10-16
+  Build keyboard-first HTML interfaces for actual dataset annotation, label/model
+  review and durable review decisions. Use when creating or updating real
+  annotation/review workflows, including synthetic datasets being genuinely
+  annotated. Disposable mockups with invented examples and no decisions to retain
+  use prototype instead.
+last-updated: 2026-11-29
 ---
 
 # Annotation interfaces
+
+Disposable mockups with only invented examples and no durable decisions use
+`prototype`, without this skill's autosave workflow. Actual annotation or dataset/model
+review uses this skill even when called a prototype or when the dataset is synthetic.
+All data-access, privacy, provenance, validation, and persistence safeguards below
+still apply to that work; prototype status does not waive them.
 
 Create a **standalone, keyboard-first HTML file** for the specific annotation job. Build
 it directly under `/tmp`, not in a repository. Use stable example IDs as annotation keys

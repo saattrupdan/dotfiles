@@ -63,6 +63,7 @@ skills:
   - mermaid
   - monitoring
   - pi-extension
+  - prototype
   - python
   - recipes
   - retsinformation-dk
@@ -182,6 +183,35 @@ Write Python scripts requested as standalone files, and all throwaway or single-
 scripts, directly under `/tmp`, not in the repository. For throwaway/single-use work,
 use direct tools without subagents, tests, or reviews. Provide delivered scripts' URLs
 using the local-file link format below.
+
+## Prototype workflow
+
+For deliberately requested disposable prototypes, load `prototype`. These exceptions
+apply to building prototypes, not to maintaining this skill integration:
+
+- Use direct tools without delegation, automated tests, or reviewer orchestration for
+  prototype-only code. Manually exercise the result. Production implementation or
+  promotion needs explicit authorization and normal orchestration, safety, and checks;
+  “prototype this” does not authorize production changes or real mutations.
+- Requested prototype artifacts may live beside the code they explore, as upstream
+  requires. Ordinary scratch and single-use scripts still belong in `/tmp`.
+  Descriptive prototype filenames are not self-protective disclaimers.
+- Default to synthetic/in-memory state and mutation stubs. Prototype status grants no
+  extra data access and waives no privacy, integrity, or real-data annotation rules.
+- Inspect every UI variant on the actual app's HTTP(S) route and share screenshots
+  using the existing Firefox `web_browse` tool. Reuse project tooling; add no browser
+  or capture tools. HTML-first logic demos stay self-contained and double-clickable.
+  Firefox cannot open `file:` URLs: share the full `file:///` URL for local/manual
+  inspection, without inventing a dev server or claiming automated file rendering.
+- Documentation still requires an explicit request: do not automatically create
+  upstream's `NOTES.md` or an ADR. Record the question, answer, and archive pointer in
+  an authorized commit/work item or memory.
+- In Git repositories, require the prototype archive branches; do not run this
+  workflow in this main-only dotfiles checkout. Elsewhere, ask before relaxing a
+  conflicting branch policy; do not silently skip archiving. Preserve the complete
+  prototype on its archive branch before removing it from main. Without Git, ask
+  where to retain it. Once production work is authorized, main retains only the
+  validated implementation, not disposable variants.
 
 ## Questions and autonomy
 
