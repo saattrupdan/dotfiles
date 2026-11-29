@@ -203,22 +203,24 @@ function fixture(options = {}) {
 		});
 	Object.assign(env, options.env);
 	if (options.plan) env.PI_WORKTREE_SESSION_MANIFEST = options.plan.manifest.manifestPath;
+	const invocation = [
+		process.execPath,
+		launcher,
+		...(role === "main" ? ["--no-mcp"] : ["--agent", role]),
+		...(options.sessionless ? ["--no-session"] : ["--session", session]),
+		...(options.rpc ? ["--mode", "rpc"] : []),
+		...(options.args || []),
+	];
 	const child = spawn(
-		"python3",
-		[
-			"-u",
-			"-c",
-			bridge,
-			process.execPath,
-			launcher,
-			...(role === "main" ? ["--no-mcp"] : ["--agent", role]),
-			...(options.sessionless ? ["--no-session"] : ["--session", session]),
-			...(options.args || []),
-		],
+		options.rpc ? invocation[0] : "python3",
+		options.rpc ? invocation.slice(1) : ["-u", "-c", bridge, ...invocation],
 		{ cwd, env, stdio: ["pipe", "pipe", "pipe"] },
 	);
-	let output = "";
-	child.stdout.on("data", (x) => (output = (output + x).slice(-15000)));
+	let output = "", stdout = "";
+	child.stdout.on("data", (x) => {
+		stdout = (stdout + x).slice(-15000);
+		output = (output + x).slice(-15000);
+	});
 	child.stderr.on("data", (x) => (output = (output + x).slice(-15000)));
 	const states = () =>
 		fs.existsSync(state)
@@ -250,8 +252,11 @@ function fixture(options = {}) {
 		get output() {
 			return output;
 		},
+		get stdout() {
+			return stdout;
+		},
 		async close() {
-			child.stdin.write("/quit\r");
+			if (!options.rpc) child.stdin.write("/quit\r");
 			await new Promise((r) => setTimeout(r, 500));
 			child.kill("SIGTERM");
 			await new Promise((r) => (child.exitCode !== null ? r() : child.once("exit", r)));
@@ -261,13 +266,24 @@ function fixture(options = {}) {
 }
 
 test("missing approved skills warn in Pi without blocking a private session", { timeout: 30000 }, async () => {
-	const f = fixture({ role: "librarian", skills: ["fixture", "missing-optional-skill"] });
+	const f = fixture({ role: "librarian", skills: ["fixture", "missing-optional-skill"], rpc: true });
 	try {
 		const state = await f.wait(1);
 		assert.deepEqual(state.active, ["old_tool"]);
 		assert.ok(state.commands.some((command) => command.source === "skill" && command.name.includes("fixture")));
 		assert.ok(!state.commands.some((command) => command.source === "skill" && command.name.includes("missing-optional-skill")));
-		assert.match(f.output, /missing-optional-skill/);
+		let notification;
+		const deadline = Date.now() + 5000;
+		while (!notification && Date.now() < deadline) {
+			const lines = f.stdout.split("\n");
+			lines.pop(); // Only parse complete RPC frames.
+			notification = lines.filter(Boolean).map((line) => JSON.parse(line)).find((event) =>
+				event.type === "extension_ui_request" && event.method === "notify" &&
+				event.message.includes("missing-optional-skill"));
+			if (!notification) await new Promise((resolve) => setTimeout(resolve, 50));
+		}
+		assert.ok(notification, `Missing skill should produce a UI notification: ${f.output}`);
+		assert.equal(notification.notifyType, "warning");
 	} finally {
 		await f.close();
 	}
