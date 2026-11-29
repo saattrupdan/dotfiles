@@ -77,6 +77,7 @@ skills:
   - web-browse
   - write-a-skill
   - xlsx
+  - zoom-out
 extensions:
   - bash-output
   - run-python-code
