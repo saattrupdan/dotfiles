@@ -36,7 +36,6 @@ skills:
   - citizen-dk
   - codebase-design
   - commit
-  - create-a-skill
   - create-new-project
   - discord-context
   - dmi-dk
@@ -47,8 +46,7 @@ skills:
   - firefox-addon
   - full-stack
   - github
-  - grill-with-docs
-  - grilling
+  - grill-me
   - gws-calendar
   - gws-gmail
   - gws-shared
@@ -77,6 +75,7 @@ skills:
   - virk-dk
   - vue
   - web-browse
+  - write-a-skill
   - xlsx
 # The librarian-only memory extension and its six concept tools are intentionally excluded.
 extensions:
