@@ -444,6 +444,7 @@ async function runSingleAgent(
 					const childEnv: NodeJS.ProcessEnv = {
 						...process.env,
 						PI_SUBAGENT_CHILD: "1",
+						PI_USAGE_AGENT: agent.name,
 						PI_QUESTION_RESPONSE_FD: "3",
 					};
 					if (privateHistory) childEnv.PI_SUBAGENT_PRIVATE = "1";

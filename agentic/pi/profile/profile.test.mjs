@@ -71,6 +71,23 @@ test("native selectors and sessionless helpers ignore inherited ownership state"
 	}
 });
 
+test("launched profile identity overrides inherited usage attribution", () => {
+	const dir = root();
+	const runtime = path.join(dir, "runtime");
+	fs.mkdirSync(path.join(runtime, "dist"), { recursive: true });
+	fs.symlinkSync(path.join(resolvePiPackage(), "dist/utils"), path.join(runtime, "dist/utils"));
+	fs.writeFileSync(path.join(runtime, "package.json"), JSON.stringify({ type: "module", bin: "cli.mjs" }));
+	fs.writeFileSync(path.join(runtime, "cli.mjs"), "console.log(process.env.PI_USAGE_AGENT);\n");
+	for (const name of ["main", "librarian"]) {
+		fs.writeFileSync(path.join(dir, "agents", `${name}.md`), `---\nname: ${name}\ndescription: Fixture\nsubagent: false\ntools: []\nskills: []\nextensions: []\n---\nFixture.\n`);
+		const result = spawnSync(process.execPath, [fileURLToPath(new URL("./launcher.mjs", import.meta.url)), "--agent", name, "--no-session", "-p", "Fixture"], {
+			encoding: "utf8", env: { ...process.env, PI_CLI_PACKAGE: runtime, PI_CODING_AGENT_DIR: dir, PI_USAGE_AGENT: "stale-agent" },
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.equal(result.stdout.trim(), name);
+	}
+});
+
 test("SDK discovery survives npm-run project prefixes", () => {
 	const env = { ...process.env, npm_config_prefix: root() };
 	delete env.PI_CLI_PACKAGE;

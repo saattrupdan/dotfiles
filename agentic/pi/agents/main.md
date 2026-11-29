@@ -117,6 +117,7 @@ extensions:
   - statusline
   - subagent
   - thinking-status
+  - usage-tracker
   - voice-input
   - web-browse
   - web-search

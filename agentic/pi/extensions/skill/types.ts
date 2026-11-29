@@ -1,5 +1,8 @@
 import type { Skill } from "@earendil-works/pi-coding-agent";
 
+// Names-only notification for successfully injected skill guidance.
+export const SKILL_AUTOLOAD_EVENT = "pi:skill-autoloaded";
+
 export const AUTOLOAD_DEFAULT_TOOLS = ["read", "write", "edit"] as const;
 export const AUTOLOAD_TOOL_NAMES = new Set<string>(AUTOLOAD_DEFAULT_TOOLS);
 

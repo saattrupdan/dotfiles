@@ -2,7 +2,7 @@ import type { ExtensionAPI, ExtensionContext, Skill } from "@earendil-works/pi-c
 
 import { discoverAutoloadSkills, readSkillContent } from "./discovery.ts";
 import { extractPathFromPartialInput, matchingAutoloadSkills, targetPathForToolCall } from "./matchers.ts";
-import { AUTOLOAD_TOOL_NAMES, type DiscoveredSkill } from "./types.ts";
+import { AUTOLOAD_TOOL_NAMES, SKILL_AUTOLOAD_EVENT, type DiscoveredSkill } from "./types.ts";
 
 const loaded = new Set<string>();
 let currentSessionId: string | undefined;
@@ -118,6 +118,7 @@ export function registerAutoload(pi: ExtensionAPI): void {
 		pi.sendUserMessage(formatAutoloadInjection(injected, toolName, target.raw), {
 			deliverAs: "followUp",
 		});
+		pi.events.emit(SKILL_AUTOLOAD_EVENT, { session: sessionId(ctx), names: injected.map(({ skill }) => skill.name) });
 		setImmediate(() => {
 			earlyAutoloadInFlight = false;
 		});
@@ -175,6 +176,7 @@ export function registerAutoload(pi: ExtensionAPI): void {
 			markSkillLoadedForSession(ctx, skill);
 		}
 
+		pi.events.emit(SKILL_AUTOLOAD_EVENT, { session: sessionId(ctx), names: injected.map(({ skill }) => skill.name) });
 		return {
 			block: true,
 			reason: formatAutoloadInjection(injected, event.toolName, target.raw),

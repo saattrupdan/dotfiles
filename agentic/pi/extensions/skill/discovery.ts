@@ -127,7 +127,7 @@ export function readSkillContent(skill: Skill): string {
 export function discoverAutoloadSkills(cwd: string): DiscoveredSkill[] {
 	return discoverSkills(cwd).flatMap((skill) => {
 		try {
-			const autoload = parseSkillAutoloadFrontmatter(readSkillContent(skill));
+			const autoload = parseSkillAutoloadFrontmatter(fs.readFileSync(skill.filePath, "utf8"));
 			return autoload ? [{ ...skill, autoload }] : [];
 		} catch {
 			return [];

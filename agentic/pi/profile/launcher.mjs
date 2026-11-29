@@ -265,6 +265,8 @@ export function runCli(cli, args, env, identity) {
 		const supervised = identity && profileReloadEnabled(identity.userArgs);
 		const token = supervised ? randomUUID() : undefined;
 		const childEnv = { ...env };
+		if (identity) childEnv.PI_USAGE_AGENT = identity.profile.name;
+		else delete childEnv.PI_USAGE_AGENT;
 		delete childEnv.PI_PROFILE_SKILL_WARNINGS;
 		if (identity?.profile.skills) {
 			const warnings = [];
