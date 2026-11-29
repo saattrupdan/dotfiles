@@ -6,11 +6,15 @@ import { dispatchAsk } from "../question/index.ts";
  *
  * Native Firefox is driven through Selenium/geckodriver using a dedicated,
  * persistent profile. The public command API is intentionally narrower than
- * raw WebDriver: password values, cookies, storage, arbitrary JavaScript,
- * network bodies, and screenshots are never exposed to the model.
+ * raw WebDriver: credential entry, cookies, storage, arbitrary JavaScript,
+ * and network bodies stay restricted. Screenshots expose rendered page content
+ * only through an explicit command.
  */
 
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { readFile } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+
+import { resizeImage, type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { Type } from "typebox";
 
@@ -25,7 +29,7 @@ const Params = Type.Object({
 	command: Type.String({
 		description:
 			"Firefox browser command. Start with `help`. Common commands: `open <url>`, `snapshot`, `click @e1`, " +
-			"`fill @e2 <text>`, `handoff [<url>]`, and `close`. Handoff opens normal Firefox for manual sign-in and resumes the same profile after you quit it. Headless is the default for automation.",
+			"`fill @e2 <text>`, `screenshot`, `handoff [<url>]`, and `close`. Screenshots capture the current viewport and return an inline image plus a private PNG file URL. Handoff opens normal Firefox for manual sign-in and resumes the same profile after you quit it. Headless is the default for automation.",
 	}),
 	timeout_ms: Type.Optional(
 		Type.Integer({
@@ -100,7 +104,7 @@ export default function (pi: ExtensionAPI) {
 		description:
 			"Drive native Firefox through a constrained, persistent automation session. Use `help` to list commands. " +
 			"Headless mode is the default for automation. Use `handoff [<url>]` for manual sign-in in normal Firefox, then quit that window to resume the same profile without sending passwords through Pi. " +
-			"Use for interactive flows and JS-rendered pages; prefer `read` for static pages.",
+			"Use for interactive flows, JS-rendered pages, and explicit screenshots of the current viewport; prefer `read` for static pages.",
 		parameters: Params,
 		executionMode: "sequential",
 
@@ -119,16 +123,29 @@ export default function (pi: ExtensionAPI) {
 						handoffSignal,
 					);
 				};
-				const text = await withDeadline(
-					(operationSignal) => session.execute(command, handoff, operationSignal),
+				return await withDeadline(
+					async (operationSignal) => {
+						const output = await session.execute(command, handoff, operationSignal);
+						const content: AgentToolResult<unknown>["content"] = [];
+						if (command.name === "screenshot") {
+							const image = await resizeImage(await readFile(output), "image/png");
+							if (!image) throw new Error("Firefox returned an unreadable screenshot");
+							content.push(
+								{ type: "text", text: `# Firefox ${preview}\nScreenshot: ${pathToFileURL(output).href}` },
+								{ type: "image", data: image.data, mimeType: image.mimeType },
+							);
+						} else {
+							content.push({ type: "text", text: `# Firefox ${preview}\n${output}` });
+						}
+						return {
+							content,
+							details: { command: command.name, mode: "firefox" },
+						};
+					},
 					params.timeout_ms ?? (command.name === "handoff" ? HANDOFF_TIMEOUT_MS : DEFAULT_TIMEOUT_MS),
 					signal,
 					() => session.close(),
 				);
-				return {
-					content: [{ type: "text" as const, text: `# Firefox ${preview}\n${text}` }],
-					details: { command: command.name, mode: "firefox" },
-				};
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				return {

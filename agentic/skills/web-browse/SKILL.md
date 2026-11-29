@@ -42,6 +42,7 @@ Quote text containing spaces when exact argument boundaries matter.
 | `status` / `close` | Inspect or stop the current session |
 | `open <https-url>` | Navigate and return a semantic snapshot |
 | `snapshot` | Return page text and interactive `@eN` refs |
+| `screenshot` | Capture the current viewport as an inline image and private PNG file URL |
 | `click @eN` | Click an element and return a fresh snapshot |
 | `fill @eN <text>` | Clear and fill a non-secret field |
 | `type @eN <text>` | Type into a non-secret field without clearing |
@@ -76,9 +77,13 @@ not terminate a normal sign-in window. If Pi shuts down or reloads, Firefox's na
 lock protects that window until you quit it. Concurrent Pi sessions use their own
 profile clones; a login in a clone does not update the primary profile.
 
-The tool deliberately refuses to fill credential fields and does not expose password
-values, cookies, browser storage, arbitrary JavaScript, network bodies, or screenshots.
-This reduces accidental disclosure; it is not a cryptographic security boundary. A
+The tool refuses to fill credential fields, redacts their values from text snapshots,
+and does not expose cookie/storage APIs, arbitrary JavaScript, or network bodies.
+An explicit `screenshot` captures rendered page content, including any sensitive text
+visible on the page. It returns an inline image and a private PNG under the OS temp
+directory; navigation and other actions never capture screenshots automatically.
+These restrictions reduce accidental disclosure; they are not a cryptographic security
+boundary. A
 browser agent with unrestricted OS or raw WebDriver access could still observe or
 exfiltrate a filled credential.
 
@@ -122,6 +127,7 @@ geckodriver when possible; on macOS, `brew install geckodriver` is the manual fa
 
 - Only absolute HTTP(S) URLs and `about:blank` are accepted.
 - There is no arbitrary script evaluation, cookie/storage access, network interception,
-  screenshot capture, browser-chrome automation, or extension-popup automation.
+  browser-chrome automation, or extension-popup automation.
+- Screenshots capture the current viewport, not the full scrollable page.
 - Bitwarden UI actions are manual and require headed mode.
 - Closing the Firefox window manually may require `close` before restarting the session.

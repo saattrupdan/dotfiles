@@ -3,13 +3,16 @@ import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, symlink, writeFile, mkdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import { promisify } from "node:util";
 
 import type { WebElement } from "selenium-webdriver";
+import type { ExtensionAPI, ToolDefinition } from "@earendil-works/pi-coding-agent";
 
+import registerWebBrowse from "./index.ts";
 import { parseCommand, safeCommandPreview } from "./command.ts";
 import { acquireProfileLock, FirefoxSession, releaseProfileLock, requestedBrowserMode } from "./firefox-session.ts";
 import { formatSnapshot, type BrowserSnapshot } from "./snapshot.ts";
@@ -260,6 +263,77 @@ test(
 			await new Promise<void>((resolve, reject) =>
 				server.close((error) => (error ? reject(error) : resolve())),
 			);
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
+	"explicit screenshots return current Firefox pixels inline and as private PNG files",
+	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "pi-firefox-screenshot-test-"));
+		const captures: string[] = [];
+		let tool: ToolDefinition | undefined;
+		let shutdown: (() => Promise<void>) | undefined;
+		const previousProfile = process.env.PI_FIREFOX_PROFILE;
+		process.env.PI_FIREFOX_PROFILE = join(root, "profile");
+		try {
+			registerWebBrowse({
+				registerTool(definition: ToolDefinition) { tool = definition; },
+				on(event: string, handler: () => Promise<void>) {
+					if (event === "session_shutdown") shutdown = handler;
+				},
+			} as unknown as ExtensionAPI);
+		} finally {
+			if (previousProfile === undefined) delete process.env.PI_FIREFOX_PROFILE;
+			else process.env.PI_FIREFOX_PROFILE = previousProfile;
+		}
+		assert.ok(tool);
+		const registered = tool;
+		const execute = (command: string) => registered.execute(
+			"screenshot-test", { command }, undefined, undefined, { hasUI: false } as never,
+		);
+		const server = createServer((request, response) => {
+			const color = request.url === "/blue" ? "blue" : "red";
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<!doctype html><title>${color}</title><body style="background:${color}"><h1>${color} fixture</h1>`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as AddressInfo;
+		try {
+			const notRunning = await execute("screenshot");
+			assert.ok((notRunning.details as { error?: string }).error);
+			assert.ok(!notRunning.content.some((part) => part.type === "image"));
+			const pixels: Buffer[] = [];
+			for (const page of ["red", "blue"]) {
+				const opened = await execute(`open http://127.0.0.1:${address.port}/${page}`);
+				assert.ok(!(opened.details as { error?: string }).error);
+				assert.ok(!opened.content.some((part) => part.type === "image"));
+				const result = await execute("screenshot");
+				assert.ok(!(result.details as { error?: string }).error);
+				const image = result.content.find((part) => part.type === "image");
+				assert.ok(image && image.data.length > 100);
+				assert.ok(image.mimeType.startsWith("image/"));
+				const text = result.content.find((part) => part.type === "text");
+				const url = text?.text.match(/file:\/\/\/\S+/)?.[0];
+				assert.ok(url, "capture includes an openable file URL");
+				const path = fileURLToPath(url);
+				captures.push(dirname(path));
+				const png = await readFile(path);
+				assert.deepEqual(png.subarray(0, 8), Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+				assert.ok(png.readUInt32BE(16) > 0 && png.readUInt32BE(20) > 0);
+				pixels.push(png);
+				if (process.platform !== "win32") {
+					assert.equal((await stat(path)).mode & 0o777, 0o600);
+					assert.equal((await stat(dirname(path))).mode & 0o777, 0o700);
+				}
+			}
+			assert.notDeepEqual(pixels[0], pixels[1], "screenshots reflect the currently rendered page");
+		} finally {
+			await shutdown?.();
+			await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+			for (const path of captures) await rm(path, { recursive: true, force: true });
 			await rm(root, { recursive: true, force: true });
 		}
 	},

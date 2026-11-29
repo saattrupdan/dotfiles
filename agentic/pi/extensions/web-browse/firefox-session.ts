@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { access, chmod, mkdir, open, readFile, rename, unlink } from "node:fs/promises";
+import { access, chmod, mkdir, mkdtemp, open, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { Builder, By, Key, type WebDriver } from "selenium-webdriver";
@@ -678,11 +678,12 @@ export class FirefoxSession {
 			return [
 				"Firefox web_browse commands:",
 				"  start [--headed|--headless] | status | close",
-				"  open <https-url> | snapshot | back | forward | reload | wait <ms>",
+				"  open <https-url> | snapshot | screenshot | back | forward | reload | wait <ms>",
 				"  click @eN | fill @eN <text> | type @eN <text> | press [@eN] <key>",
 				"  select @eN <option> | check @eN | uncheck @eN | handoff [<https-url>]",
 				"handoff opens normal Firefox for manual sign-in; quit it before confirming to resume automation.",
-				"Password fields, cookies, storage, arbitrary JavaScript, network bodies, and screenshots are not exposed.",
+				"screenshot captures the current viewport as a private PNG and returns its image; visible page content is included.",
+				"Credential entry and password values in text snapshots remain blocked; cookie/storage APIs, arbitrary JavaScript, and network bodies are not exposed.",
 			].join("\n");
 		}
 		if (name === "status") return this.status();
@@ -700,6 +701,13 @@ export class FirefoxSession {
 			return await this.snapshot();
 		}
 		if (name === "snapshot") return await this.snapshot();
+		if (name === "screenshot") {
+			if (args.length !== 0) throw new Error("usage: screenshot");
+			const image = await this.requireDriver().takeScreenshot();
+			const path = join(await mkdtemp(join(tmpdir(), "pi-firefox-screenshot-")), "screenshot.png");
+			await writeFile(path, Buffer.from(image, "base64"), { mode: 0o600 });
+			return path;
+		}
 		if (name === "back" || name === "forward" || name === "reload") {
 			if (args.length !== 0) throw new Error(`usage: ${name}`);
 			const navigation = this.requireDriver().navigate();
