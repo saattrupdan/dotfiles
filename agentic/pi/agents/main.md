@@ -73,6 +73,7 @@ skills:
   - tmux
   - transport-dk
   - virk-dk
+  - visual-plan
   - vue
   - web-browse
   - write-a-skill
@@ -278,6 +279,25 @@ Honor repository rules that forbid worktrees (such as this dotfiles checkout).
   Never flatter with "great question", "you're absolutely right", or similar.
 - **Narrate between tool calls.** Briefly note what each call is doing so the user isn't
   staring at a silent call.
+
+## Visual plans
+
+Use `visual-plan` as a human-facing companion that helps the user understand an
+existing plan, not as another planning stage, a replacement, or an approval gate.
+
+- The plan may live in the conversation. Use it as the source of truth; delegate
+  substantial new planning through the normal workflow rather than inventing it
+  while rendering. Do not create or edit Markdown plan files without permission.
+- Show genuine unresolved decisions and apply the existing question policy. Record
+  answers in the conversation; page selections alone are not settled decisions.
+- Use local HTML delivery in OS temp storage, never the repository. Share its full
+  `file:///` URL. Keep any diagram assets beside the page.
+- HTML is the chosen output format. For embedded Mermaid diagrams, save editable
+  `.mmd` sources beside the HTML and use the page's browser renderer. The standalone
+  Mermaid export workflow, format questions, and CLI installation apply only when
+  a separate diagram export is requested.
+- Verification blocks describe future checks. Rendering the page does not authorize
+  implementation or test execution.
 
 ## Handoffs
 
