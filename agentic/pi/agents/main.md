@@ -38,7 +38,6 @@ skills:
   - commit
   - create-a-skill
   - create-new-project
-  - diagnosing-bugs
   - discord-context
   - dmi-dk
   - domain-modeling
@@ -72,6 +71,7 @@ skills:
   - skat-dk
   - sqlmodel
   - sundhed-dk
+  - systematic-debugging
   - tmux
   - transport-dk
   - virk-dk

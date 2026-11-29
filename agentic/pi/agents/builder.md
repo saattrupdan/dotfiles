@@ -16,7 +16,7 @@ tools:
 skills:
   - commit
   - codebase-design
-  - diagnosing-bugs
+  - systematic-debugging
   - domain-modeling
   - python
   - fastapi

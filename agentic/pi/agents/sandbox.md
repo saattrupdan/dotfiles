@@ -21,7 +21,6 @@ skills:
   - agents-md
   - codebase-design
   - commit
-  - diagnosing-bugs
   - domain-modeling
   - fastapi
   - full-stack
@@ -29,6 +28,7 @@ skills:
   - pi-extension
   - python
   - sqlmodel
+  - systematic-debugging
   - vue
 extensions:
   - sandbox-guest
