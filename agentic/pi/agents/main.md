@@ -112,6 +112,7 @@ extensions:
   - remote-control
   - search
   - skill
+  - skills-update
   - splash
   - statusline
   - subagent
