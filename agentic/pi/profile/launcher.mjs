@@ -154,11 +154,12 @@ function projectSkillPaths(cwd) {
 		}
 		directory = parent;
 	}
-	// Main intentionally includes cwd/repository skills outside its global allow-list,
-	// including ~/.agents/skills when the working directory is the home directory.
+	// Actual project-local skills bypass main's global allow-list. The global
+	// ~/.agents/skills root stays global even when cwd is home or a local alias.
+	const globalSkills = canonical(path.join(os.homedir(), ".agents", "skills"));
 	return directories.flatMap((dir) =>
 		[".pi", ".agents", ".claude"].map((name) => path.join(dir, name, "skills")),
-	).filter((dir) => fs.existsSync(dir) && fs.statSync(dir).isDirectory());
+	).filter((dir) => fs.existsSync(dir) && fs.statSync(dir).isDirectory() && canonical(dir) !== globalSkills);
 }
 
 export function buildProfileArgs(profile, agentDir, args, cwd = process.cwd(), sessionEnv) {

@@ -109,10 +109,12 @@ Omitted = all discoverable; empty array = none. Approved names resolve from the 
 skills directory first, then `~/.agents/skills/`. Missing skills warn and are skipped
 without blocking startup.
 
-Main's list restricts global skills only. Project-local `.pi/skills`, `.agents/skills`,
-and `.claude/skills` from cwd through the repository root always bypass that list,
-including when cwd is home. This is intentional; do not narrow local discovery to the
-approved global names. Private profiles retain their explicit skill scopes.
+Main's list restricts global skills only. Actual project-local `.pi/skills`,
+`.agents/skills`, and `.claude/skills` from cwd through the repository root bypass
+that list. This is intentional; do not narrow them to approved global names.
+`~/.agents/skills/` is a global installation root, not project-local, even when cwd
+is home or a project directory aliases that root. Private profiles retain their
+explicit skill scopes.
 
 ## Important notes
 

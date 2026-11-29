@@ -24,8 +24,6 @@ tools:
   - web_browse
   - web_search
   - write
-# Global allow-list; repo-local .pi/skills, .agents/skills and .claude/skills
-# are added at launch.
 skills:
   - agent-browser
   - agents-md
@@ -78,7 +76,6 @@ skills:
   - web-browse
   - write-a-skill
   - xlsx
-# The librarian-only memory extension and its six concept tools are intentionally excluded.
 extensions:
   - bash-output
   - run-python-code

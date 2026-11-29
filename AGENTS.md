@@ -92,14 +92,17 @@ missing; run `npm install --prefix agentic/pi/extensions` before relinking.
   `--dry-run` previews, `--adopt` also replaces links owned elsewhere).
   External installs under `~/.agents/skills/` are discovered directly; do not add
   bridge symlinks for them to this repo. Missing approved skills produce warnings,
-  not startup failures. Main's approved list restricts global skills, not project-local
-  skills: cwd/repository `.pi/skills`, `.agents/skills`, and `.claude/skills` are always
-  included, even when cwd is home. This bypass is intentional; do not filter it out.
+  not startup failures. Main's approved list restricts global skills, not actual
+  project-local `.pi/skills`, `.agents/skills`, and `.claude/skills`. The local bypass
+  is intentional; do not narrow it to approved global names. `~/.agents/skills/`
+  remains global even when cwd is home or a project directory aliases that root.
 - **Keep `agentic/pi/agents/main.md` in sync with capabilities.** Whenever extensions,
   tools, or skills are added, removed, or renamed, update its explicit `extensions:`,
   `tools:`, and `skills:` lists in the same change. Private-profile-only resources
-  must stay out of main's allow-lists; record that exclusion in `main.md` instead.
-  Main does not discover new capabilities automatically.
+  must stay out of main's allow-lists.
+  Main does not discover new global capabilities automatically. Keep approved-skill
+  YAML lists comment-free. Document subagent-only skill use in the owning profile,
+  not as exclusion comments or reminders in main.
 - `nvim/lua/plugins/*.lua.disabled` are intentionally disabled — lazy.nvim only
   loads `.lua` files, so the suffix turns a plugin off. Don't rename them to
   re-enable without reason.

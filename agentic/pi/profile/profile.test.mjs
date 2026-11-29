@@ -259,19 +259,31 @@ test("resolves available approved skills and warns about missing skills for any 
 	}
 });
 
-test("main's cwd-local skills bypass its global allow-list even when cwd is home", () => {
+test("global installs remain approved-only from home and through project aliases", async () => {
 	const dir = root();
 	const home = root();
 	const originalHome = process.env.HOME;
 	try {
 		process.env.HOME = home;
-		const projectSkills = path.join(home, ".agents", "skills");
-		const local = path.join(projectSkills, "home-local");
-		fs.mkdirSync(local, { recursive: true });
-		fs.writeFileSync(path.join(local, "SKILL.md"), "---\nname: home-local\ndescription: Fixture\n---\n");
-		const args = buildProfileArgs(profile("main", { skills: [] }), dir, [], home);
-		assert.ok(args.includes("--no-skills"));
-		assert.deepEqual(args.filter((arg, index) => args[index - 1] === "--skill"), [projectSkills]);
+		const globalSkills = path.join(home, ".agents", "skills");
+		const localSkills = path.join(home, ".pi", "skills");
+		for (const [base, name] of [[globalSkills, "writing-plans"], [localSkills, "home-local"]]) {
+			const directory = path.join(base, name);
+			fs.mkdirSync(directory, { recursive: true });
+			fs.writeFileSync(path.join(directory, "SKILL.md"), `---\nname: ${name}\ndescription: Fixture\n---\n`);
+		}
+		const { loadSkills } = await import(pathToFileURL(path.join(resolvePiPackage(), "dist/core/skills.js")).href);
+		const visibleSkills = (approved, cwd = home) => {
+			const args = buildProfileArgs(profile("main", { skills: approved }), dir, [], cwd);
+			const skillPaths = args.filter((arg, index) => args[index - 1] === "--skill");
+			return loadSkills({ cwd, agentDir: dir, skillPaths, includeDefaults: false }).skills.map((skill) => skill.name).sort();
+		};
+		assert.deepEqual(visibleSkills([]), ["home-local"]);
+		assert.deepEqual(visibleSkills(["writing-plans"]), ["home-local", "writing-plans"]);
+		const project = path.join(home, "project");
+		fs.mkdirSync(path.join(project, ".agents"), { recursive: true });
+		fs.symlinkSync(globalSkills, path.join(project, ".agents", "skills"));
+		assert.deepEqual(visibleSkills([], project), []);
 	} finally {
 		if (originalHome === undefined) delete process.env.HOME;
 		else process.env.HOME = originalHome;
