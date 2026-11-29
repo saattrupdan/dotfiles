@@ -12,7 +12,7 @@ deployed config land back in this repo).
 | `iterm2/` | Pi tab sorter and iTerm2 AutoLaunch installer. |
 | `agentic/` | Configs for AI coding tools and LLM runtimes. |
 | `agentic/pi/` | The `pi` agent harness — see its own `agentic/pi/AGENTS.md`. Holds `agents/` (subagent prompts), `extensions/` (TypeScript extensions), `prompts/`, `bin/`, and JSON/Markdown settings. |
-| `agentic/skills/` | Skill definitions, one folder per skill (web-service helpers, language conventions, tools). This folder is the ground truth; `sync.sh` symlinks every skill into `~/.pi/agent/skills/`. |
+| `agentic/skills/` | Local skills; external installs use `~/.agents/skills/`. |
 | `agentic/llamacpp/` | llama.cpp settings (`makefile`, `preset.ini`). |
 
 ## Conventions
@@ -86,13 +86,15 @@ missing; run `npm install --prefix agentic/pi/extensions` before relinking.
   to remove future AutoLaunch, then stop the running script in Scripts > Manage.
 - **These files are symlinked into their real locations** (e.g. `~/.config/nvim`).
   Editing here edits the live config, and vice versa.
-- **Skills are discovered through symlinks in `~/.pi/agent/skills/`**, not from this
-  repo directly. Adding, renaming, or deleting a folder under `agentic/skills/` has no
-  effect on the running agent until you re-run `./agentic/skills/sync.sh` (from the repo
-  root; `--check` reports drift and exits 1, `--dry-run` previews, `--adopt` also
-  repoints links that currently point at another repo). Skills installed elsewhere
-  (`~/.agents/skills/`, `gitsky/internal-agentic-coding/skills/`) are linked outside
-  this repo's scope and are left alone unless `--adopt` is passed.
+- **Local skills use discovery symlinks in `~/.pi/agent/skills/`.** After adding,
+  renaming, or deleting a folder under `agentic/skills/`, run
+  `./agentic/skills/sync.sh` from the repo root (`--check` reports drift,
+  `--dry-run` previews, `--adopt` also replaces links owned elsewhere).
+  External installs under `~/.agents/skills/` are discovered directly; do not add
+  bridge symlinks for them to this repo. Missing approved skills produce warnings,
+  not startup failures. Main's approved list restricts global skills, not project-local
+  skills: cwd/repository `.pi/skills`, `.agents/skills`, and `.claude/skills` are always
+  included, even when cwd is home. This bypass is intentional; do not filter it out.
 - **Keep `agentic/pi/agents/main.md` in sync with capabilities.** Whenever extensions,
   tools, or skills are added, removed, or renamed, update its explicit `extensions:`,
   `tools:`, and `skills:` lists in the same change. Private-profile-only resources

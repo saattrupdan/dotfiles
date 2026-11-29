@@ -176,6 +176,35 @@ test("actual staged resources include render dependencies but exclude host exten
 	assert.ok(fs.existsSync(path.join(target, "sandbox/guest-provider.mjs")));
 });
 
+test("sandbox staging accepts missing approved skills and copies external installs directly", async (context) => {
+	const original = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi/agent");
+	const pkg = resolvePiPackage(), agentDir = temporary(), target = temporary(), home = temporary();
+	for (const name of ["extensions", "profile"]) fs.symlinkSync(path.join(original, name), path.join(agentDir, name));
+	fs.mkdirSync(path.join(agentDir, "agents"));
+	fs.writeFileSync(path.join(agentDir, "agents/sandbox.md"),
+		"---\nname: sandbox\ndescription: Skill staging fixture\nsubagent: false\ntools: []\nextensions: []\nskills: [approved-external, missing-fixture]\n---\nFixture instructions.\n");
+	fs.writeFileSync(path.join(agentDir, "settings.json"), "{}");
+	for (const name of ["approved-external", "unapproved-external"]) {
+		const directory = path.join(home, ".agents", "skills", name);
+		fs.mkdirSync(directory, { recursive: true });
+		fs.writeFileSync(path.join(directory, "SKILL.md"), `---\nname: ${name}\ndescription: Fixture\n---\nExternal instructions.\n`);
+	}
+	const warnings = [];
+	context.mock.method(console, "warn", (message) => warnings.push(message));
+	const previousHome = process.env.HOME;
+	try {
+		process.env.HOME = home;
+		await stageSandboxResources(agentDir, pkg, target);
+		assert.ok(fs.readFileSync(path.join(target, "skills/approved-external/SKILL.md"), "utf8").includes("External instructions."));
+		assert.ok(!fs.existsSync(path.join(target, "skills/missing-fixture")));
+		assert.ok(!fs.existsSync(path.join(target, "skills/unapproved-external")));
+		assert.ok(warnings.some((message) => message.includes("missing-fixture")));
+	} finally {
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
+	}
+});
+
 test("staging carries theme and UI preferences without host bootstrap settings", async () => {
 	const original = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi/agent");
 	const agentDir = temporary(), target = temporary();

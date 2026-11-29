@@ -43,6 +43,7 @@ import { dispatchAsk } from "../question/index.ts";
 import { getPiInvocation } from "./pi-invocation.ts";
 import { createSubagentLabelCounter, SUBAGENT_TASK_NAME_PATTERN } from "./session-label.ts";
 import { resolveSkillAllowList } from "./skill-scope.ts";
+import { resolveSkillDirectories } from "../../profile/skills.mjs";
 import { compactMessage, compactResult } from "./compact-result.ts";
 
 async function writePromptToTempFile(agentName: string, prompt: string): Promise<{ dir: string; filePath: string }> {
@@ -264,15 +265,8 @@ async function runSingleAgent(
 	const effectiveSkills = resolveSkillAllowList(agent.skills, taskSkills);
 	if (effectiveSkills !== undefined) {
 		baseArgs.push("--no-skills");
-		const skillsRoot = path.join(getAgentDir(), "skills");
-		for (const name of effectiveSkills) {
-			const skillDir = path.join(skillsRoot, name);
-			const skillFile = path.join(skillDir, "SKILL.md");
-			if (fs.existsSync(skillFile)) {
-				baseArgs.push("--skill", skillDir);
-			} else {
-				console.error(`subagent: skill "${name}" not found at ${skillFile}; skipping for agent "${agent.name}".`);
-			}
+		for (const skillDir of resolveSkillDirectories(effectiveSkills, getAgentDir())) {
+			baseArgs.push("--skill", skillDir);
 		}
 	}
 

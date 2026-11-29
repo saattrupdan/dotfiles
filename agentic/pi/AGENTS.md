@@ -99,15 +99,20 @@ the direct-on-`main` rule below takes precedence and worktree builders are forbi
 
 ## Skills
 
-Skill **definitions** live in the dotfiles repo at `dotfiles/agentic/skills/` (one folder
-per skill, each with a `SKILL.md`); that folder is the ground truth. Pi discovers skills
-through `~/.pi/agent/skills/`, which holds one symlink per skill — created by
-`agentic/skills/sync.sh`. Add/rename/delete a skill, then re-run that script (`--check`
-reports drift). A few skills are installed outside the repo (`~/.agents/skills/`,
-`gitsky/internal-agentic-coding/skills/`) and are linked in separately.
+Locally maintained skill definitions live in `dotfiles/agentic/skills/` and are linked
+into `~/.pi/agent/skills/` by `agentic/skills/sync.sh`. Add/rename/delete a local skill,
+then re-run that script (`--check` reports drift). External skills install directly
+under `~/.agents/skills/`; do not bridge them through the dotfiles repo.
 
 Each agent declares which skills it may use in its frontmatter (`skills:` allow-list).
-Omitted = all discoverable; empty array = none.
+Omitted = all discoverable; empty array = none. Approved names resolve from the Pi
+skills directory first, then `~/.agents/skills/`. Missing skills warn and are skipped
+without blocking startup.
+
+Main's list restricts global skills only. Project-local `.pi/skills`, `.agents/skills`,
+and `.claude/skills` from cwd through the repository root always bypass that list,
+including when cwd is home. This is intentional; do not narrow local discovery to the
+approved global names. Private profiles retain their explicit skill scopes.
 
 ## Important notes
 

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { resolvePiPackage } from "./pi-runtime.mjs";
 export { resolvePiPackage } from "./pi-runtime.mjs";
 import { parseAgentProfile } from "./definition.mjs";
+import { resolveSkillDirectories } from "./skills.mjs";
 import { prepareProfileContinuation, prepareProfileReload, profileReloadEnabled, profileReloadEnvironment } from "./reload.mjs";
 import { repositorySandbox, sandboxArguments } from "../sandbox/policy.mjs";
 
@@ -153,6 +154,8 @@ function projectSkillPaths(cwd) {
 		}
 		directory = parent;
 	}
+	// Main intentionally includes cwd/repository skills outside its global allow-list,
+	// including ~/.agents/skills when the working directory is the home directory.
 	return directories.flatMap((dir) =>
 		[".pi", ".agents", ".claude"].map((name) => path.join(dir, name, "skills")),
 	).filter((dir) => fs.existsSync(dir) && fs.statSync(dir).isDirectory());
@@ -200,17 +203,7 @@ export function buildProfileArgs(profile, agentDir, args, cwd = process.cwd(), s
 	}
 	if (profile.skills !== undefined) {
 		flags.push("--no-skills");
-		for (const skill of profile.skills) {
-			const candidates = [
-				path.join(agentDir, "skills", skill),
-				path.join(os.homedir(), ".agents", "skills", skill),
-			];
-			const skillDir = candidates.find((dir) => fs.existsSync(path.join(dir, "SKILL.md")));
-			if (!skillDir) {
-				if (profile.name !== "main") throw new Error(`Missing profile skill: ${skill}`);
-				console.error(`pi profile: main skill ${skill} is not installed; skipping`);
-				continue;
-			}
+		for (const skillDir of resolveSkillDirectories(profile.skills, agentDir)) {
 			flags.push("--skill", skillDir);
 		}
 	}
@@ -271,6 +264,12 @@ export function runCli(cli, args, env, identity) {
 		const supervised = identity && profileReloadEnabled(identity.userArgs);
 		const token = supervised ? randomUUID() : undefined;
 		const childEnv = { ...env };
+		delete childEnv.PI_PROFILE_SKILL_WARNINGS;
+		if (identity?.profile.skills) {
+			const warnings = [];
+			resolveSkillDirectories(identity.profile.skills, identity.agentDir, (warning) => warnings.push(warning));
+			if (warnings.length) childEnv.PI_PROFILE_SKILL_WARNINGS = JSON.stringify(warnings);
+		}
 		if (token) childEnv.PI_PROFILE_RELOAD_TOKEN = token;
 		else delete childEnv.PI_PROFILE_RELOAD_TOKEN;
 		let childArgs = args;

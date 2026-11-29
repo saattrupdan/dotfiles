@@ -42,6 +42,13 @@ export function requestProfileReload(state, transport = process, timeout = 10000
 }
 
 export default function profileReloadExtension(pi) {
+	const warnings = JSON.parse(process.env.PI_PROFILE_SKILL_WARNINGS ?? "[]");
+	delete process.env.PI_PROFILE_SKILL_WARNINGS;
+	if (warnings.length) {
+		pi.on("session_start", (_event, ctx) => {
+			for (const warning of warnings) ctx.ui.notify(warning, "warning");
+		});
+	}
 	if (!process.send || !process.connected || !process.env.PI_PROFILE_RELOAD_TOKEN) return;
 	pi.on("session_shutdown", async (event, ctx) => {
 		if (event.reason !== "reload") return;

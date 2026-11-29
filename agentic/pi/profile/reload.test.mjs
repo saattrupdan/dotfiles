@@ -106,7 +106,7 @@ function fixture(options = {}) {
 	const profile = (name) =>
 		fs.writeFileSync(
 			path.join(agentDir, "agents", `${role}.md`),
-			`---\nname: ${role}\ndescription: Reload test\nsubagent: false\ntools: [${name}_tool]\nextensions: [${options.consume ? "consumer, " : ""}${options.loop ? "loop, " : ""}${name}${options.worktree ? ", git-worktree-isolation" : ""}]\nskills: ${name === "new" ? "[fixture]" : "[]"}\n---\nUnique ${name} system prompt.\n`,
+			`---\nname: ${role}\ndescription: Reload test\nsubagent: false\ntools: [${name}_tool]\nextensions: [${options.consume ? "consumer, " : ""}${options.loop ? "loop, " : ""}${name}${options.worktree ? ", git-worktree-isolation" : ""}]\nskills: ${JSON.stringify(options.skills ?? (name === "new" ? ["fixture"] : []))}\n---\nUnique ${name} system prompt.\n`,
 		);
 	profile("old");
 	const session =
@@ -259,6 +259,19 @@ function fixture(options = {}) {
 		},
 	};
 }
+
+test("missing approved skills warn in Pi without blocking a private session", { timeout: 30000 }, async () => {
+	const f = fixture({ role: "librarian", skills: ["fixture", "missing-optional-skill"] });
+	try {
+		const state = await f.wait(1);
+		assert.deepEqual(state.active, ["old_tool"]);
+		assert.ok(state.commands.some((command) => command.source === "skill" && command.name.includes("fixture")));
+		assert.ok(!state.commands.some((command) => command.source === "skill" && command.name.includes("missing-optional-skill")));
+		assert.match(f.output, /missing-optional-skill/);
+	} finally {
+		await f.close();
+	}
+});
 
 test(
 	"native /reload rereads profile resources and resumes the same conversation",

@@ -24,6 +24,29 @@ test("discovers skills explicitly selected by the profile launcher", () => {
 	}
 });
 
+test("normal discovery loads external skills directly without widening explicit lists", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-skill-external-"));
+	const oldHome = process.env.HOME;
+	const oldAgentDir = process.env.PI_CODING_AGENT_DIR;
+	try {
+		process.env.HOME = path.join(root, "home");
+		process.env.PI_CODING_AGENT_DIR = path.join(root, "agent");
+		const external = path.join(process.env.HOME, ".agents", "skills", "external-default");
+		fs.mkdirSync(external, { recursive: true });
+		fs.writeFileSync(path.join(external, "SKILL.md"),
+			"---\nname: external-default\ndescription: External default fixture\n---\nFixture instructions.\n");
+		assert.deepEqual(discoverSkills(root, []).map((skill) => skill.name), ["external-default"]);
+		assert.deepEqual(discoverSkills(root, ["--no-skills"]), []);
+		assert.deepEqual(discoverSkills(root, ["--no-skills", "--skill", external]).map((skill) => skill.name), ["external-default"]);
+	} finally {
+		if (oldHome === undefined) delete process.env.HOME;
+		else process.env.HOME = oldHome;
+		if (oldAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+		else process.env.PI_CODING_AGENT_DIR = oldAgentDir;
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("disabled defaults do not leak into the skill tool", () => {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-skill-defaults-"));
 	try {

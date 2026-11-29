@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { createHostModel, startBroker } from "./broker.mjs";
 import { sandboxArguments } from "./policy.mjs";
 import { runSandboxContainer } from "./container-lifecycle.mjs";
+import { resolveSkillDirectories } from "../profile/skills.mjs";
 
 const source = path.dirname(fileURLToPath(import.meta.url));
 export const CONTAINER = "/usr/local/bin/container";
@@ -58,11 +59,8 @@ export async function stageSandboxResources(agentDir, pkg, target) {
 		fs.mkdirSync(path.dirname(destination), { recursive: true });
 		fs.copyFileSync(path.join(agentDir, "extensions", relative), destination);
 	}
-	for (const skill of profile.skills) {
-		const candidates = [path.join(agentDir, "skills", skill), path.join(os.homedir(), ".agents/skills", skill)];
-		const from = candidates.find((dir) => fs.existsSync(path.join(dir, "SKILL.md")));
-		if (!from) throw new Error(`Missing sandbox skill: ${skill}`);
-		copyTree(from, path.join(target, "skills", skill));
+	for (const from of resolveSkillDirectories(profile.skills, agentDir)) {
+		copyTree(from, path.join(target, "skills", path.basename(from)));
 	}
 	const { parseFrontmatter } = await import(`file://${path.join(pkg, "dist/utils/frontmatter.js")}`);
 	// User-owned child prompts are copied, but their capabilities can only narrow this profile.

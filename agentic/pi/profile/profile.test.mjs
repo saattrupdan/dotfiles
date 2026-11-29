@@ -6,6 +6,7 @@ import { afterEach, test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import { parseAgentProfile } from "./definition.mjs";
+import { resolveSkillDirectories } from "./skills.mjs";
 import { buildProfileArgs, loadProfile, resolvePiPackage, selectProfile } from "./launcher.mjs";
 
 const roots = [];
@@ -23,7 +24,7 @@ function root() {
 		"export default () => {};\n",
 	);
 	fs.mkdirSync(path.join(dir, "skills", "memory"), { recursive: true });
-	fs.writeFileSync(path.join(dir, "skills", "memory", "SKILL.md"), "---\nname: memory\n---\n");
+	fs.writeFileSync(path.join(dir, "skills", "memory", "SKILL.md"), "---\nname: memory\ndescription: Memory fixture\n---\nFixture instructions.\n");
 	return dir;
 }
 
@@ -207,7 +208,9 @@ test("main exposes MCP through codemode and keeps concept tools private", async 
 	}
 });
 
-test("resolves allow-listed skills from either user skills directory", () => {
+test("resolves available approved skills and warns about missing skills for any profile", async (context) => {
+	const warnings = [];
+	context.mock.method(console, "warn", (message) => warnings.push(message));
 	const dir = root();
 	const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-profile-home-"));
 	roots.push(home);
@@ -235,14 +238,55 @@ test("resolves allow-listed skills from either user skills directory", () => {
 		);
 		const preferred = buildProfileArgs(profile("main", { skills: ["external"] }), dir, []);
 		assert.equal(preferred[preferred.indexOf("--skill") + 1], local);
-		assert.throws(
-			() => buildProfileArgs(profile("librarian", { skills: ["missing"] }), dir, []),
-			/Missing profile skill: missing/,
-		);
+		const unselected = path.join(home, ".agents", "skills", "unselected");
+		fs.mkdirSync(unselected);
+		fs.writeFileSync(path.join(unselected, "SKILL.md"),
+			"---\nname: unselected\ndescription: Unselected fixture\n---\n");
+		const { loadSkills } = await import(pathToFileURL(path.join(resolvePiPackage(), "dist/core/skills.js")).href);
+		for (const name of ["main", "librarian"]) {
+			const selected = buildProfileArgs(profile(name, { skills: ["external", "missing", "memory"] }), dir, [], dir);
+			const skillPaths = selected.filter((arg, index) => selected[index - 1] === "--skill");
+			const { skills } = loadSkills({ cwd: dir, agentDir: dir, skillPaths, includeDefaults: false });
+			assert.deepEqual(skills.map((skill) => skill.name).sort(), ["external", "memory"]);
+			const unavailable = buildProfileArgs(profile(name, { skills: ["missing"] }), dir, [], dir);
+			assert.ok(unavailable.includes("--no-skills"));
+			assert.ok(!unavailable.includes("--skill"));
+		}
+		assert.ok(warnings.some((message) => message.includes("missing")));
 	} finally {
 		if (originalHome === undefined) delete process.env.HOME;
 		else process.env.HOME = originalHome;
 	}
+});
+
+test("main's cwd-local skills bypass its global allow-list even when cwd is home", () => {
+	const dir = root();
+	const home = root();
+	const originalHome = process.env.HOME;
+	try {
+		process.env.HOME = home;
+		const projectSkills = path.join(home, ".agents", "skills");
+		const local = path.join(projectSkills, "home-local");
+		fs.mkdirSync(local, { recursive: true });
+		fs.writeFileSync(path.join(local, "SKILL.md"), "---\nname: home-local\ndescription: Fixture\n---\n");
+		const args = buildProfileArgs(profile("main", { skills: [] }), dir, [], home);
+		assert.ok(args.includes("--no-skills"));
+		assert.deepEqual(args.filter((arg, index) => args[index - 1] === "--skill"), [projectSkills]);
+	} finally {
+		if (originalHome === undefined) delete process.env.HOME;
+		else process.env.HOME = originalHome;
+	}
+});
+
+test("approved skill names cannot escape their skill directories", () => {
+	const dir = root();
+	const outside = path.join(dir, "outside");
+	fs.mkdirSync(outside);
+	fs.writeFileSync(path.join(outside, "SKILL.md"), "---\nname: outside\ndescription: Fixture\n---\n");
+	const warnings = [];
+	assert.deepEqual(resolveSkillDirectories(["../outside", outside, "memory"], dir, (message) => warnings.push(message)),
+		[path.join(dir, "skills", "memory")]);
+	assert.ok(warnings.some((message) => message.includes("../outside")));
 });
 
 test("main includes repository skills without expanding other profiles or global skills", async () => {

@@ -1,4 +1,6 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 
 import { getAgentDir, loadSkills, type Skill } from "@earendil-works/pi-coding-agent";
 
@@ -102,6 +104,10 @@ export function discoverSkills(cwd: string, argv: string[] = process.argv.slice(
 		if (arg === "--no-skills" || arg === "-ns") includeDefaults = false;
 		else if (arg === "--skill" && argv[index + 1]) skillPaths.push(argv[++index]);
 		else if (arg.startsWith("--skill=")) skillPaths.push(arg.slice("--skill=".length));
+	}
+	if (includeDefaults) {
+		const externalSkills = path.join(os.homedir(), ".agents", "skills");
+		if (fs.existsSync(externalSkills)) skillPaths.push(externalSkills);
 	}
 	const { skills } = loadSkills({
 		cwd,
