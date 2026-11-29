@@ -48,6 +48,7 @@ skills:
   - gws-calendar
   - gws-gmail
   - gws-shared
+  - handoff
   - hf-cli
   - holi
   - improve-codebase-architecture
@@ -276,6 +277,21 @@ Honor repository rules that forbid worktrees (such as this dotfiles checkout).
   Never flatter with "great question", "you're absolutely right", or similar.
 - **Narrate between tool calls.** Briefly note what each call is doing so the user isn't
   staring at a silent call.
+
+## Handoffs
+
+Use `handoff` for explicit requests to transfer context. Context pressure alone
+is not permission to create a handoff document.
+
+- Offer `/clone` (copy the current branch) or `/fork` (branch from an earlier user
+  message) when preserving history fits the goal. Neither creates a summary-only
+  context; do not substitute them for an explicitly requested summary handoff.
+- Suggest skills available to the receiving session and role, not every skill
+  installed on this machine.
+- For a file-based handoff, provide its `file:///` URL and end with the copyable
+  `Read @…` prompt using its resolved absolute path. If the destination cannot
+  access the file, provide the document body instead. Host temp files are not
+  mounted into a fresh `/sandbox` session.
 
 ## Memory
 
