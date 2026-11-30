@@ -1,8 +1,10 @@
 ---
 name: vue
-description: Conventions for Vue.js frontend development, including component structure, code quality, and standard packages. Use when building Vue.js frontends.
-tagline: Vue.js frontend development conventions and component structure
-last-updated: 2026-05-09
+description: >-
+  Dan's default Vue preferences for component structure, styling, and packages. Use
+  for Vue work where repository instructions and established patterns leave a choice.
+tagline: Personal Vue defaults, subordinate to repository conventions
+last-updated: 2026-11-30
 autoload:
   tools:
     - read
@@ -12,69 +14,45 @@ autoload:
     - .vue
 ---
 
-## Vue.js Conventions
+## Scope
 
-### Code Organisation
+These are gap-filling preferences, not migration instructions. Written repository
+rules and consistent existing patterns win. Apply defaults within the requested
+work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
 
-- Keep modules focused and cohesive
-- Prefer many small modules over few large ones
-- All frontend code is in the `src/frontend/` directory.
-- Use the `tree -a --gitignore -I .git .` command to see the directory structure
+## Organisation and components
 
-### Code Quality
+- Prefer consistent seams and deep, cohesive modules with simple interfaces over
+  splitting code to meet file-size or file-count targets.
+- For a new project without an established layout, prefer `src/frontend/`.
+- Prefer `<script setup lang="ts">`, followed by `<template>` and then
+  `<style scoped>` when those sections are needed. Do not add empty sections.
+- Keep imports at the top. Comments explain non-obvious decisions, not the code's
+  literal steps; prefer ASCII in code comments unless the content needs Unicode.
+- Treat 88 columns as a formatting target, not a hard limit. Readability and the
+  repository's formatter take precedence.
 
-#### Quality Checkers
+## Styling and UI components
 
-- We use Prettier for formatting, ESLint for linting and vue-tsc for type checking
-- Ensure that there is a `check` script in `package.json`, defined as:
-  ```json
-  vue-tsc --noEmit && eslint src/frontend --ext .vue,.js,.jsx,.cjs,.mjs,.ts,.tsx,.cts,.mts --fix
-  ```
-- Ensure that the `makefile` has a `check` recipe that includes `npm run check`
-- Ensure that the checks pass
+- Prefer regular CSS classes over Tailwind in a new project. Continue using
+  Tailwind when the repository already uses it.
+- UI component libraries are allowed; a preference for CSS classes is not a ban
+  on component libraries.
+- When shadcn-vue is deliberately chosen, its Tailwind dependency is an explicit
+  exception to the CSS default. Do not introduce it or Tailwind automatically.
 
-#### General Code Conventions
+## Packages and checks
 
-- Code should always fit within 88 characters
-- All `vue` files should contain `<script>`, `<template>` and `<style>` tags, in that
-  order
-- All script tags should be typescript: `<script setup lang="ts">`
-- All style tags should be scoped: `<style scoped>`
-- All imports should happen at the top of each file
-- Use regular CSS, no UI frameworks such as Tailwind
+When the capability is needed and the project has no existing choice, prefer:
 
-### Standard packages
+- `vue-router` for routing.
+- `pinia` for state management.
+- `vue-toastification` for toast notifications.
+- `vue3-spinners` for spinners.
 
-- Use `vue-router` for routing
-- Use `pinia` for state management
-- Use `vue-toastification` for toast notifications
-- Use `vue3-spinners` for spinners
+Reuse facilities already provided by the project or its chosen component library
+rather than adding another package for the same capability.
 
-### Documentation
-
-- Avoid tutorial-style comments that explain what code does.
-- Comments should explain **why**, not **what** (the code itself should be
-  self-explanatory)
-- Always prefer ascii characters over unicode (e.g., arrows as -> over →)
-
-### Example main.ts
-
-```typescript
-import { createApp } from "vue";
-import { createPinia } from "pinia";
-import App from "@/App.vue";
-import router from "@/routes";
-import Toast from "vue-toastification";
-
-import "@/assets/main.css";
-import "vue-toastification/dist/index.css";
-
-const pinia = createPinia();
-const app = createApp(App);
-
-app.use(pinia);
-app.use(router);
-app.use(Toast, {});
-
-app.mount("#app");
-```
+Prefer Prettier, ESLint, and vue-tsc when setting up checks as part of the task.
+Use existing project commands first. Do not add or replace a `check` script or
+Makefile recipe merely because this skill was loaded.

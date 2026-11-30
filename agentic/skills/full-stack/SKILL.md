@@ -1,17 +1,27 @@
 ---
 name: full-stack
-description: Conventions for building full-stack applications with Vue.js frontend, FastAPI backend, PostgreSQL database, and Docker Compose deployment. Use when building full-stack apps.
-tagline: Full-stack, Vue, FastAPI, PostgreSQL, Docker Compose
-last-updated: 2026-05-09
+description: >-
+  Dan's preferred choices for needed web-app roles: Vue, FastAPI, PostgreSQL with
+  SQLModel, NGINX, and Docker Compose. Use only where repository conventions leave
+  the choice open; this is not a mandatory stack bundle.
+tagline: Personal web-stack defaults, subordinate to repository conventions
+last-updated: 2026-11-30
 ---
 
-## Full-stack Conventions
+## Scope
 
-### Stack
+These are gap-filling preferences, not migration instructions. Written repository
+rules and consistent existing patterns win. Apply defaults within the requested
+work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
 
-- Vue.js for frontend - use the `vue` skill for more info
-- FastAPI (Python) for backend - use the `fastapi` skill for more info
-- A PostgreSQL database with the Python package `sqlmodel` to interact with it from the
-  API - docs are available at <https://sqlmodel.tiangolo.com/>.
-- NGINX for reverse proxy
-- Docker Compose for deployment
+## Preferred choices by needed role
+
+- Frontend: Vue; follow the **vue** skill's preferences.
+- Python HTTP API: FastAPI; follow the **fastapi** and **python** skills.
+- Relational persistence: PostgreSQL with SQLModel; follow the **sqlmodel** skill.
+- Reverse proxy: NGINX when a separate proxy is needed.
+- Deployment: Docker Compose when an app-managed container deployment is needed.
+
+Choose only the roles the application actually needs. A frontend does not imply
+an API, an API does not imply a database, and a managed host may already provide
+proxying and deployment. Do not provision unused layers for possible future work.

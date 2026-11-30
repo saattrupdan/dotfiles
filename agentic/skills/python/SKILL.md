@@ -1,10 +1,10 @@
 ---
 name: python
-description:
-  Conventions for Python code style, organisation, quality checks, and documentation.
-  Use when building or reviewing Python projects.
-tagline: Python code style, organisation, quality checks
-last-updated: 2026-05-09
+description: >-
+  Dan's default Python preferences for tooling, typing, organisation, and style.
+  Use where repository instructions and established Python patterns leave a choice.
+tagline: Personal Python defaults, subordinate to repository conventions
+last-updated: 2026-11-30
 autoload:
   tools:
     - read
@@ -22,189 +22,83 @@ autoload:
     - uv.lock
 ---
 
-## Python Conventions
+## Scope
 
-### Execution
+These are gap-filling preferences, not migration instructions. Written repository
+rules and consistent existing patterns win. Apply defaults within the requested
+work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
 
-- **Always use `uv run`** to execute Python scripts and commands — never use
-  `.venv/bin/python`, `python -m`, or activate a virtual environment. E.g.:
-  `uv run script.py`, `uv run pytest`, `uv run ruff check`.
+## Tooling and layout
 
-### Natural Language
+- Prefer `uv run` for Python execution and `pyproject.toml` for dependencies when
+  the repository has no established alternative.
+- Add dependencies with `uv add <package>` and development dependencies with
+  `uv add --group=dev <package>` when dependency work is needed.
+- For a new project without an established layout, prefer `src/<project_name>/`
+  for importable modules, `src/scripts/` for project scripts, and `tests/` for
+  tests. Keep optional configuration in `config/` when the project needs it.
+  This does not change the agent's rules for temporary or one-off scripts.
+- Prefer consistent seams and deep, cohesive modules with simple interfaces over
+  splitting code to meet file-size or file-count targets.
 
-- Write in British English, never American English. This also holds for comments,
-  docstrings and other documentation.
+## Checks
 
-### General Conventions
+Use the repository's existing check and test commands. Inspect combined targets
+before running them so test execution follows the active workflow's permissions.
+Do not create a Makefile or replace check scripts just to match these defaults.
 
-- Use `pyproject.toml`, not `requirements.txt` for dependency management
-- Do not read entire files, find the relevant line(s) with command-line tools, and only
-  read those lines
+When tooling setup is part of the task and no choice exists, prefer:
 
-### Code Organisation
+- Formatting: `uv run ruff format`.
+- Linting: `uv run ruff check`; use `--fix` deliberately and inspect its changes.
+- Type checking: `uv run ty check`.
+- Tests: `uv run pytest`, when test execution is called for by the active workflow.
 
-- Keep modules focused and cohesive
-- Prefer many small modules over few large ones
-- All code modules are in the `src/<project_name>` directory. These are not executed but
-  are imported by the scripts
-- All scripts are in the `src/scripts` directory. These are executed with `uv run`
-- All tests are in the `tests/` directory
-- Configs are sometimes available and if so, they are in the `config/` directory
-- There will always be a `pyproject.toml` file in the root directory
-- Use `uv add <package>` to add packages to the project, do not just add them manually
-  to `pyproject.toml`. Add development dependencies with `uv add --group=dev <package>`
-- Use the `tree -a --gitignore -I .git .` command to see the directory structure
+Fix lint findings rather than adding ignore comments or configuration to hide them.
 
-### Code Quality
+## Code style
 
-#### Quality Checkers
+- Use British English in comments, docstrings, and other prose.
+- Treat 88 columns as a formatting target, not a hard limit. Readability and the
+  repository's formatter take precedence.
+- Keep imports at the top, except when avoiding a demonstrated circular import;
+  explain that exception next to the import.
+- Order modules from high-level entry points to the helpers they use. Put `main`
+  first when present; do not split cohesive code merely to make files shorter.
+- Prefer f-strings for string construction. Parameterised logging is fine.
+- Use `print` for intentional CLI results, including JSON or piped output. Use
+  logging for diagnostics, keeping diagnostics separate from result output.
+- Prefer `pathlib.Path` for filesystem paths.
+- Prefer relative imports within a package and absolute imports in scripts and
+  tests.
+- Use a leading underscore for private helpers and prefer keyword arguments when
+  calling functions.
 
-- In most projects, you can simply run `make check` to run formatters, linters and type
-  checkers. If this doesn't work, then you can code formatters with
-  `uv run ruff format`, linters with `uv run ruff check --fix` and type checkers with
-  `uv run ty check`.
-  - You are not allowed to ignore the linting errors, neither by using comments or by
-    adding ignore rules in the `pyproject.toml` file. You have to fix them.
-  - If you have linting mistakes, then they can often be fixed automatically by running
-    `make check`, since that runs the checks with the `--fix` flag.
-- You can usually run tests with `make test`. If this doesn't work, you can use
-  `uv run pytest` instead. Only run tests if the `tests/` directory exists.
+## Typing
 
-#### General Code Conventions
+- Explicitly type function and method signatures, meaningful data structures,
+  and boundaries. Rely on inference for obvious local variables.
+- Prefer Python 3.12+ syntax for new projects: `list[T]`, `dict[K, V]`, `X | Y`,
+  and `X | None`. Do not upgrade a repository's supported Python version merely
+  to use these defaults.
+- Use `import typing as t` for typing-only names and
+  `import collections.abc as c` for `c.Iterable`, `c.Generator`, and `c.Callable`.
+- Do not use `Any`. Use `object` with narrowing or validation, explicit models,
+  or `t.TypedDict` for dynamic data. Keep external uncertainty out of core logic.
+- Use meaningful type-variable names for genuine generic relationships. Do not
+  substitute an unconstrained type variable just to disguise unknown data.
+- Use `None` for functions that return normally without a value. Use `t.Never`
+  for functions that never return normally; these are different contracts.
 
-- Code should always fit within 88 characters
-- All imports should happen at the top of each file. The only excuse for not doing this
-  is if the import would cause a circular import, in which case this should be stated in
-  a comment next to the import statement
-- Order functions in order of computation order, so that main functions are at the top
-  and all helper functions used are always beneath them.
-- Never use the old %-style string formatting. Use f-strings instead
-- Never use `print` statements - use a logger instead
-- Use `pathlib.Path` objects over strings for file paths
-- Functions and classes in a module or script should be ordered from the most high-level
-  to the most low-level. For example, if a function is a helper function that is only
-  used by another function, then the helper function should come after the function that
-  uses it. If there is a `main` function, then it should always be first
-- When we import things in modules from other modules in the package, we always do it
-  using relative imports:
+## Documentation
 
-  ```python title="src/mypackage/module.py"
-  from .another_module import some_function
-  ```
-
-- When we import things in scripts from other modules or other scripts, we always do it
-  using absolute imports:
-
-  ```python title="src/scripts/script.py"
-  from mypackage.module import some_function
-  from another_script import some_other_function
-  ```
-
-  This also holds when we're importing things from modules in our tests.
-
-#### Type Hints
-
-- Fully type-annotate all functions, methods, and variables
-- Target Python 3.12+ syntax:
-  - Use `list[T]`, `dict[K, V]`, `set[T]` (not `List`, `Dict`, `Set` from typing)
-  - Use `X | Y` for unions (not `Union[X, Y]`)
-  - Use `X | None` for optional types (not `Optional[X]`)
-- Always use `import typing as t` and use the `t.` prefix for types from the typing
-  module, such as `t.Literal`, `t.TypeAlias` or `t.TYPE_CHECKING`
-- For `Iterable`, `Generator` and `Callable`, use these from the `collections.abc`
-  module, not from `typing`. Import this as `import collections.abc as c` and refer to
-  the types as `c.Iterable`, `c.Generator` and `c.Callable`, etc.
-- Do not use the `Any` type. You can often use `t.TypeVar` instead, but always give such
-  type variables meaningful names, and not just single letter names like `T`. If it's a
-  dictionary, you can use `t.TypedDict` instead.
-- Use the `None` return type for functions that do not return anything. Never use the
-  `NoReturn` type.
-
-#### Functions
-
-- Use a single leading underscore (`_`) for protected functions which should not be
-  imported from outside the module, or for protected methods which should not be used
-  outside the class they are defined in
-- Always prefer to call functions with keyword arguments over positional arguments
-- Example:
-
-  ```python
-  def process_items(items: list[Item]) -> list[Result]:
-      ...
-
-  process_items(items=items)
-  ```
-
-### Documentation
-
-- Avoid tutorial-style `#` comments that explain what code does.
-- Comments should explain **why**, not **what** (the code itself should be
-  self-explanatory)
-- Use Google-style docstrings for all functions and methods, including private ones, and
-  for all public classes and modules.
-- Include an `Args` section when a function or method has arguments (excluding `self`
-  and `cls`), and a `Returns` section when it returns a non-`None` value. These
-  requirements also apply to private functions and methods.
-- Always include a newline after the name of each argument and exception in the
-  docstring.
-- Always prefer ascii characters over unicode (e.g., arrows as -> over →)
-- Example:
-
-  ```python
-  def process_items(items: list[Item], log: bool) -> list[Result]:
-      """Process items and return results.
-
-      Args:
-          items:
-            List of items to process.
-          log:
-            Whether to log progress.
-
-      Returns:
-          List of processed results.
-
-      Raises:
-          ValueError:
-            If items list is empty.
-      """
-      if log:
-          logger.info("Processing items")
-      return batch_process(items=items)
-  ```
-
-- Omit the `Returns` section when the function returns `None` - example:
-
-  ```python
-  def process_items(items: list[Item], log: bool) -> None:
-      """Process items.
-
-      Args:
-          items:
-            List of items to process.
-          log:
-            Whether to log progress.
-      """
-      if log:
-          logger.info("Processing items")
-      batch_process(items=items)
-  ```
-
-- If an argument has a default value, mark it as optional in the docstring - example:
-
-  ```python
-  def process_items(items: list[Item], log: bool = False) -> list[Result]:
-      """Process items and return results.
-
-      Args:
-          items:
-            List of items to process.
-          log (optional):
-            Whether to log progress. Defaults to False.
-
-      Returns:
-          List of processed results.
-      """
-      if log:
-          logger.info("Processing items")
-      return batch_process(items=items)
-  ```
+- Comments explain non-obvious decisions, not the code's literal steps. Prefer
+  ASCII in code comments unless the content needs Unicode.
+- Use Google-style docstrings for meaningful contracts and non-obvious behavior,
+  including private helpers when their contract needs explanation.
+- Skip docstrings that merely repeat the name or type annotations. Public APIs
+  should explain behavior callers need to know.
+- Include `Args`, `Returns`, or `Raises` sections when they add useful information;
+  omit a `Returns` section for `None`. When documenting an argument or exception,
+  put its description on the next line. Document meaningful default behavior
+  rather than mechanically restating every default value.

@@ -1,8 +1,10 @@
 ---
 name: fastapi
-description: Conventions for building FastAPI applications in Python. Use when building or reviewing FastAPI backends.
-tagline: FastAPI backend application development conventions in Python
-last-updated: 2026-05-09
+description: >-
+  Dan's default FastAPI preferences for Python APIs. Use where repository
+  instructions and established backend patterns leave a choice.
+tagline: Personal FastAPI defaults, subordinate to repository conventions
+last-updated: 2026-11-30
 autoload:
   tools:
     - read
@@ -17,9 +19,19 @@ autoload:
     - "**/routes.py"
 ---
 
-## FastAPI Conventions
+## Scope
 
-- Use the Python package `fastapi` to build the API: <https://fastapi.tiangolo.com/>
-- Use the `lifespan` when building the `FastAPI` object
-- Use FastAPI routers to organise the API
-- Satisfy the general Python conventions
+These are gap-filling preferences, not migration instructions. Written repository
+rules and consistent existing patterns win. Apply defaults within the requested
+work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
+
+## Defaults
+
+- Prefer FastAPI when a Python HTTP API is needed and no framework is established.
+  Do not add a backend to a task that does not need one.
+- Prefer FastAPI's `lifespan` for application startup and shutdown resources.
+  Do not add an empty lifespan solely to satisfy a convention.
+- Organise routers around cohesive API boundaries, not arbitrary size targets.
+- Follow the **python** skill's preferences where repository conventions leave gaps.
+
+Reference: <https://fastapi.tiangolo.com/>.
