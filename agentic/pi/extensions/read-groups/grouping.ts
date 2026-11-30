@@ -5,6 +5,7 @@ import type {
 	ToolExecutionComponent,
 } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Text, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { installCompactToolSpacing } from "../codemode-collapse/layout.ts";
 
 export interface NativeRows {
 	AssistantMessageComponent: typeof AssistantMessageComponent;
@@ -25,7 +26,7 @@ interface View {
 	requestRender(): void;
 }
 
-const ATTACHED = Symbol.for("pi.readGroups.chat");
+const ATTACHED = Symbol.for("pi.readGroups.compactChat");
 
 class ReadGroup implements Component {
 	private height = 0;
@@ -61,6 +62,7 @@ export function attachReadGroups(chat: Container, native: NativeRows, view: View
 	const originalRender = chat.render.bind(chat);
 	const originalMouse = chat.handleMouse.bind(chat);
 	const projected = new Container();
+	installCompactToolSpacing(projected, (child) => child instanceof native.ToolExecutionComponent || child instanceof ReadGroup);
 	let enabled = true;
 
 	chat.render = (width) => {

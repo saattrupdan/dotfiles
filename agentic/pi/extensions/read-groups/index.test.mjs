@@ -13,7 +13,9 @@ const require = createRequire(path.join(root, "../_outliner/package.json"));
 const { createJiti } = require("jiti");
 const jiti = createJiti(import.meta.url, { moduleCache: false });
 const { patchReadGrouping } = await jiti.import(path.join(root, "index.ts"));
-const { readCallRenderers } = await jiti.import(path.join(root, "../_tool-display/renderers.ts"));
+const { readCallRenderers, collapseCodemodeRenderers } = await jiti.import(path.join(root, "../_tool-display/renderers.ts"));
+const { installCompactCodemodeLayout, installCompactToolSpacing } = await jiti.import(path.join(root, "../codemode-collapse/layout.ts"));
+await installCompactCodemodeLayout();
 // Exercise the same bundled classes used by the installed CLI, not a second dist/index.js graph.
 const native = await import(pathToFileURL(path.join(getPackageDir(), "dist/bundle/index.js")));
 native.initTheme("dark");
@@ -23,6 +25,7 @@ let nextId = 0;
 
 function harness({ attach = true } = {}) {
 	const chat = new Container();
+	installCompactToolSpacing(chat, (child) => child instanceof native.ToolExecutionComponent);
 	const normalRender = chat.render.bind(chat);
 	let redraws = 0;
 	const mode = {
@@ -49,7 +52,7 @@ function harness({ attach = true } = {}) {
 		programStatus: { handleEvent() {} },
 		maybeShowInstallChangeWarning() {},
 	};
-	for (const name of ["addMessageToChat", "renderSessionItems", "setToolsExpanded", "handleEvent"])
+	for (const name of ["addMessageToChat", "renderSessionEntries", "renderSessionItems", "setToolsExpanded", "handleEvent"])
 		mode[name] = native.InteractiveMode.prototype[name];
 	const context = native.InteractiveMode.prototype.createExtensionUIContext.call(mode);
 	if (attach) mode.renderSessionItems([]);
@@ -301,4 +304,29 @@ test("non-read transcript mouse handlers still receive their native coordinates"
 	assert.equal(click(h, 4)?.handled, true);
 	assert.equal(received.y, 0);
 	assert.equal(received.height, 1);
+});
+
+test("compact codemode rows compose with read grouping in history, live updates and rebuilds", () => {
+	const h = harness();
+	h.mode.getRegisteredToolDefinition = (name) => name === "codemode" ? collapseCodemodeRenderers() : readCallRenderers;
+	const intro = { role: "assistant", content: [{ type: "text", text: "Before" }], stopReason: "stop" };
+	const call = (id, description) => ({ role: "assistant", content: [{ type: "toolCall", id, name: "codemode", arguments: { description, code: "text(42)" } }], stopReason: "toolUse" });
+	const result = (id) => ({ role: "toolResult", toolCallId: id, toolName: "codemode", content: [{ type: "text", text: "full result" }], isError: false });
+	const messages = [intro, call("compact-a", "Read files"), result("compact-a"), call("compact-b", "Check changes"), result("compact-b"), { ...intro, content: [{ type: "text", text: "After" }] }];
+	const entries = messages.map((message, index) => ({ type: "message", id: String(index), timestamp: new Date(0).toISOString(), message }));
+	h.chat.clear();
+	h.mode.renderSessionEntries(entries.slice(0, 3));
+	assert.deepEqual(plain(h.chat.render(80)).split("\n").map((line) => line.trimEnd()), ["", " Before", "", " ✓ Read files"]);
+	h.mode.renderSessionEntries(entries.slice(3));
+	const expected = ["", " Before", "", " ✓ Read files", " ✓ Check changes", "", " After"];
+	assert.deepEqual(plain(h.chat.render(80)).split("\n").map((line) => line.trimEnd()), expected);
+	h.chat.clear();
+	h.mode.renderSessionEntries(entries);
+	assert.deepEqual(plain(h.chat.render(80)).split("\n").map((line) => line.trimEnd()), expected);
+	const y = expected.indexOf(" ✓ Check changes");
+	click(h, y, 40);
+	assert.match(plain(h.chat.render(40)), /full result/);
+	h.mode.setToolsExpanded(true);
+	h.mode.setToolsExpanded(false);
+	assert.deepEqual(plain(h.chat.render(80)).split("\n").map((line) => line.trimEnd()), expected);
 });

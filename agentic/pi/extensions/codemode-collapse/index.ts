@@ -2,6 +2,7 @@
 import { createCodemodeExtension, type ExtensionAPI, type ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { collapseCodemodeRenderers } from "../_tool-display/renderers.ts";
+import { installCompactCodemodeLayout } from "./layout.ts";
 
 function describeInput(description: string): string {
 	return description.replace(
@@ -10,7 +11,7 @@ function describeInput(description: string): string {
 	);
 }
 
-export default function (pi: ExtensionAPI): void {
+export default function (pi: ExtensionAPI): Promise<void> {
 	createCodemodeExtension()({
 		...pi,
 		registerTool(tool) {
@@ -43,4 +44,5 @@ export default function (pi: ExtensionAPI): void {
 	});
 	pi.registerToolRenderer((name, next) =>
 		name === "codemode" ? collapseCodemodeRenderers(next()) : next());
+	return installCompactCodemodeLayout();
 }

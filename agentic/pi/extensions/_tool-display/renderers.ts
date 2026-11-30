@@ -6,7 +6,7 @@ import type {
 	ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
 import type { DisplayArgs, DisplayRenderers } from "./types.ts";
-import { Container, Text, type Component } from "@earendil-works/pi-tui";
+import { Container, Text, TruncatedText, type Component } from "@earendil-works/pi-tui";
 import { stopNativeTimer } from "./native.ts";
 import { renderExpandedCall } from "./expanded-call.ts";
 import { safeCommandPreview } from "../web-browse/command.ts";
@@ -401,19 +401,14 @@ export function createBashResultRenderer(
 }
 
 export const codemodeRenderers: DisplayRenderers = {
-	renderCall(args, theme) {
+	renderCall(args, theme, context) {
 		const description = typeof args?.description === "string" ? args.description.trim() : "";
-		return new Text(
-			theme.fg("toolTitle", theme.bold("codemode")) +
-				(description ? ` ${theme.fg("accent", description)}` : ""),
-			0,
-			0,
-		);
+		const [symbol, color] = context.isPartial ? ["⋯", "warning"] : context.isError ? ["✗", "error"] : ["✓", "success"];
+		return new TruncatedText(theme.fg(color as "warning" | "error" | "success", symbol) +
+			(description ? ` ${theme.fg("accent", description)}` : ""), context.outputPad ?? 0, 0);
 	},
-	renderResult(_result, options, theme, context) {
-		if (options.isPartial) return new Text(theme.fg("warning", "⋯ codemode running"), 0, 0);
-		if (context.isError) return new Text(theme.fg("error", "✗ codemode failed"), 0, 0);
-		return new Text(theme.fg("success", "✓ codemode executed"), 0, 0);
+	renderResult() {
+		return new Container();
 	},
 };
 
@@ -423,6 +418,7 @@ export function collapseCodemodeRenderers(original?: ToolRenderers): ToolRendere
 	const results = new WeakMap<object, Component>();
 	return {
 		...original,
+		renderShell: "self",
 		renderCall(input, theme, context) {
 			const args = input as DisplayArgs;
 			if (!context.expanded) {

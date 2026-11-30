@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import type { ExtensionAPI, ToolRendererResolver } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { Container, Text } from "@earendil-works/pi-tui";
+import { installCompactToolSpacing } from "./layout.ts";
 import { Value } from "typebox/value";
 import { toolPresentation } from "../_tool-display/presentation.ts";
+import { toolRenderers } from "../_tool-display/catalog.ts";
+import { stripVTControlCharacters } from "node:util";
 
 import codemodeCollapse from "./index.ts";
 
@@ -42,6 +45,27 @@ function renderer() {
 	assert.ok(compact.renderResult);
 	return compact;
 }
+
+test("a compact tool row updates from running to completion without a card or output", () => {
+	initTheme("dark");
+	const row = new ToolExecutionComponent("codemode", "compact", { description: "Read files", code: "secret script" },
+		{ showImages: false, outputPad: 0 }, toolRenderers("codemode"), { requestRender() {} } as never, "/tmp");
+	const visible = () => row.render(80).map((line) => stripVTControlCharacters(line).trimEnd()).filter(Boolean);
+	assert.deepEqual(visible(), ["⋯ Read files"]);
+	row.markExecutionStarted();
+	assert.deepEqual(visible(), ["⋯ Read files"]);
+	row.updateResult({ content: [{ type: "text", text: "secret output" }], isError: false });
+	assert.deepEqual(visible(), ["✓ Read files"]);
+	row.updateResult({ content: [{ type: "text", text: "private failure" }], isError: true });
+	assert.deepEqual(visible(), ["✗ Read files"]);
+	// eslint-disable-next-line no-control-regex -- ANSI background escapes must be absent.
+	assert.doesNotMatch(row.render(80).join(""), /\x1b\[(?:4[0-7]|10[0-7]|48;)/);
+	row.setExpanded(true);
+	assert.match(visible().join("\n"), /secret script/);
+	assert.match(visible().join("\n"), /private failure/);
+	row.setExpanded(false);
+	assert.deepEqual(visible(), ["✗ Read files"]);
+});
 
 test("codemode requires a brief single-line description alongside code", () => {
 	const { tool } = registration();
@@ -83,8 +107,8 @@ test("codemode shows its description while hiding code and output until expanded
 	const args = { description: "Inspecting rendering", code: "secret script" };
 	const result = { content: [{ type: "text" as const, text: "secret output" }] };
 	const context = { expanded: false, isError: false };
-	assert.deepEqual(lines(compact.renderCall!(args, theme, context as never)), ["codemode Inspecting rendering"]);
-	assert.deepEqual(lines(compact.renderResult!(result, { expanded: false, isPartial: false }, theme, context as never)), ["✓ codemode executed"]);
+	assert.deepEqual(lines(compact.renderCall!(args, theme, context as never)), ["✓ Inspecting rendering"]);
+	assert.deepEqual(lines(compact.renderResult!(result, { expanded: false, isPartial: false }, theme, context as never)), []);
 	assert.deepEqual(lines(compact.renderCall!(args, theme, { ...context, expanded: true } as never)), ["Inspecting rendering", "full script"]);
 	assert.deepEqual(lines(compact.renderResult!(result, { expanded: true, isPartial: false }, theme, context as never)), ["full result"]);
 });
@@ -102,9 +126,9 @@ test("expanded codemode falls back to submitted arguments when no upstream rende
 
 test("codemode reports running and failure states without leaking output", () => {
 	const compact = renderer();
-	const result = { content: [{ type: "text" as const, text: "private error details" }] };
-	assert.deepEqual(lines(compact.renderResult!(result, { expanded: false, isPartial: true }, theme, { isError: false } as never)), ["⋯ codemode running"]);
-	assert.deepEqual(lines(compact.renderResult!(result, { expanded: false, isPartial: false }, theme, { isError: true } as never)), ["✗ codemode failed"]);
+	const args = { description: "Read files" };
+	assert.deepEqual(lines(compact.renderCall!(args, theme, { expanded: false, isPartial: true } as never)), ["⋯ Read files"]);
+	assert.deepEqual(lines(compact.renderCall!(args, theme, { expanded: false, isPartial: false, isError: true } as never)), ["✗ Read files"]);
 });
 
 test("history and Remote retain the description, including older calls without one", () => {
@@ -112,8 +136,64 @@ test("history and Remote retain the description, including older calls without o
 	const result = { content: [{ type: "text" as const, text: "secret output" }] };
 	for (const outcome of [undefined, result, { ...result, isError: true }]) {
 		const rendered = toolPresentation("codemode", args, outcome, "codemode-history", "/tmp");
-		assert.match(rendered, /codemode Inspecting rendering/);
+		assert.match(rendered, /[⋯✓✗] Inspecting rendering/);
 		assert.doesNotMatch(rendered, /secret script|secret output/);
 	}
-	assert.match(toolPresentation("codemode", { code: "secret script" }, result, "old-call", "/tmp"), /codemode/);
+	assert.equal(toolPresentation("codemode", { code: "secret script" }, result, "old-call", "/tmp").trim(), "✓");
+});
+
+function completeRow(description: string, id = description) {
+	initTheme("dark");
+	const row = new ToolExecutionComponent("codemode", id, { description, code: 'text("full output")' },
+		{ showImages: false, outputPad: 0 }, toolRenderers("codemode"), { requestRender() {} } as never, "/tmp");
+	row.markExecutionStarted();
+	row.updateResult({ content: [{ type: "text", text: "full output" }], isError: false });
+	return row;
+}
+
+function transcriptLines(chat: Container, width = 80) {
+	return chat.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
+}
+
+function assistant(text: string) {
+	return new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text }], stopReason: "stop" } as never, true, undefined, "", 0);
+}
+
+test("adjacent tools share a group while visible messages keep their separator", () => {
+	const chat = new Container();
+	installCompactToolSpacing(chat);
+	installCompactToolSpacing(chat);
+	chat.addChild(assistant("Before"));
+	const first = completeRow("Read files");
+	const second = completeRow("Check changes");
+	chat.addChild(first);
+	assert.deepEqual(transcriptLines(chat), ["", "Before", "", "✓ Read files"]);
+	const thinking = new AssistantMessageComponent({ role: "assistant", content: [{ type: "thinking", thinking: "Reasoning" }], stopReason: "toolUse" } as never, true, undefined, "", 0);
+	chat.addChild(thinking);
+	chat.addChild(second);
+	chat.addChild(assistant("After"));
+	assert.deepEqual(transcriptLines(chat), ["", "Before", "", "✓ Read files", "✓ Check changes", "", "After"]);
+	thinking.setHideThinkingBlock(false);
+	assert.deepEqual(transcriptLines(chat), ["", "Before", "", "✓ Read files", "", "Reasoning", "", "✓ Check changes", "", "After"]);
+	thinking.setHideThinkingBlock(true);
+	const restored = new Container();
+	for (const child of [assistant("Before"), completeRow("Read files"), completeRow("Check changes"), assistant("After")]) restored.addChild(child);
+	installCompactToolSpacing(restored);
+	assert.deepEqual(transcriptLines(chat), transcriptLines(restored));
+	assert.equal(transcriptLines(chat, 8).filter((line) => line.startsWith("✓")).length, 2);
+});
+
+test("clicks hit compacted tool rows after resize and expansion", () => {
+	const chat = new Container();
+	installCompactToolSpacing(chat);
+	const first = completeRow("Read files"), second = completeRow("Check changes");
+	chat.addChild(first);
+	chat.addChild(second);
+	assert.deepEqual(transcriptLines(chat), ["", "✓ Read files", "✓ Check changes"]);
+	chat.handleMouse({ type: "click", button: "left", x: 1, y: 2, screenX: 1, screenY: 2, width: 40, height: 3, shift: false, alt: false, ctrl: false });
+	assert.match(transcriptLines(chat, 40).join("\n"), /full output/);
+	const labelRow = transcriptLines(chat, 40).findIndex((line) => line === "Check changes");
+	assert.ok(labelRow > 0);
+	chat.handleMouse({ type: "click", button: "left", x: 1, y: labelRow, screenX: 1, screenY: labelRow, width: 80, height: 40, shift: false, alt: false, ctrl: false });
+	assert.deepEqual(transcriptLines(chat), ["", "✓ Read files", "✓ Check changes"]);
 });

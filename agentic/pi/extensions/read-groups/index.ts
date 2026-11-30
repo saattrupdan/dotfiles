@@ -6,7 +6,7 @@ import { getPackageDir, type ExtensionAPI, type ExtensionUIContext } from "@eare
 import type { Container } from "@earendil-works/pi-tui";
 import { attachReadGroups, type NativeRows } from "./grouping.ts";
 
-const PATCHED = Symbol.for("pi.readGroups.runtime");
+const PATCHED = Symbol.for("pi.readGroups.compactRuntime");
 
 interface InteractiveHost {
 	chatContainer?: Container;
