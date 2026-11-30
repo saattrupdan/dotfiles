@@ -21,6 +21,24 @@ function record(value: unknown): value is RecordValue {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+/** Attach submitted arguments before paging can separate calls from their results. */
+export function withToolArguments(messages: RecordValue[]): RecordValue[] {
+  const calls = new Map<string, unknown>();
+  for (const message of messages) {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) continue;
+    for (const part of message.content)
+      if (record(part) && part.type === "toolCall" && typeof part.id === "string")
+        calls.set(part.id, part.arguments);
+  }
+  return messages.map((message) =>
+    message.role === "toolResult" &&
+    typeof message.toolCallId === "string" &&
+    calls.has(message.toolCallId)
+      ? { ...message, remoteToolArguments: calls.get(message.toolCallId) }
+      : message,
+  );
+}
+
 /** Adds native display text to transport copies, never to native history or stored events. */
 export class ToolDisplay {
   private load?: Promise<Present | undefined>;
@@ -124,9 +142,11 @@ export class ToolDisplay {
           typeof message.toolName === "string"
             ? message.toolName
             : (call?.name ?? "tool");
-        const block = text(name, call?.args, message, id);
+        const args = message.remoteToolArguments ?? call?.args;
+        const block = text(name, args, message, id);
         return {
           ...message,
+          remoteToolArguments: args,
           toolDisplay: block.text,
           toolDisplayStyles: [...block.styles],
         };

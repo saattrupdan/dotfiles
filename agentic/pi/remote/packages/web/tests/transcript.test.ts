@@ -1,37 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import { createContext, runInContext } from "node:vm";
-import { parse, compileScript } from "vue/compiler-sfc";
-import { transformSync } from "esbuild";
+import {
+  messageParts as parts,
+  transcriptRows,
+  toolState,
+  statusGlyph,
+  toolLabel,
+  nestedToolCalls,
+} from "../src/frontend/lib/tool-transcript.ts";
 import type { Message } from "../src/frontend/stores/sessions.ts";
+import { offlineMessages } from "../src/frontend/lib/offline-library.ts";
 
-const source = fs.readFileSync(
-  new URL("../src/frontend/components/Transcript.vue", import.meta.url),
-  "utf8",
-);
-const { descriptor } = parse(source);
-const ast = compileScript(descriptor, { id: "transcript-test" }).scriptSetupAst!;
-const declaration = ast.find(
-  (node) =>
-    node.type === "VariableDeclaration" &&
-    node.declarations.some(
-      (item) => item.id.type === "Identifier" && item.id.name === "parts",
-    ),
-)!;
-const context = createContext({});
-runInContext(
-  transformSync(
-    descriptor.scriptSetup!.content.slice(declaration.start!, declaration.end!) +
-      "\nglobalThis.fixtureParts = parts;",
-    { loader: "ts" },
-  ).code,
-  context,
-);
-const parts = context.fixtureParts as (message: Message) => Array<{
-  type: string;
-  text?: string;
-}>;
 const annotation =
   "[Image: original 3024x4032, displayed at 1500x2000. Multiply coordinates by 2.02 to map to original image.]";
 const image = { type: "image", mimeType: "image/png", data: "fixture" };
@@ -77,4 +56,226 @@ test("transcript preserves sizing text that is not an adjacent generated image b
   const caption = { type: "text", text: annotation };
   const content = [caption, { type: "text", text: "Quoted metadata." }, image];
   assert.equal(parts({ role: "user", content })[0], caption);
+});
+
+const codeCall = (id = "code") => ({
+  type: "toolCall",
+  id,
+  name: "codemode",
+  arguments: {
+    description: "Inspecting call details",
+    code: 'text("retained output");',
+  },
+});
+
+test("tools retain submitted order and interleaved text when parallel results arrive in reverse", () => {
+  const assistant: Message = {
+    role: "assistant",
+    content: [
+      { type: "text", text: "Before" },
+      codeCall(),
+      { type: "text", text: "Between" },
+      { type: "toolCall", id: "read", name: "read", arguments: { path: "source.ts" } },
+      { type: "thinking", thinking: "Thinking" },
+      { type: "text", text: "After" },
+    ],
+  };
+  const pending = transcriptRows([assistant]);
+  const completed = transcriptRows([
+    assistant,
+    { role: "toolResult", toolCallId: "read", toolName: "read", content: "file" },
+    {
+      role: "toolResult",
+      toolCallId: "code",
+      toolName: "codemode",
+      content: "retained output",
+    },
+  ]);
+  assert.deepEqual(
+    completed.map((row) => row.kind),
+    ["message", "tool", "message", "tool", "thinking", "message"],
+  );
+  assert.deepEqual(
+    completed.map((row) => row.key),
+    pending.map((row) => row.key),
+  );
+  assert.deepEqual(
+    completed.filter((row) => row.kind === "tool").map((row) => row.name),
+    ["codemode", "read"],
+  );
+  assert.deepEqual(
+    completed
+      .filter((row) => row.kind === "message")
+      .map((row) => parts(row.message)[0]?.text),
+    ["Before", "Between", "After"],
+  );
+});
+
+test("one-line labels prefer the submitted description and use actual result state", () => {
+  const pending = transcriptRows([{ role: "assistant", content: [codeCall()] }])[0]!;
+  assert.equal(pending.kind, "tool");
+  if (pending.kind !== "tool") return;
+  assert.equal(toolLabel(pending), "Inspecting call details");
+  assert.equal(statusGlyph(toolState(pending)), "⋯");
+  assert.equal(
+    statusGlyph(
+      toolState({
+        ...pending,
+        result: { isError: false },
+        display: "✗ misleading text",
+      }),
+    ),
+    "✓",
+  );
+  assert.equal(
+    statusGlyph(
+      toolState({
+        ...pending,
+        result: { isError: true },
+        display: "✓ misleading text",
+      }),
+    ),
+    "✗",
+  );
+  assert.equal(toolLabel({ ...pending, args: undefined, display: "✓" }), "codemode");
+});
+
+test("result-only windows have useful arguments and native labels without a prior call cache", () => {
+  const rows = transcriptRows([
+    {
+      role: "toolResult",
+      toolName: "codemode",
+      toolCallId: "orphan",
+      remoteToolArguments: codeCall().arguments,
+      toolDisplay: "✓ Inspecting call details",
+      content: "output",
+    },
+  ]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.kind, "tool");
+  if (rows[0]!.kind === "tool") {
+    assert.equal(toolLabel(rows[0]), "Inspecting call details");
+    assert.deepEqual(rows[0].args, codeCall().arguments);
+  }
+});
+
+test("expanded detail keeps every retained nested call, native arguments and model calls", () => {
+  const calls = Array.from({ length: 12 }, (_, i) => ({
+    id: `code/${i}`,
+    name: "read",
+    arguments: { path: `source-${i}.ts` },
+    status: i === 3 ? "error" : "ok",
+    error: i === 3 ? "missing" : undefined,
+  }));
+  calls.push({
+    id: "code/0/1",
+    name: "search",
+    arguments: { path: "descendant" },
+    status: "ok",
+    error: undefined,
+  });
+  const output: Message = {
+    role: "toolResult",
+    nestedCalls: { calls, complete: false },
+    details: {
+      calls: [
+        { id: "code/0", name: "read", args: "short preview", status: "ok" },
+        {
+          id: "model",
+          name: "models.classify",
+          args: "classification preview",
+          status: "ok",
+          cost: 0.001,
+        },
+      ],
+    },
+  };
+  const detail = nestedToolCalls(output);
+  assert.equal(detail.calls.length, 14);
+  assert.equal(detail.calls[0]?.args, JSON.stringify({ path: "source-0.ts" }, null, 2));
+  assert.equal(detail.calls[0]?.preview, false);
+  assert.equal(detail.calls.find((call) => call.id === "code/3")?.error, "missing");
+  assert.equal(
+    detail.calls.find((call) => call.name === "models.classify")?.cost,
+    0.001,
+  );
+  assert.equal(detail.incomplete, true);
+  assert.equal(nestedToolCalls({ role: "toolResult" }).unavailable, true);
+  assert.equal(nestedToolCalls({ details: { calls: [] } }).unavailable, false);
+});
+
+test("offline copies retain text-only submitted code and nested detail without arbitrary metadata or images", () => {
+  const output: Message = {
+    role: "toolResult",
+    toolName: "codemode",
+    toolCallId: "code",
+    remoteToolArguments: codeCall().arguments,
+    content: "retained output",
+    nestedCalls: {
+      complete: true,
+      calls: [
+        {
+          id: "read",
+          name: "read",
+          status: "ok",
+          arguments: {
+            path: "image.png",
+            image: { type: "image", data: "PRIVATE_BYTES" },
+          },
+          unexpected: "PRIVATE_METADATA",
+        },
+      ],
+    },
+    details: {
+      calls: [
+        {
+          id: "read",
+          name: "read",
+          args: "read preview",
+          status: "ok",
+          unexpected: "PRIVATE_METADATA",
+        },
+      ],
+      other: "PRIVATE_METADATA",
+    },
+  };
+  const copy = offlineMessages([output])[0]!;
+  assert.equal(nestedToolCalls(copy).calls.length, 1);
+  assert.deepEqual(copy.remoteToolArguments, codeCall().arguments);
+  assert.doesNotMatch(JSON.stringify(copy), /PRIVATE_BYTES|PRIVATE_METADATA/);
+  assert.match(nestedToolCalls(copy).calls[0]!.args!, /image.png/);
+});
+
+test("interleaved model calls retain their position relative to tools and native descendants", () => {
+  const result: Message = {
+    nestedCalls: {
+      complete: true,
+      calls: [
+        { id: "first", name: "read", status: "ok" },
+        { id: "child", name: "search", status: "ok" },
+        { id: "last", name: "write", status: "ok" },
+      ],
+    },
+    details: {
+      calls: [
+        { id: "before", name: "models.classify", status: "ok" },
+        { id: "first", name: "read", status: "ok" },
+        { id: "between", name: "models.classify", status: "ok" },
+        { id: "last", name: "write", status: "ok" },
+        { id: "after", name: "models.classify", status: "ok" },
+      ],
+    },
+  };
+  const ids = nestedToolCalls(result).calls.map((call) => call.id);
+  assert.equal(ids.length, 6);
+  assert(ids.indexOf("before") < ids.indexOf("first"));
+  assert(
+    ids.indexOf("first") < ids.indexOf("between") &&
+      ids.indexOf("between") < ids.indexOf("last"),
+  );
+  assert(ids.indexOf("last") < ids.indexOf("after"));
+  assert(
+    ids.indexOf("first") < ids.indexOf("child") &&
+      ids.indexOf("child") < ids.indexOf("last"),
+  );
 });

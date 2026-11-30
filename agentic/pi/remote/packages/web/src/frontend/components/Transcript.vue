@@ -1,15 +1,21 @@
 <!-- v-html receives only DOMPurify-sanitized Markdown. -->
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref, watch } from "vue";
 import Icon from "./Icon.vue";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { messageReceipt, receiptLabel } from "../lib/receipts.ts";
-import type {
-  ToolLineStyle,
-  ToolProgress,
-} from "../../../../../../extensions/_tool-display/block-types.ts";
+import type { ToolProgress } from "../../../../../../extensions/_tool-display/block-types.ts";
 import type { Message } from "../stores/sessions.ts";
+import {
+  messageParts,
+  transcriptRows,
+  toolState,
+  statusGlyph,
+  toolLabel,
+  nestedToolCalls,
+  type ToolRow,
+} from "../lib/tool-transcript.ts";
 const props = defineProps<{
   messages: Message[];
   offline?: boolean;
@@ -37,115 +43,33 @@ const clean = (s: string) =>
       FORBID_ATTR: ["style"],
     },
   );
-const parts = (m: Message) => {
-  const content =
-    typeof m.content === "string"
-      ? [{ type: "text", text: m.content }]
-      : (m.content ?? []);
-  const sizing = new RegExp(
-    "(^|\\r?\\n)\\[Image: original \\d+x\\d+, displayed at \\d+x\\d+\\. " +
-      "Multiply coordinates by \\d+(?:\\.\\d+)? to map to original image\\.\\]$",
-  );
-  return content.flatMap((part, index) => {
-    if (
-      part.type !== "text" ||
-      ![content[index - 1], content[index + 1]].some(
-        (neighbor) => neighbor?.type === "image",
-      )
-    )
-      return [part];
-    let text = part.text ?? "";
-    while (sizing.test(text)) text = text.replace(sizing, "");
-    if (text === part.text) return [part];
-    return text.trim() ? [{ ...part, text }] : [];
-  });
-};
-type Tool = {
-  kind: "tool";
-  name: string;
-  result?: Message;
-  args?: unknown;
-  display?: string;
-  styles?: ToolLineStyle[];
-};
-type Row = (
-  Tool | { kind: "message"; message: Message } | { kind: "thinking"; text: string }
-) & { key: string };
-const identities = new WeakMap<Message, number>();
-let identity = 0;
-function key(message: Message) {
-  if (typeof message.remoteHistoryKey === "string") return message.remoteHistoryKey;
-  if (!identities.has(message)) identities.set(message, ++identity);
-  return `live:${identities.get(message)}`;
+const parts = messageParts;
+const rows = computed(() =>
+  transcriptRows(props.messages, props.streaming, props.toolProgress),
+);
+const expansion = ref<Record<string, boolean>>({});
+watch(
+  () => props.toolsExpanded,
+  () => {
+    expansion.value = {};
+  },
+);
+function expanded(row: ToolRow) {
+  return expansion.value[row.key] ?? !!props.toolsExpanded;
 }
-const rows = computed<Row[]>(() => {
-  const all = [...props.messages, ...(props.streaming ? [props.streaming] : [])];
-  const results = new Set(
-    all.filter((m) => m.role === "toolResult").map((m) => m.toolCallId),
-  );
-  const calls = new Map<string, { name?: string; arguments?: unknown }>();
-  for (const message of all)
-    for (const part of parts(message))
-      if (part.type === "toolCall" && part.id) calls.set(part.id, part);
-  return all.flatMap((message): Row[] => {
-    const base = key(message);
-    if (
-      message.role === "system" ||
-      (message.role === "custom" && message.display !== true)
-    )
-      return [];
-    if (message.role === "toolResult")
-      return [
-        {
-          kind: "tool",
-          key: message.toolCallId ? `tool:${message.toolCallId}` : base,
-          name: message.toolName || calls.get(message.toolCallId || "")?.name || "tool",
-          result: message,
-          display: message.toolDisplay,
-          styles: message.toolDisplayStyles,
-          args: calls.get(message.toolCallId || "")?.arguments,
-        },
-      ];
-    const normal = parts(message).filter(
-      (p) => !["thinking", "toolCall"].includes(p.type),
-    );
-    const rows: Row[] = [];
-    if (normal.length)
-      rows.push({
-        key: `${base}:message`,
-        kind: "message",
-        message: { ...message, content: normal },
-      });
-    for (const [index, part] of parts(message).entries()) {
-      if (part.type === "thinking")
-        rows.push({
-          key: `${base}:thinking:${index}`,
-          kind: "thinking",
-          text: part.thinking || "",
-        });
-      if (part.type === "toolCall" && (!part.id || !results.has(part.id)))
-        rows.push({
-          kind: "tool",
-          key: part.id ? `tool:${part.id}` : `${base}:tool:${index}`,
-          name: part.name || "tool",
-          args: part.arguments,
-          display: props.toolProgress?.[part.id ?? ""]?.toolDisplay ?? part.toolDisplay,
-          styles:
-            props.toolProgress?.[part.id ?? ""]?.toolDisplayStyles ??
-            part.toolDisplayStyles,
-        });
-    }
-    return rows;
-  });
-});
-function callText(row: Tool) {
-  return row.display?.split("\n")[0] || row.name;
+function toggle(row: ToolRow) {
+  expansion.value[row.key] = !expanded(row);
 }
-function preview(row: Tool) {
-  const lines = row.display?.split("\n").slice(1) ?? [
-    "Tool display unavailable. Expand for full output.",
-  ];
-  return lines.map((text, index) => ({
+function submittedCode(row: ToolRow) {
+  if (row.name !== "codemode") return;
+  if (typeof row.args === "string") return row.args;
+  if (!row.args || typeof row.args !== "object") return;
+  const args = row.args as Record<string, unknown>;
+  const code = args.code ?? args.script;
+  return typeof code === "string" ? code : undefined;
+}
+function preview(row: ToolRow) {
+  return (row.display?.split("\n").slice(1) ?? []).map((text, index) => ({
     text,
     style: row.styles?.[index + 1] ?? "plain",
   }));
@@ -170,24 +94,111 @@ function preview(row: Tool) {
         }"
         :data-history-row="row.key"
       >
-        <div class="tool-name">{{ callText(row) }}</div>
-        <div
-          v-if="preview(row).length"
-          class="tool-preview"
-          :class="{ error: row.result?.isError }"
+        <button
+          type="button"
+          class="tool-summary"
+          :aria-expanded="expanded(row)"
+          :aria-controls="`tool-output-${encodeURIComponent(row.key)}`"
+          :aria-label="`${expanded(row) ? 'Collapse' : 'Expand'} tool output: ${toolLabel(row)} (${toolState(row)})`"
+          :title="toolLabel(row)"
+          @click="toggle(row)"
         >
           <span
-            v-for="(line, index) in preview(row)"
-            :key="index"
-            :class="['tool-line', line.style]"
-            >{{ line.text || "​" }}</span
+            :class="['tool-state', toolState(row)]"
+            aria-hidden="true"
+            >{{ statusGlyph(toolState(row)) }}</span
           >
-        </div>
+          <span class="tool-name">{{ toolLabel(row) }}</span>
+        </button>
         <div
-          v-if="toolsExpanded"
+          v-if="expanded(row)"
+          :id="`tool-output-${encodeURIComponent(row.key)}`"
           class="tool-output"
         >
-          <pre v-if="row.args">{{ JSON.stringify(row.args, null, 2) }}</pre>
+          <pre
+            v-if="submittedCode(row) !== undefined"
+            class="submitted-code"
+            >{{ submittedCode(row) }}</pre>
+          <pre v-else-if="row.args !== undefined">{{
+            JSON.stringify(row.args, null, 2)
+          }}</pre>
+          <div
+            v-if="preview(row).length"
+            class="tool-preview"
+            :class="{ error: row.result?.isError }"
+          >
+            <span
+              v-for="(line, index) in preview(row)"
+              :key="index"
+              :class="['tool-line', line.style]"
+              >{{ line.text || "​" }}</span
+            >
+          </div>
+          <section
+            v-if="nestedToolCalls(row.result).calls.length"
+            class="nested-calls"
+          >
+            <h4>Calls</h4>
+            <ol>
+              <li
+                v-for="call in nestedToolCalls(row.result).calls"
+                :key="call.id"
+                :data-call-id="call.id"
+              >
+                <span
+                  :class="[
+                    'tool-state',
+                    { error: ['error', 'cancelled'].includes(call.status) },
+                  ]"
+                  >{{ statusGlyph(call.status) }}</span
+                >
+                <code>{{ call.name }}</code>
+                <span
+                  v-if="call.durationMs !== undefined"
+                  class="muted call-meta"
+                >
+                  {{ call.durationMs }} ms</span
+                >
+                <span
+                  v-if="call.cost !== undefined"
+                  class="muted call-meta"
+                >
+                  · ${{ call.cost }}</span
+                >
+                <span
+                  v-if="call.preview && call.args"
+                  class="muted call-meta"
+                >
+                  · arguments preview</span
+                >
+                <pre v-if="call.args !== undefined">{{ call.args }}</pre>
+                <p
+                  v-else
+                  class="muted"
+                >
+                  Arguments were not retained.
+                </p>
+                <pre
+                  v-if="call.error"
+                  class="error"
+                  >{{ call.error }}</pre>
+              </li>
+            </ol>
+          </section>
+          <p
+            v-if="nestedToolCalls(row.result).incomplete"
+            class="muted"
+          >
+            Some nested call details were not retained in this session.
+          </p>
+          <p
+            v-else-if="
+              row.name === 'codemode' && nestedToolCalls(row.result).unavailable
+            "
+            class="muted"
+          >
+            Nested call details were not recorded for this result.
+          </p>
           <template v-if="row.result">
             <div
               v-for="(part, p) in parts(row.result)"
@@ -203,12 +214,21 @@ function preview(row: Tool) {
                 :src="`data:${part.mimeType};base64,${part.data}`"
                 alt="Tool output image"
               />
+              <pre v-else-if="part.text && row.name === 'codemode'">{{
+                part.text
+              }}</pre>
               <div
                 v-else-if="part.text"
                 v-html="clean(part.text)"
               />
             </div>
           </template>
+          <p
+            v-else-if="!preview(row).length"
+            class="muted"
+          >
+            Waiting for tool output…
+          </p>
         </div>
       </article>
       <div
@@ -312,18 +332,51 @@ function preview(row: Tool) {
   width: 16px;
   height: 16px;
 }
-.tool-entry {
-  font-size: 12px;
+.message.assistant {
   background: none;
-  border-left: 2px solid var(--line);
-  padding: 4px 14px;
-  margin: 8px 0;
+  border-radius: 0;
+  padding: 0;
+  width: auto;
+  max-width: 100%;
+  margin: 12px 0;
+}
+.tool-entry {
+  font-size: 13px;
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.tool-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.tool-state {
+  flex: none;
+  color: var(--muted);
+}
+.tool-state.success {
+  color: #8fdbab;
+}
+.tool-state.error {
+  color: #ffb5a8;
 }
 .tool-name {
-  overflow-wrap: anywhere;
-  white-space: pre-wrap;
-  font-family: ui-monospace, monospace;
-  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .tool-preview {
   white-space: pre-wrap;
@@ -362,6 +415,31 @@ function preview(row: Tool) {
 .tool-output {
   font-size: 13px;
   overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 2px 0 10px 20px;
+}
+.tool-output :deep(pre) {
+  max-width: 100%;
+}
+.nested-calls h4 {
+  margin: 8px 0;
+  font-weight: 500;
+}
+.nested-calls ol {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.nested-calls li {
+  margin: 6px 0;
+}
+.nested-calls .tool-state {
+  margin-right: 7px;
+}
+.call-meta {
+  margin-left: 6px;
 }
 .thinking {
   white-space: pre-wrap;

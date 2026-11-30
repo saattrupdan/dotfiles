@@ -1,6 +1,6 @@
 import { pathReference, sessionReference } from "./session-reference.ts";
 import { HistoryPages, historyKey, type HistoryWindow } from "./history-pages.ts";
-import { ToolDisplay } from "./tool-display.ts";
+import { ToolDisplay, withToolArguments } from "./tool-display.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -74,10 +74,12 @@ export class History {
       }));
     return {
       truncated,
-      messages: records.map(({ message, key }) => ({
-        ...(message as Record<string, unknown>),
-        remoteHistoryKey: key,
-      })),
+      messages: withToolArguments(
+        records.map(({ message, key }) => ({
+          ...(message as Record<string, unknown>),
+          remoteHistoryKey: key,
+        })),
+      ),
     };
   });
   async window(
@@ -385,7 +387,10 @@ export class History {
       all.filter((entry) => entry.type !== "session"),
     );
     const messages = await this.display.messages(
-      projection.messages.slice(offset, offset + limit),
+      withToolArguments(projection.messages as Record<string, unknown>[]).slice(
+        offset,
+        offset + limit,
+      ),
       String(all.find((entry) => entry.type === "session")?.cwd ?? "/"),
       file,
     );

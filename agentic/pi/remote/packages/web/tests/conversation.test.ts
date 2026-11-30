@@ -556,12 +556,21 @@ test(
         "tool summaries, global output toggles, sticky header and zoom guards",
         async () => {
           await expect(
-            page.getByText("✓ Queued a memory", { exact: true }),
+            page.locator(".tool-summary").filter({ hasText: "Queued a memory" }),
           ).toBeVisible();
           await expect(page.locator(".tool-entry details")).toHaveCount(0);
           await expect(
             page.getByText("FULL_TOOL_ARGUMENT", { exact: false }),
           ).toHaveCount(0);
+          const memory = page.getByRole("button", {
+            name: /Expand tool output: Queued a memory/,
+          });
+          await memory.click();
+          await expect(page.getByText(/FULL_TOOL_ARGUMENT/)).toBeVisible();
+          await page
+            .getByRole("button", { name: /Collapse tool output: Queued a memory/ })
+            .click();
+          await expect(page.getByText(/FULL_TOOL_ARGUMENT/)).toHaveCount(0);
           await page.getByRole("button", { name: "Expand tool outputs" }).click();
           await expect(page.getByText(/FULL_TOOL_ARGUMENT/)).toBeVisible();
           await page.getByRole("button", { name: "Expand reasoning" }).click();
@@ -652,6 +661,12 @@ test(
             toolDisplayStyles: ["plain", "plain", "plain"],
           });
           send("tool_progress_snapshot", [preview("Reading source fixture")]);
+          const child = page.locator('[data-history-row="tool:live-child"]');
+          await expect(child.locator(".tool-summary")).toContainText("Builder #2");
+          await expect(
+            page.getByText("Reading source fixture", { exact: true }),
+          ).toHaveCount(0);
+          await child.getByRole("button").click();
           await expect(
             page.getByText("Reading source fixture", { exact: true }),
           ).toBeVisible();
@@ -708,6 +723,212 @@ test(
           await expect(
             page.locator(".tool-preview").filter({ hasText: completedLine }),
           ).toBeVisible();
+        },
+      );
+
+      await t.test(
+        "compact codemode rows retain per-call expansion, every nested call and safe output",
+        async () => {
+          const callId = "compact-code";
+          const description = "Inspecting compact details";
+          const code = 'const text = "CODE_FIXTURE";\ntext(text);';
+          extraHistory = [
+            {
+              role: "assistant",
+              content: [
+                { type: "text", text: "Before compact call" },
+                {
+                  type: "toolCall",
+                  id: callId,
+                  name: "codemode",
+                  arguments: { description, code },
+                },
+                { type: "text", text: "After compact call" },
+              ],
+            },
+          ];
+          try {
+            await page.reload();
+            await expect(page.locator(".opening-indicator")).toHaveCount(0);
+            const row = page.locator(`[data-history-row="tool:${callId}"]`);
+            const summary = row.getByRole("button");
+            await expect(summary).toContainText(description);
+            await expect(summary).toHaveAttribute("aria-expanded", "false");
+            await expect(row.locator(".tool-state")).toHaveText("⋯");
+            await expect(row.locator(".tool-output")).toHaveCount(0);
+            assert((await row.boundingBox())!.height <= 32);
+            assert.equal(
+              await row.evaluate((el) => getComputedStyle(el).borderLeftWidth),
+              "0px",
+            );
+            await row.scrollIntoViewIfNeeded();
+            if (process.env.PI_REMOTE_VISUAL_PROOF_DIR)
+              await page.screenshot({
+                path: path.join(
+                  process.env.PI_REMOTE_VISUAL_PROOF_DIR,
+                  "compact-tools.png",
+                ),
+              });
+            await summary.focus();
+            await page.keyboard.press("Enter");
+            await expect(row.locator(".submitted-code")).toHaveText(code);
+            await expect(row.getByText("Waiting for tool output…")).toBeVisible();
+            const calls = Array.from({ length: 12 }, (_, i) => ({
+              id: `${callId}/${i}`,
+              name: "read",
+              arguments: { path: `nested-source-${i}.ts` },
+              status: i === 3 ? "error" : "ok",
+              error: i === 3 ? "Caught nested failure" : undefined,
+              durationMs: i + 1,
+            }));
+            calls.push({
+              id: `${callId}/0/1`,
+              name: "search",
+              arguments: { path: "grandchild.ts" },
+              status: "ok",
+              error: undefined,
+              durationMs: 1,
+            });
+            socket!.send(
+              JSON.stringify({
+                version: 1,
+                sessionId: id,
+                type: "tool_progress",
+                data: {
+                  toolCallId: callId,
+                  toolDisplay: `⋯ ${description}\n✓ read nested-source-11.ts\nLIVE_CALL_FIXTURE`,
+                  toolDisplayStyles: ["plain", "plain", "plain"],
+                },
+              }),
+            );
+            await expect(
+              row.getByText("LIVE_CALL_FIXTURE", { exact: true }),
+            ).toBeVisible();
+            await expect(row.locator(".tool-summary .tool-state")).toHaveText("⋯");
+            const result = {
+              role: "toolResult",
+              toolCallId: callId,
+              toolName: "codemode",
+              isError: false,
+              content: [
+                {
+                  type: "text",
+                  text: "CODEMODE_OUTPUT_FIXTURE\n" + "long output ".repeat(300),
+                },
+              ],
+              nestedCalls: { calls, complete: true },
+              details: {
+                calls: calls.map((c) => ({
+                  id: c.id,
+                  name: c.name,
+                  args: "native preview",
+                  status: c.status,
+                })),
+              },
+            };
+            const [projected] = await toolDisplay.messages(
+              [result],
+              "/Users/fixture",
+              id,
+            );
+            socket!.send(
+              JSON.stringify({
+                version: 1,
+                sessionId: id,
+                type: "message_end",
+                data: projected,
+              }),
+            );
+            await expect(summary).toHaveAttribute("aria-expanded", "true");
+            await expect(
+              row.getByText("LIVE_CALL_FIXTURE", { exact: true }),
+            ).toHaveCount(0);
+            await expect(row.locator(".tool-summary .tool-state")).toHaveText("✓");
+            await expect(row.locator(".nested-calls li")).toHaveCount(13);
+            await expect(
+              row.getByText("Caught nested failure", { exact: true }),
+            ).toBeVisible();
+            await expect(row.getByText(/CODEMODE_OUTPUT_FIXTURE/)).toBeVisible();
+            await expect(row.getByText(/grandchild.ts/)).toBeVisible();
+            assert(
+              await page.evaluate(
+                () => document.documentElement.scrollWidth <= window.innerWidth,
+              ),
+            );
+            const order = await page
+              .locator("[data-history-row]")
+              .evaluateAll((elements) => elements.map((el) => el.textContent));
+            const before = order.findIndex((text) =>
+              text?.includes("Before compact call"),
+            );
+            const tool = order.findIndex((text) =>
+              text?.includes("Inspecting compact details"),
+            );
+            const after = order.findIndex((text) =>
+              text?.includes("After compact call"),
+            );
+            assert(before >= 0 && before < tool && tool < after);
+            if (process.env.PI_REMOTE_VISUAL_PROOF_DIR)
+              await row.screenshot({
+                path: path.join(
+                  process.env.PI_REMOTE_VISUAL_PROOF_DIR,
+                  "expanded-codemode.png",
+                ),
+              });
+            await summary.click();
+            await expect(row.locator(".tool-output")).toHaveCount(0);
+            const failed = await toolDisplay.messages(
+              [
+                {
+                  role: "assistant",
+                  content: [
+                    {
+                      type: "toolCall",
+                      id: "compact-error",
+                      name: "codemode",
+                      arguments: {
+                        description: "Failing compact fixture",
+                        code: "throw Error();",
+                      },
+                    },
+                  ],
+                },
+                {
+                  role: "toolResult",
+                  toolCallId: "compact-error",
+                  toolName: "codemode",
+                  isError: true,
+                  content: [
+                    { type: "text", text: "<img src=x onerror=window.compactLeak=1>" },
+                  ],
+                  details: { calls: [] },
+                },
+              ],
+              "/Users/fixture",
+              id,
+            );
+            for (const data of failed)
+              socket!.send(
+                JSON.stringify({
+                  version: 1,
+                  sessionId: id,
+                  type: "message_end",
+                  data,
+                }),
+              );
+            const failure = page.locator('[data-history-row="tool:compact-error"]');
+            await expect(failure.locator(".tool-state")).toHaveText("✗");
+            await expect(failure.locator(".tool-output")).toHaveCount(0);
+            await failure.getByRole("button").click();
+            await expect(
+              failure.locator("pre").filter({ hasText: "<img src=x" }),
+            ).toBeVisible();
+            await expect(failure.locator("img")).toHaveCount(0);
+            assert.equal(await page.evaluate("window.compactLeak"), undefined);
+          } finally {
+            extraHistory = [];
+            await page.reload();
+          }
         },
       );
       const publish = async (next: typeof prompt) => {
@@ -1803,10 +2024,11 @@ test(
           try {
             await page.reload();
             await expect(page.locator(".opening-indicator")).toHaveCount(0);
+            await page.getByRole("button", { name: "Expand tool outputs" }).click();
             const shell = page.locator(".tool-entry.shell");
             await expect(shell).toContainText("printf second");
             const styles = await shell
-              .locator(".tool-name,.tool-line.command")
+              .locator(".tool-line.command")
               .evaluateAll((elements) =>
                 elements.map((element) => {
                   const css = getComputedStyle(element);
@@ -1818,7 +2040,7 @@ test(
                   };
                 }),
               );
-            assert(styles.length >= 2);
+            assert(styles.length >= 1);
             for (const style of styles) assert.deepEqual(style, styles[0]);
             await expect(page.locator(".tool-line.removed")).toHaveCSS(
               "color",

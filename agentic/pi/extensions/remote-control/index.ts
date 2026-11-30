@@ -1,4 +1,4 @@
-import { SubagentProgress } from "../_remote_bridge/progress.ts";
+import { ToolProgressQueue } from "../_remote_bridge/progress.ts";
 import { expandCommandInput, isInputCommand } from "../_remote_bridge/command-input.ts";
 import {
 	hasRemoteCommand,
@@ -97,7 +97,7 @@ export default function (pi: ExtensionAPI) {
 			event("loop_completed", { id: completion.id, outcome: completion.outcome });
 	};
 	const unsubscribeCompletion = onLoopCompletion("remote-control", publishLoopCompletion);
-	const progress = new SubagentProgress((block) => event("tool_progress", block));
+	const progress = new ToolProgressQueue((block) => event("tool_progress", block));
 	const ack = (id: string, status: CommandStatus, error?: string) => {
 		if (journal[id]?.status === "persisted") {
 			status = "persisted";
@@ -533,12 +533,12 @@ export default function (pi: ExtensionAPI) {
 		event("tool_execution_start", { toolCallId: e.toolCallId, name: e.toolName }),
 	);
 	pi.on("tool_execution_update", (e) => {
-		if (e.toolName !== "subagent") return;
+		if (e.toolName !== "subagent" && e.toolName !== "codemode") return;
 		if (!visible()) {
 			progress.clear();
 			return;
 		}
-		progress.update(e.toolCallId, e.args, e.partialResult, ctx.ui.theme);
+		progress.update(e.toolCallId, e.toolName, e.args, e.partialResult, ctx.ui.theme);
 	});
 	pi.on("tool_execution_end", (e) => {
 		progress.end(e.toolCallId);

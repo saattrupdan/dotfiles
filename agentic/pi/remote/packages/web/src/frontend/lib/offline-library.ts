@@ -40,6 +40,43 @@ function argument(value: unknown, depth = 0): unknown {
   }
   return value;
 }
+function callDetails(value: unknown) {
+  if (!Array.isArray(value)) return;
+  return value
+    .filter((call) => call && typeof call === "object")
+    .map((call) =>
+      Object.fromEntries(
+        [
+          "id",
+          "name",
+          "arguments",
+          "argumentsBytes",
+          "args",
+          "status",
+          "durationMs",
+          "error",
+          "cost",
+        ]
+          .filter((key) => call[key] !== undefined)
+          .map((key) => [key, argument(call[key])]),
+      ),
+    );
+}
+function nestedDetails(message: Message) {
+  const native = message.nestedCalls as
+    { calls?: unknown; complete?: boolean } | undefined;
+  const details = message.details as { calls?: unknown } | undefined;
+  return {
+    nestedCalls: native && {
+      calls: callDetails(native.calls),
+      complete: native.complete,
+    },
+    details:
+      details && Array.isArray(details.calls)
+        ? { calls: callDetails(details.calls) }
+        : undefined,
+  };
+}
 /** Text projection is the only route from live transcripts into persistent storage. */
 export function offlineMessages(messages: Message[]): Message[] {
   return messages.map((m) => ({
@@ -50,6 +87,8 @@ export function offlineMessages(messages: Message[]): Message[] {
     display: m.display,
     toolCallId: m.toolCallId,
     toolName: m.toolName,
+    remoteToolArguments: argument(m.remoteToolArguments),
+    ...nestedDetails(m),
     isError: m.isError,
     toolDisplay: typeof m.toolDisplay === "string" ? text(m.toolDisplay) : undefined,
     content:

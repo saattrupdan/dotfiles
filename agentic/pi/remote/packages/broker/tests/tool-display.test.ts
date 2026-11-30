@@ -11,7 +11,7 @@ import { digest } from "../src/store.ts";
 import type { Session, StreamEvent } from "../../protocol/src/index.ts";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
-import { ToolDisplay } from "../src/tool-display.ts";
+import { ToolDisplay, withToolArguments } from "../src/tool-display.ts";
 
 const agentDir = fileURLToPath(new URL("../../../../", import.meta.url));
 const cwd = "/Users/fixture/project";
@@ -106,9 +106,9 @@ test("phone replays shared laptop renderers, not the first line of raw tool outp
     ],
     [
       "codemode",
-      { script: "PRIVATE_SCRIPT" },
+      { description: "Inspecting nested tools", code: "PRIVATE_SCRIPT" },
       result("RAW_NESTED_RESULTS"),
-      "codemode\n✓ codemode executed",
+      "✓ Inspecting nested tools",
     ],
     [
       "subagent",
@@ -622,4 +622,56 @@ test("write and Python completed previews match native quiet summaries without c
   assert.doesNotMatch(projected[2]!.toolDisplay!, /Original Python stdout/);
   assert.equal(JSON.stringify(original), before);
   assert.deepEqual(projected[2]!.content, original[2]!.content);
+});
+
+test("result-only history pages retain code and descriptions before any presentation cache is warm", async () => {
+  const args = { description: "Inspecting paged tools", code: "text(42);" };
+  const original = [
+    {
+      role: "assistant",
+      content: [{ type: "toolCall", id: "paged", name: "codemode", arguments: args }],
+    },
+    { role: "toolResult", toolCallId: "paged", toolName: "codemode", ...result("42") },
+  ];
+  const messages = withToolArguments(original);
+  const display = new ToolDisplay(agentDir);
+  const [output] = (await display.messages(
+    messages.slice(1),
+    cwd,
+    "cold-page",
+  )) as Array<Record<string, unknown>>;
+  assert.equal(output!.toolDisplay, "✓ Inspecting paged tools");
+  assert.deepEqual(output!.remoteToolArguments, args);
+  assert.equal("remoteToolArguments" in original[1]!, false);
+});
+
+test("warm result-only history pages keep attached full arguments instead of cached previews", async () => {
+  const args = {
+    description: "Inspecting full recorded code",
+    code: "text(42);\n" + "x".repeat(60000),
+  };
+  const original = [
+    {
+      role: "assistant",
+      content: [
+        { type: "toolCall", id: "warm-page", name: "codemode", arguments: args },
+      ],
+    },
+    {
+      role: "toolResult",
+      toolCallId: "warm-page",
+      toolName: "codemode",
+      ...result("42"),
+    },
+  ];
+  const messages = withToolArguments(original);
+  const display = new ToolDisplay(agentDir);
+  await display.messages(original.slice(0, 1), cwd, "warm-page");
+  const [output] = (await display.messages(
+    messages.slice(1),
+    cwd,
+    "warm-page",
+  )) as Array<Record<string, unknown>>;
+  assert.deepEqual(output!.remoteToolArguments, args);
+  assert.equal(output!.toolDisplay, "✓ Inspecting full recorded code");
 });

@@ -776,6 +776,7 @@ async function upload(event: Event) {
       </p>
     </div>
     <Transcript
+      :key="id"
       :messages="messages"
       :offline="offline.active"
       :streaming="offline.active ? undefined : store.streaming[id]"
