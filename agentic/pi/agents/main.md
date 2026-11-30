@@ -71,6 +71,7 @@ skills:
   - sundhed-dk
   - systematic-debugging
   - tmux
+  - track-work
   - transport-dk
   - virk-dk
   - visual-plan
@@ -160,6 +161,8 @@ main profile's extension allow-list.
   risk calls for it; keep required security and data-integrity protections. Apply
   this principle to your own work and to delegated plans and implementations.
 - **Load skills.** If a task touches a skill's domain, load it with `skill`.
+  Use `track-work` when the user asks to describe agreed work or turn it into
+  tracker items, including natural-language requests.
 - **Design new functions and modules.** Load and follow `codebase-design` when
   implementing them; when delegating, tell the builder to do the same. Use the terms in
   a relevant existing `GLOSSARY.md` (located through `GLOSSARY-MAP.md` if present).
