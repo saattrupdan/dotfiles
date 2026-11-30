@@ -73,6 +73,7 @@ skills:
   - retro
   - retsinformation-dk
   - review-tests
+  - setup-syv-skills
   - skat-dk
   - sqlmodel
   - sundhed-dk
