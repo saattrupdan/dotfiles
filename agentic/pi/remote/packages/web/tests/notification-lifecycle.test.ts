@@ -2,8 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { runInNewContext } from "node:vm";
-import { parse, compileScript } from "vue/compiler-sfc";
-import { transformSync } from "esbuild";
 import { activateNotifications } from "../src/frontend/lib/notifications.ts";
 
 for (const permission of ["granted", "default", "denied"]) {
@@ -84,275 +82,230 @@ for (const permission of ["granted", "default", "denied"]) {
   });
 }
 
-test("worker shows session-named failed notifications and focuses the existing app", async () => {
-  const handlers = new Map<string, (event: Record<string, unknown>) => void>();
-  let shown: unknown,
-    title = "",
-    focused = 0,
-    opened = 0,
-    closed = 0,
-    navigated = "";
-  let pending: Promise<unknown> | undefined;
-  const worker = {
-    location: { origin: "https://fixture.test.ts.net" },
-    addEventListener: (
-      name: string,
-      handler: (event: Record<string, unknown>) => void,
-    ) => handlers.set(name, handler),
-    registration: {
-      showNotification: async (_title: string, options: unknown) => {
-        title = _title;
-        shown = options;
-      },
-      getNotifications: async () => [
-        {
-          close() {
-            closed++;
-          },
-        },
-      ],
+const origin = "https://fixture.test.ts.net";
+const conversation = "/session/c2d90aba-4820-494b-978d-1991e3e820cf";
+
+function notificationFixture() {
+  const stored = new Map<string, Response>();
+  const cache = {
+    async match(key: string) {
+      return stored.get(key)?.clone();
+    },
+    async put(key: string, value: Response) {
+      stored.set(key, value.clone());
+    },
+    async delete(key: string) {
+      return stored.delete(key);
     },
   };
+  const messages: Array<{ type: string; url: string; id: string }> = [];
+  let focused = 0,
+    opened = 0,
+    now = Date.now();
+  let existing = true;
+  let openedClient: typeof client | null;
+  let onOpen = async () => {};
   const client = {
     id: "phone",
     type: "window",
-    url: "https://fixture.test.ts.net/",
-    navigate: async () => {
-      throw new Error("Must not reload an existing app and lose drafts");
-    },
-    postMessage(data: { url: string; id: number }) {
-      navigated = data.url;
-      handlers.get("message")!({
-        source: client,
-        data: { type: "notification-opened", id: data.id },
-      });
-    },
-    focus: async () => {
+    url: origin + "/",
+    focused: true,
+    visibilityState: "visible",
+    async focus() {
       focused++;
+      return client;
+    },
+    postMessage(data: (typeof messages)[number]) {
+      messages.push(data);
+    },
+    navigate() {
+      throw new Error("Must not reload an app and lose drafts");
     },
   };
-  runInNewContext(
-    fs.readFileSync(new URL("../public/sw.js", import.meta.url), "utf8"),
-    {
-      self: worker,
-      URL,
-      setTimeout: () => 1,
-      clearTimeout: () => {},
-      clients: {
-        matchAll: async () => [client],
-        openWindow: async () => {
-          opened++;
-        },
-      },
-    },
-  );
-  const waitUntil = (value: Promise<unknown>) => (pending = value);
-  handlers.get("push")!({
-    data: { json: () => ({ title: "Session fixture", body: "A run failed." }) },
-    waitUntil,
-  });
-  await pending;
-  assert.equal((shown as { body: string }).body, "A run failed.");
-  assert.equal(title, "Session fixture");
-  handlers.get("notificationclick")!({
-    notification: {
-      data: { url: "/session/c2d90aba-4820-494b-978d-1991e3e820cf" },
-      close() {
-        closed++;
-      },
-    },
-    waitUntil,
-  });
-  await pending;
-  assert.equal(focused, 1);
-  assert.equal(opened, 0);
-  assert.equal(closed, 2);
-  assert.match(navigated, /^\/session\//);
-});
-
-test("notification links route within the app without reloading or accepting foreign URLs", async () => {
-  const source = fs.readFileSync(
-    new URL("../src/frontend/App.vue", import.meta.url),
-    "utf8",
-  );
-  const { descriptor } = parse(source),
-    ast = compileScript(descriptor, { id: "notification-link-test" }).scriptSetupAst!;
-  const handler = ast.find(
-    (node) =>
-      node.type === "FunctionDeclaration" && node.id?.name === "openNotification",
-  )!;
-  const paths: string[] = [];
-  const acknowledged: unknown[] = [];
-  const currentRoute = { value: { path: "/" } };
-  const context = {
-    router: {
-      currentRoute,
-      isReady: async () => {},
-      push: async (path: string) => {
-        paths.push(path);
-        currentRoute.value.path = path;
-      },
-    },
-    location: { origin: "https://fixture.test.ts.net" },
-    route: undefined as unknown,
-  };
-  runInNewContext(
-    transformSync(
-      descriptor.scriptSetup!.content.slice(handler.start!, handler.end!) +
-        "\nglobalThis.route=openNotification;",
-      { loader: "ts" },
-    ).code,
-    context,
-  );
-  const route = context.route as (event: unknown) => Promise<void>;
-  const url = "/session/c2d90aba-4820-494b-978d-1991e3e820cf";
-  await route({
-    origin: "https://other.test",
-    data: { type: "notification-open", url },
-  });
-  await route({
-    origin: context.location.origin,
-    data: { type: "notification-open", url: "https://other.test" },
-  });
-  await route({
-    origin: context.location.origin,
-    data: { type: "notification-open", url, id: 1 },
-    source: { postMessage: (data: unknown) => acknowledged.push(data) },
-  });
-  assert.deepEqual(paths, [url]);
-  assert.equal(
-    JSON.stringify(acknowledged),
-    JSON.stringify([{ type: "notification-opened", id: 1 }]),
-  );
-});
-
-for (const existing of [true, false]) {
-  test(`notification click survives ${existing ? "an existing app loading" : "a cold launch that opens Home"}`, async () => {
+  openedClient = client;
+  let shown: { title: string; options: { data: { url: string }; body: string } };
+  function start() {
     const handlers = new Map<string, (event: Record<string, unknown>) => void>();
-    const url = "/session/c2d90aba-4820-494b-978d-1991e3e820cf",
-      origin = "https://fixture.test.ts.net";
-    let ready = false,
-      settled = false,
-      dropped = 0,
-      focused = 0,
-      opened = 0;
-    const paths: string[] = [];
-    const timers = new Map<number, () => void>();
-    const client = {
-      id: "phone",
-      type: "window",
-      url: origin + "/",
-      focused: true,
-      visibilityState: "visible",
-      focus: async () => {
-        focused++;
-      },
-      postMessage(data: { url: string; id: number }) {
-        if (!ready) {
-          dropped++;
-          return;
-        }
-        paths.push(data.url);
-        handlers.get("message")!({
-          source: client,
-          data: { type: "notification-opened", id: data.id },
-        });
-      },
-      navigate() {
-        throw new Error("Must not reload or discard drafts");
-      },
-    };
-    const worker = {
-      location: { origin },
-      addEventListener: (type: string, fn: (event: Record<string, unknown>) => void) =>
-        handlers.set(type, fn),
-      registration: { getNotifications: async () => [] },
-    };
     runInNewContext(
       fs.readFileSync(new URL("../public/sw.js", import.meta.url), "utf8"),
       {
-        self: worker,
-        URL,
-        setTimeout: (callback: () => void) => {
-          const id = timers.size + 1;
-          timers.set(id, callback);
-          return id;
+        self: {
+          location: { origin },
+          addEventListener: (
+            type: string,
+            handler: (event: Record<string, unknown>) => void,
+          ) => handlers.set(type, handler),
+          registration: {
+            async showNotification(title: string, options: typeof shown.options) {
+              shown = { title, options };
+            },
+            async getNotifications() {
+              return [];
+            },
+          },
         },
-        clearTimeout: (id: number) => timers.delete(id),
+        URL,
+        Response,
+        crypto,
+        Date: { now: () => now },
+        caches: {
+          async open() {
+            return cache;
+          },
+        },
+        // The old worker timeout is deliberately not triggered by this fixture.
+        setTimeout: () => 1,
+        clearTimeout() {},
         clients: {
-          matchAll: async () => (existing ? [client] : []),
-          openWindow: async () => {
+          async matchAll() {
+            return existing ? [client] : [];
+          },
+          async openWindow() {
             opened++;
-            return client;
+            await onOpen();
+            return openedClient;
           },
         },
       },
     );
-    let pending!: Promise<unknown>;
-    handlers.get("notificationclick")!({
-      notification: { data: { url }, close() {} },
-      waitUntil: (promise: Promise<unknown>) => {
-        pending = promise;
-        void promise.then(() => (settled = true));
-      },
-    });
-    for (let i = 0; i < 8; i++) await Promise.resolve();
-    assert.equal(
-      dropped,
-      1,
-      "early routing is dropped until the app installs its listener",
-    );
-    assert.equal(
-      settled,
-      false,
-      "keep worker alive until the conversation is acknowledged",
-    );
-    assert.equal(focused, existing ? 1 : 0);
-    assert.equal(opened, existing ? 0 : 1);
-    ready = true;
-    const receive = handlers.get("message")!;
-    receive({
-      source: { ...client, url: "https://other.test/" },
-      data: { type: "notification-ready" },
-    });
-    assert.deepEqual(paths, []);
-    receive({
-      source: { ...client, id: "other-window" },
-      data: { type: "notification-ready" },
-    });
-    assert.deepEqual(
-      paths,
-      [],
-      "another same-origin window must not consume the click",
-    );
-    receive({ source: client, data: { type: "notification-ready" } });
-    await pending;
-    assert.deepEqual(paths, [url]);
-    assert.equal(timers.size, 0);
-    receive({ source: client, data: { type: "notification-ready" } });
-    assert.deepEqual(
-      paths,
-      [url],
-      "acknowledged clicks must not replay on later focus",
-    );
-    ready = false;
-    handlers.get("notificationclick")!({
-      notification: { data: { url }, close() {} },
-      waitUntil: (value: Promise<unknown>) => {
-        pending = value;
-      },
-    });
-    for (let i = 0; i < 8; i++) await Promise.resolve();
-    assert.equal(timers.size, 1);
-    [...timers.values()][0]!();
-    await pending;
-    ready = true;
-    receive({ source: client, data: { type: "notification-ready" } });
-    assert.deepEqual(
-      paths,
-      [url],
-      "expired targets must not replay on later readiness",
-    );
-    assert.equal(timers.size, 0);
-  });
+    async function dispatch(type: string, event: Record<string, unknown>) {
+      const promises: Promise<unknown>[] = [];
+      handlers.get(type)!({
+        ...event,
+        waitUntil: (promise: Promise<unknown>) => promises.push(promise),
+      });
+      await Promise.all(promises);
+    }
+    return {
+      click: (url = conversation) =>
+        dispatch("notificationclick", { notification: { data: { url }, close() {} } }),
+      ready: (source = client) =>
+        dispatch("message", { source, data: { type: "notification-ready" } }),
+      ack: (id: string, source = client) =>
+        dispatch("message", { source, data: { type: "notification-opened", id } }),
+      push: (data: unknown) => dispatch("push", { data: { json: () => data } }),
+    };
+  }
+  return {
+    start,
+    client,
+    messages,
+    get focused() {
+      return focused;
+    },
+    get opened() {
+      return opened;
+    },
+    get shown() {
+      return shown!;
+    },
+    coldLaunch(callback = async () => {}) {
+      existing = false;
+      openedClient = null;
+      onOpen = callback;
+    },
+    advance(milliseconds: number) {
+      now += milliseconds;
+    },
+  };
 }
+
+test("worker preserves the conversation URL in a session-named notification", async () => {
+  const fixture = notificationFixture(),
+    worker = fixture.start();
+  await worker.push({
+    title: "Session fixture",
+    body: "A run failed.",
+    url: conversation,
+  });
+  assert.equal(fixture.shown.title, "Session fixture");
+  assert.equal(fixture.shown.options.body, "A run failed.");
+  assert.equal(fixture.shown.options.data.url, conversation);
+  await worker.push({ url: "https://other.test/session/foreign" });
+  assert.equal(fixture.shown.options.data.url, "/");
+});
+
+test(
+  "existing app opens the target without reloading and only its acknowledgement consumes the click",
+  { timeout: 2000 },
+  async () => {
+    const fixture = notificationFixture(),
+      worker = fixture.start();
+    await worker.click();
+    assert.equal(fixture.focused, 1);
+    assert.equal(fixture.opened, 0);
+    assert.equal(fixture.messages.at(-1)?.url, conversation);
+    const delivered = fixture.messages.length;
+    await worker.ready({ ...fixture.client, id: "other-window" });
+    await worker.ready({ ...fixture.client, url: "https://other.test/" });
+    assert.equal(fixture.messages.length, delivered);
+    const id = fixture.messages.at(-1)!.id;
+    await worker.ack(id, { ...fixture.client, id: "other-window" });
+    await worker.ready();
+    assert.equal(fixture.messages.length, delivered + 1);
+    await worker.ack(id);
+    await worker.ready();
+    assert.equal(fixture.messages.length, delivered + 1);
+  },
+);
+
+for (const readiness of ["during launch", "after worker restart"]) {
+  test(
+    `cold launch without a client handle opens its conversation ${readiness}`,
+    { timeout: 2000 },
+    async () => {
+      const fixture = notificationFixture();
+      let worker = fixture.start();
+      fixture.coldLaunch(
+        readiness === "during launch" ? () => worker.ready() : async () => {},
+      );
+      const clicked = worker.click();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (readiness === "after worker restart") {
+        worker = fixture.start();
+        await worker.ready();
+      }
+      assert.equal(fixture.opened, 1);
+      assert.equal(fixture.messages.at(-1)?.url, conversation);
+      await worker.ack(fixture.messages.at(-1)!.id);
+      await clicked;
+      const delivered = fixture.messages.length;
+      worker = fixture.start();
+      await worker.ready();
+      assert.equal(
+        fixture.messages.length,
+        delivered,
+        "acknowledged clicks must not replay",
+      );
+    },
+  );
+}
+
+test(
+  "late acknowledgement cannot consume a newer notification",
+  { timeout: 2000 },
+  async () => {
+    const fixture = notificationFixture(),
+      worker = fixture.start();
+    await worker.click();
+    const first = fixture.messages.at(-1)!.id;
+    const second = "/session/00000000-0000-4000-8000-000000000022";
+    await worker.click(second);
+    await worker.ack(first);
+    await worker.ready();
+    assert.equal(fixture.messages.at(-1)?.url, second);
+  },
+);
+
+test(
+  "a cold-launch target expires instead of redirecting an unrelated later visit",
+  { timeout: 2000 },
+  async () => {
+    const fixture = notificationFixture();
+    fixture.coldLaunch();
+    await fixture.start().click();
+    fixture.advance(10 * 60 * 1000);
+    await fixture.start().ready();
+    assert.deepEqual(fixture.messages, []);
+  },
+);

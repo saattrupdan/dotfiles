@@ -1,4 +1,6 @@
 const CACHE = "pi-remote-shell-v1";
+const NOTIFICATIONS = "pi-remote-notifications-v1";
+const NOTIFICATION_TARGET = "/__notification-target";
 const BUILD_ASSETS = [];
 const STATIC = [
   ...BUILD_ASSETS,
@@ -27,7 +29,9 @@ self.addEventListener("activate", (event) =>
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.filter((key) => key !== CACHE).map((key) => caches.delete(key)),
+          keys
+            .filter((key) => key !== CACHE && key !== NOTIFICATIONS)
+            .map((key) => caches.delete(key)),
         ),
       ),
   ),
@@ -123,33 +127,52 @@ self.addEventListener("push", (event) => {
     ),
   );
 });
-let pendingNotification;
-let notificationSequence = 0;
-function finishNotification(id) {
-  if (pendingNotification?.id !== id) return;
-  const pending = pendingNotification;
-  pendingNotification = undefined;
-  clearTimeout(pending.timer);
-  pending.resolve();
+// Persist before waking the app: iOS can launch at Home without returning a client.
+let notificationWork = Promise.resolve();
+function withNotification(action) {
+  const work = notificationWork.then(async () => {
+    const cache = await caches.open(NOTIFICATIONS);
+    const response = await cache.match(NOTIFICATION_TARGET);
+    let pending = response ? await response.json() : undefined;
+    if (pending && pending.expires <= Date.now()) {
+      await cache.delete(NOTIFICATION_TARGET);
+      pending = undefined;
+    }
+    return action(cache, pending);
+  });
+  notificationWork = work.catch(() => {});
+  return work;
 }
-function deliverNotification(client) {
-  if (pendingNotification?.clientId && pendingNotification.clientId === client.id)
+function deliverNotification(client, id) {
+  return withNotification(async (cache, pending) => {
+    if (
+      !pending ||
+      (id && pending.id !== id) ||
+      (pending.clientId && pending.clientId !== client.id)
+    )
+      return;
+    pending.clientId = client.id;
+    await cache.put(NOTIFICATION_TARGET, new Response(JSON.stringify(pending)));
     client.postMessage({
       type: "notification-open",
-      url: pendingNotification.url,
-      id: pendingNotification.id,
+      url: pending.url,
+      id: pending.id,
     });
+  });
 }
 self.addEventListener("message", (event) => {
   const client = event.source;
   if (client?.type !== "window" || new URL(client.url).origin !== self.location.origin)
     return;
-  if (event.data?.type === "notification-ready") deliverNotification(client);
-  else if (
-    event.data?.type === "notification-opened" &&
-    pendingNotification?.clientId === client.id
-  )
-    finishNotification(event.data.id);
+  if (event.data?.type === "notification-ready")
+    event.waitUntil(deliverNotification(client));
+  else if (event.data?.type === "notification-opened")
+    event.waitUntil(
+      withNotification(async (cache, pending) => {
+        if (pending?.clientId === client.id && pending.id === event.data.id)
+          await cache.delete(NOTIFICATION_TARGET);
+      }),
+    );
 });
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
@@ -160,46 +183,38 @@ self.addEventListener("notificationclick", (event) => {
         /^\/session\/[0-9a-f-]{36}$/.test(event.notification.data.url)
           ? event.notification.data.url
           : "/";
-      if (pendingNotification) finishNotification(pendingNotification.id);
-      const id = ++notificationSequence;
-      let delivered;
-      if (url !== "/")
-        delivered = new Promise((resolve) => {
-          pendingNotification = {
-            id,
-            url,
-            resolve,
-            timer: setTimeout(() => finishNotification(id), 30000),
-          };
-        });
-      try {
-        const windows = (
-          await clients.matchAll({ type: "window", includeUncontrolled: true })
-        ).filter((client) => new URL(client.url).origin === self.location.origin);
-        const existing =
-          windows.find((client) => client.focused) ??
-          windows.find((client) => client.visibilityState === "visible") ??
-          windows[0];
-        if (existing) {
-          const target = (await existing.focus()) ?? existing;
-          if (pendingNotification?.id === id)
-            pendingNotification.clientId = target.id;
-          deliverNotification(target);
-        } else {
-          const opened = await clients.openWindow(url);
-          if (opened) {
-            if (pendingNotification?.id === id)
-              pendingNotification.clientId = opened.id;
-            deliverNotification(opened);
-          }
-        }
-        for (const notification of await self.registration.getNotifications())
-          notification.close();
-        // Keep the volatile target alive while iOS starts the app at its manifest URL.
-        await delivered;
-      } finally {
-        finishNotification(id);
+      const windows = (
+        await clients.matchAll({ type: "window", includeUncontrolled: true })
+      ).filter((client) => new URL(client.url).origin === self.location.origin);
+      const existing =
+        windows.find((client) => client.focused) ??
+        windows.find((client) => client.visibilityState === "visible") ??
+        windows[0];
+      const id = crypto.randomUUID();
+      await withNotification(async (cache) => {
+        if (url === "/") await cache.delete(NOTIFICATION_TARGET);
+        else
+          await cache.put(
+            NOTIFICATION_TARGET,
+            new Response(
+              JSON.stringify({
+                id,
+                url,
+                clientId: existing?.id,
+                expires: Date.now() + 5 * 60 * 1000,
+              }),
+            ),
+          );
+      });
+      if (existing) {
+        await existing.focus();
+        await deliverNotification(existing, id);
+      } else {
+        const opened = await clients.openWindow(url);
+        if (opened) await deliverNotification(opened, id);
       }
+      for (const notification of await self.registration.getNotifications())
+        notification.close();
     })(),
   );
 });
