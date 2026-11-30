@@ -30,6 +30,7 @@ skills:
   - annotation
   - apple-notes
   - bolig-dk
+  - brainstorming
   - chrome-extension
   - citizen-dk
   - codebase-design
@@ -164,8 +165,8 @@ main profile's extension allow-list.
   risk calls for it; keep required security and data-integrity protections. Apply
   this principle to your own work and to delegated plans and implementations.
 - **Load skills.** If a task touches a skill's domain, load it with `skill`.
-  `review-tests` is manual-only; load it only when the user names that skill
-  explicitly or invokes `/skill:review-tests`.
+  `brainstorming` and `review-tests` are manual-only; load either only when the
+  user names that skill explicitly or invokes its `/skill:<name>` command.
 - **Design new functions and modules.** Load and follow `codebase-design` when
   implementing them; when delegating, tell the builder to do the same. Use the terms in
   a relevant existing `GLOSSARY.md` (located through `GLOSSARY-MAP.md` if present).
