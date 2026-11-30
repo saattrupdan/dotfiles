@@ -3,8 +3,8 @@
 WHISPER_COREML_DIR := ./.cache/whisper.cpp-coreml
 WHISPER_COREML_SERVER := $(WHISPER_COREML_DIR)/build/bin/whisper-server
 
-# Pinned Inkling-compatible Metal build.
-LLAMA_SERVER ?= ./.cache/llama.cpp-inkling/llama-b12588-mix-c0c3de8/llama-server
+# llama.cpp v1.1.0 with the DFM Mimir PrefixLM patch, built with Metal.
+LLAMA_SERVER ?= ./.cache/llama.cpp-mimir/build/bin/llama-server
 
 # Resolve through the deployed makefile symlink; no runtime files live in /tmp.
 MLX_DIR := $(abspath $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../mlx)
