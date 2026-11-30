@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AssistantMessageComponent, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { installCompactToolSpacing } from "./layout.ts";
 import { Value } from "typebox/value";
+import { Type } from "typebox";
 import { toolPresentation } from "../_tool-display/presentation.ts";
 import { toolRenderers } from "../_tool-display/catalog.ts";
 import { stripVTControlCharacters } from "node:util";
@@ -196,4 +197,50 @@ test("clicks hit compacted tool rows after resize and expansion", () => {
 	assert.ok(labelRow > 0);
 	chat.handleMouse({ type: "click", button: "left", x: 1, y: labelRow, screenX: 1, screenY: labelRow, width: 80, height: 40, shift: false, alt: false, ctrl: false });
 	assert.deepEqual(transcriptLines(chat), ["", "✓ Read files", "✓ Check changes"]);
+});
+
+function catalogueTool(name: string, parameters: ReturnType<typeof Type.Object>) {
+	return { name, label: name, description: "Verbose tool description must stay out", parameters,
+		execute: async () => ({ content: [], details: undefined }) };
+}
+
+function catalogueLoadout(callable: ToolLoadout["callable"], registered = callable): ToolLoadout {
+	return { declared: callable, callable, registered,
+		getExposure: () => "direct",
+		getNamespace: (name) => name.startsWith("mcp__") ? { name: "fixture_server" } : undefined,
+		getPromptGuidelines: () => [] };
+}
+
+test("codemode lists compact callable signatures without schemas, descriptions or private tools", () => {
+	const { tool } = registration();
+	const read = catalogueTool("read-source", Type.Object({
+		path: Type.String({ description: "Verbose argument description must stay out" }),
+		symbol: Type.Optional(Type.String()), limit: Type.Optional(Type.Number()),
+	}));
+	const edit = catalogueTool("edit", Type.Object({ path: Type.String(), edits: Type.Array(
+		Type.Object({ oldText: Type.String(), newText: Type.String() })),
+	}));
+	const ping = catalogueTool("ping", Type.Object({}));
+	const remote = catalogueTool("mcp__fixture__operation", Type.Object({ secretArgument: Type.String() }));
+	const hidden = catalogueTool("private_only", Type.Object({ privateArgument: Type.String() }));
+	const callable = [read, edit, ping, remote];
+	const result = tool!.prepareLoadout!(catalogueLoadout(callable, [...callable, hidden]));
+	const description = result?.descriptions?.codemode ?? "";
+	assert.ok(description.includes("read_source({path,symbol?,limit?})"));
+	assert.ok(description.includes("edit({path,edits})"));
+	assert.ok(description.includes("ping({})"));
+	assert.match(description, /fixture_server/);
+	assert.doesNotMatch(description, /Verbose|oldText|newText|private_only|privateArgument|mcp__fixture__operation|secretArgument/);
+	assert.ok(result?.hiddenDeclarations?.includes("read-source"));
+	assert.match(description, /describeTool/);
+});
+
+test("compact signatures track the current callable tools and their argument schemas", () => {
+	const { tool } = registration();
+	const first = catalogueTool("first", Type.Object({ oldArgument: Type.String() }));
+	const second = catalogueTool("second", Type.Object({ currentArgument: Type.Optional(Type.String()) }));
+	assert.ok(tool!.prepareLoadout!(catalogueLoadout([first]))?.descriptions?.codemode.includes("first({oldArgument})"));
+	const description = tool!.prepareLoadout!(catalogueLoadout([second], [first, second]))?.descriptions?.codemode ?? "";
+	assert.ok(description.includes("second({currentArgument?})"));
+	assert.doesNotMatch(description, /first\(|oldArgument/);
 });
