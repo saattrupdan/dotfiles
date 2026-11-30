@@ -27,7 +27,6 @@ tools:
 skills:
   - agents-md
   - annotation
-  - apple-notes
   - brainstorming
   - chrome-extension
   - codebase-design
