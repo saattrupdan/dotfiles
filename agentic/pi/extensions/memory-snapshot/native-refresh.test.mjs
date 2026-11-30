@@ -13,7 +13,7 @@ function fixture() {
 		cleanup: () => fs.rmSync(root, { recursive: true, force: true }) };
 }
 
-test("empty and large bundles have bounded metadata-only native snapshots", async () => {
+test("empty and large bundles expose a compact recall cue without concept metadata", async () => {
 	const f = fixture();
 	try {
 		assert.match(renderNativeSnapshot(collectConcepts(f.root)), /Concepts: 0/);
@@ -23,9 +23,8 @@ test("empty and large bundles have bounded metadata-only native snapshots", asyn
 			`---\ntype: Note\ntitle: Concept ${i}\ndescription: Brief | summary\n---\n\nSecret body ${i}.`);
 		const snapshot = renderNativeSnapshot(collectConcepts(f.root));
 		assert.match(snapshot, /Concepts: 75/);
-		assert.equal(snapshot.split("\n").filter((line) => line.startsWith("| Concept ")).length, 20);
-		assert.doesNotMatch(snapshot, /Secret body|private request/);
-		assert.doesNotMatch(snapshot, /Brief \| summary/);
+		assert.ok(snapshot.length < 500, "Startup memory cue stays compact as the bundle grows");
+		assert.doesNotMatch(snapshot, /Concept \d+|Brief|Secret body|private request/);
 		assert.match(snapshot, /recall_memory/);
 		const updated = await refreshCache({ root: f.root, paths: f.paths, now: 1234 });
 		assert.equal(updated.refreshed, true);

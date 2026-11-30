@@ -8,9 +8,6 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const YAML = require("../memory/node_modules/yaml");
-const MAX_ROWS = 20;
-const MAX_TYPES = 12;
-const MAX_AREAS = 8;
 export const DEFAULT_ROOT = path.join(os.homedir(), "memory");
 export const DEFAULT_PATHS = {
 	cacheFile: path.join(DEFAULT_ROOT, ".snapshot", "cache.json"),
@@ -48,18 +45,7 @@ export function collectConcepts(root = DEFAULT_ROOT) {
 }
 
 export function renderNativeSnapshot(concepts) {
-	const counts = (key, limit) => [...concepts.reduce((map, concept) => {
-		const name = concept[key]; map.set(name, (map.get(name) ?? 0) + 1); return map;
-	}, new Map())].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, limit)
-		.map(([name, count]) => `${name} (${count})`).join(", ") || "none";
-	const rows = [...concepts].sort((a, b) => b.mtime - a.mtime || a.title.localeCompare(b.title))
-		.slice(0, MAX_ROWS).map((concept) => `| ${concept.title} | ${concept.type} | ${concept.area} | ${concept.description} |`);
-	return [
-		`Concepts: ${concepts.length}. Types: ${counts("type", MAX_TYPES)}.`,
-		`Areas: ${counts("area", MAX_AREAS)}.`,
-		"", "| Recent concept | Type | Area | Description |", "|---|---|---|---|", ...rows,
-		"", "→ Use recall_memory to search and read cited concepts before acting on relevant tasks.",
-	].join("\n");
+	return `Concepts: ${concepts.length}. Use recall_memory for relevant prior decisions, preferences, project context and gotchas.`;
 }
 
 export function readCache(file) {
