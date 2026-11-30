@@ -41,6 +41,7 @@ skills:
   - domain-modeling
   - docx
   - electron
+  - executing-plans
   - fastapi
   - firefox-addon
   - full-stack
