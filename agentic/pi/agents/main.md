@@ -51,6 +51,7 @@ skills:
   - handoff
   - hf-cli
   - holi
+  - improve-code-design
   - improve-codebase-architecture
   - jotta-cli
   - kultunaut-dk
