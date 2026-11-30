@@ -85,6 +85,7 @@ skills:
   - visual-plan
   - vue
   - web-browse
+  - work-autonomously
   - write-a-skill
   - xlsx
   - zoom-out
@@ -109,7 +110,6 @@ extensions:
   - mcp
   - memory-handoff
   - memory-snapshot
-  - non-interactive
   - notify
   - pdf-sign
   - precomputed-compaction

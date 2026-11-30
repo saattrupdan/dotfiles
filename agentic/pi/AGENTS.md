@@ -33,7 +33,6 @@ agentic/pi/
 │   ├── notify/        # Desktop notifications
 │   ├── question/      # User question proxy
 │   ├── splash/        # Splash screen
-│   ├── non-interactive/ # Disable interactive features
 │   ├── _outliner/     # Library: tree-sitter structural outliner
 │   └── _question_protocol/ # Library
 ├── prompts/           # Slash-command flow definitions

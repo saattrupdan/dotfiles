@@ -64,7 +64,6 @@ export async function checkCondition(
 		const grouped = process.platform !== "win32";
 		const child = spawn(invocation.command, invocation.args, {
 			cwd: ctx.cwd,
-			env: { ...process.env, PI_NON_INTERACTIVE: "1" },
 			stdio: ["ignore", "pipe", "pipe"],
 			detached: grouped,
 		});

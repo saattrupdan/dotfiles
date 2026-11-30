@@ -10,7 +10,6 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { checkCondition, type Verdict } from "./checker.ts";
 import { ISSUE_CONDITION, listEligibleUnassignedIssues } from "./issue-candidates.ts";
 import { hasLoopReturnToBase, isLoopActive, onLoopChange, onLoopCompletion, LOOP_HANDOFF_ENV, LOOP_MAIN_DIRTY, returnLoopToBase, reportLoopCompletion, setLoopActive, setLoopHandoffProvider, type LoopHandoff } from "../_loop_state/state.ts";
-import { NON_INTERACTIVE_BANNER } from "../non-interactive/prompt.ts";
 
 const STATUS_KEY = "loop";
 const MAX_DURATION_MS = 24 * 60 * 60 * 1_000;
@@ -327,7 +326,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			}, 60_000);
 			try {
 				const instruction = loop.instruction ? `\n\n## Additional instructions\n\n${loop.instruction}` : "";
-				pi.sendUserMessage(`${NON_INTERACTIVE_BANNER}\n\n${prompt}${instruction}`);
+				pi.sendUserMessage(`${prompt}${instruction}`);
 			} catch (error) {
 				stop(`Loop stopped: unable to send prompt (${String(error)}).`, "failed");
 			}

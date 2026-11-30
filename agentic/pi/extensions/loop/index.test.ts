@@ -18,7 +18,8 @@ import { checkCondition, parseVerdict, type Verdict } from "./checker.ts";
 import { getLoopHandoff, isLoopActive, LOOP_HANDOFF_ENV, LOOP_MAIN_DIRTY, onLoopChange, onLoopCompletion, currentLoopCompletion, setLoopReturnToBase, suspendLoopForHandoff } from "../_loop_state/state.ts";
 import notifyExtension from "../notify/index.ts";
 import rateLimitRetry from "../rate-limit-retry/index.ts";
-import { NON_INTERACTIVE_BANNER } from "../non-interactive/prompt.ts";
+import { dispatchAsk } from "../question/index.ts";
+import { createRequire } from "node:module";
 
 test("duration accepts ordered h/m/s components and rejects invalid values", () => {
 	assert.equal(parseDuration("1h2m3s"), 3_723_000);
@@ -216,7 +217,6 @@ function harness(
 		return result;
 	};
 	const sent: string[] = [];
-	const rawSent: string[] = [];
 	const notices: string[] = [];
 	const statuses: (string | undefined)[] = [];
 	const timers = new Map<number, { callback: () => void; delay: number }>();
@@ -264,8 +264,7 @@ function harness(
 			commands.set(name, options.handler);
 		},
 		sendUserMessage: (prompt: string) => {
-			rawSent.push(prompt);
-			sent.push(prompt.replace(`${NON_INTERACTIVE_BANNER}\n\n`, ""));
+			sent.push(prompt);
 			busy = true;
 			if (options.autoStart !== false) void emit("agent_start");
 		},
@@ -292,7 +291,7 @@ function harness(
 	for (const plugin of options.plugins ?? []) plugin(pi);
 	if (options.notifications) notifyExtension(pi, (title) => { options.notifications!.push(title); });
 	return {
-		sent, rawSent, notices, statuses, timers, intervals,
+		sent, notices, statuses, timers, intervals,
 		advance: (ms: number) => { clock += ms; for (const callback of [...intervals.values()]) callback(); },
 		compactions: () => compactions,
 		finishCompaction: () => finishCompaction?.(),
@@ -326,6 +325,67 @@ function harness(
 		},
 	};
 }
+
+test("loop blocks questions while running and waiting, then restores them on stop", async () => {
+	let prompts = 0;
+	const ctx = { hasUI: true, ui: { input: async () => { prompts++; return "approved"; } } } as unknown as Parameters<typeof dispatchAsk>[0];
+	const ask = () => dispatchAsk(ctx, [{ question: "May this action proceed?" }], undefined);
+	const h = harness(undefined, { contextTokens: 2_000 });
+	try {
+		assert.deepEqual(await ask(), { answers: ["approved"] });
+		await h.command("1s work");
+		assert.equal((await ask()).answers, undefined);
+		await h.finish();
+		assert.equal((await ask()).answers, undefined);
+		assert.equal(prompts, 1, "No question dialog opens during the loop or its delay");
+		await h.command("stop");
+		assert.deepEqual(await ask(), { answers: ["approved"] });
+	} finally {
+		await h.command("stop");
+	}
+});
+
+test("questions return after loop completion, session changes and shutdown", async (t) => {
+	for (const outcome of ["completion", "session_start", "session_shutdown"] as const) {
+		await t.test(outcome, async () => {
+			const ctx = { hasUI: true, ui: { input: async () => "approved" } } as unknown as Parameters<typeof dispatchAsk>[0];
+			const h = harness();
+			try {
+				await h.command("--max-runs 1 work");
+				if (outcome === "completion") await h.finish();
+				else await h.emit(outcome, { reason: "reload" });
+				assert.deepEqual(await dispatchAsk(ctx, [{ question: "May this action proceed?" }], undefined), { answers: ["approved"] });
+			} finally {
+				await h.command("stop");
+			}
+		});
+	}
+});
+
+test("loop subagents cannot ask questions after their own startup resets loop state", async () => {
+	const h = harness();
+	try {
+		await h.command("work");
+		const script = [
+			`const { createJiti } = require(${JSON.stringify(createRequire(new URL("../_outliner/package.json", import.meta.url)).resolve("jiti"))});`,
+			"const jiti = createJiti(process.cwd() + '/loop-question-fixture.cjs');",
+			"(async () => {",
+			`const { dispatchAsk } = await jiti.import(${JSON.stringify(new URL("../question/index.ts", import.meta.url).href)});`,
+			`const { setLoopActive } = await jiti.import(${JSON.stringify(new URL("../_loop_state/state.ts", import.meta.url).href)});`,
+			"setLoopActive(false, {});",
+			'const ctx = { hasUI: true, ui: { input: async () => "unexpected prompt" } };',
+			'process.stdout.write(JSON.stringify(await dispatchAsk(ctx, [{ question: "May this action proceed?" }], undefined)));',
+			"})().catch(error => { console.error(error); process.exitCode = 1; });",
+		].join("\n");
+		const result = JSON.parse(execFileSync(process.execPath, [
+			"--eval", script,
+		], { encoding: "utf8", env: { ...process.env, PI_SUBAGENT_CHILD: "1" }, timeout: 15_000 }));
+		assert.equal(result.answers, undefined);
+		assert.ok(result.error);
+	} finally {
+		await h.command("stop");
+	}
+});
 
 test("opaque Codex Bad Request recovery keeps the loop in the same iteration", async () => {
 	const delays: number[] = [];
@@ -915,12 +975,12 @@ test("loop signals its entire lifetime and instructs each iteration not to ask q
 	const h = harness();
 	await h.command("--max-runs 2 fix errors");
 	assert.equal(isLoopActive(), true);
-	assert.equal(h.rawSent[0], `${NON_INTERACTIVE_BANNER}\n\nfix errors`);
+	assert.equal(h.sent[0], "fix errors");
 	await h.finish();
 	assert.equal(isLoopActive(), true); // still live while waiting and compacting
 	h.tick();
 	h.tick();
-	assert.equal(h.rawSent[1], `${NON_INTERACTIVE_BANNER}\n\nfix errors`);
+	assert.equal(h.sent[1], "fix errors");
 	await h.finish();
 	assert.equal(isLoopActive(), false);
 	assert.deepEqual(transitions, [true, false]);

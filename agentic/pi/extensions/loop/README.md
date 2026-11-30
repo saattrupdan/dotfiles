@@ -27,9 +27,9 @@ for example `1h2m3s`. The maximum duration is 24 hours. Omit the duration to
 start the next run immediately after the previous run (and check) settles. The
 first run always starts immediately. There is one active loop per Pi session.
 
-Starting a loop automatically enables non-interactive mode for its full lifetime:
-iterations are instructed not to ask questions, and the `question` tool is
-blocked in the orchestrator and its subagents. The mode ends when the loop stops.
+The `question` tool is blocked in the orchestrator and its subagents for the
+loop's full lifetime, including delays and completion checks. Questions become
+available again when the loop stops. Iteration prompts are sent unchanged.
 On macOS, caffeinate treats the whole loop (including delays, compaction, and
 completion checks) as a live session, so a shut lid does not put the laptop to
 sleep between runs when caffeinate is configured and enabled. If the loop ends

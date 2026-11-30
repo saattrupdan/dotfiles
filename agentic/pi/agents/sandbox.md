@@ -43,7 +43,6 @@ extensions:
   - git-worktree-isolation
   - incognito
   - loop
-  - non-interactive
   - precomputed-compaction
   - question
   - rate-limit-retry

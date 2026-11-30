@@ -52,7 +52,6 @@ await jiti.import(path.join(root, "loop", "issue-candidates.test.ts"), { default
 await jiti.import(path.join(root, "loop", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "caffeinate", "lifecycle.test.ts"), { default: false });
 await jiti.import(path.join(root, "caffeinate", "watcher.test.ts"), { default: false });
-await import(path.join(root, "non-interactive", "test.mjs"));
 await jiti.import(path.join(root, "git-worktree-isolation", "git.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "heic.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "size-guard.test.ts"), { default: false });

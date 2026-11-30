@@ -12,6 +12,7 @@ type Listener = (active: boolean, ctx: ExtensionContext) => void;
 export const LOOP_HANDOFF_ENV = "PI_LOOP_HANDOFF";
 // A stable code survives separate extension loaders and reloads.
 export const LOOP_MAIN_DIRTY = "PI_LOOP_MAIN_DIRTY";
+export const LOOP_NO_QUESTIONS_ENV = "PI_LOOP_QUESTIONS_DISABLED";
 
 export interface LoopHandoff {
 	completionId?: string;
@@ -44,6 +45,11 @@ export function isLoopActive(): boolean {
 }
 
 export function setLoopActive(value: boolean, ctx: ExtensionContext): void {
+	// The loop owner controls this inherited flag; child startup must preserve it.
+	if (process.env.PI_SUBAGENT_CHILD !== "1") {
+		if (value) process.env[LOOP_NO_QUESTIONS_ENV] = "1";
+		else delete process.env[LOOP_NO_QUESTIONS_ENV];
+	}
 	if (state.active === value) return;
 	state.active = value;
 	if (value) state.completion = undefined;

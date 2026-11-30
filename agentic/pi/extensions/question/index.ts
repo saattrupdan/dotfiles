@@ -13,6 +13,7 @@ import { Type } from "typebox";
 import { Key, matchesKey, Text } from "@earendil-works/pi-tui";
 
 import { isLidClosed } from "../_lid_state/lid.ts";
+import { LOOP_NO_QUESTIONS_ENV } from "../_loop_state/state.ts";
 import { askRemote, remotePromptsEnabled } from "../_remote_bridge/prompts.ts";
 import { interactiveQueue } from "../_interactive_queue/queue.ts";
 
@@ -232,8 +233,8 @@ export async function dispatchAsk(
 	questions: QuestionItem[],
 	signal: AbortSignal | undefined,
 ): Promise<{ answers?: string[]; error?: string }> {
-	if (process.env.PI_NON_INTERACTIVE === "1") {
-		return { error: "Non-interactive mode active — questions disabled." };
+	if (process.env[LOOP_NO_QUESTIONS_ENV] === "1") {
+		return { error: "Questions are disabled while a loop is running." };
 	}
 	if (remotePromptsEnabled()) {
 		const answers: string[] = [];
