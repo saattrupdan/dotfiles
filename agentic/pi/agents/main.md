@@ -9,6 +9,8 @@ tools:
   - discard_isolated_branch
   - codemode
   - code_tree
+  - collect_daily_digest
+  - publish_daily_digest
   - edit
   - generate_image
   - generate_video
@@ -81,6 +83,7 @@ extensions:
   - context-limit
   - conversation-name
   - copy-paste
+  - daily-digest
   - edit
   - fast
   - file-protection

@@ -1,0 +1,254 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as fs from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { request as httpRequest } from "node:http";
+import type { ExtensionToolContext, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { collectSources, TODOIST } from "./sources.ts";
+import { localDate, type Bundle, type Digest, type Source } from "./digest.ts";
+import { createReply } from "./draft.ts";
+import { startDigestServer, type DraftLedger } from "./server.ts";
+import type { Google, Thread } from "./google.ts";
+import dailyDigest from "./index.ts";
+import annotateOutputs from "../copy-paste/index.ts";
+
+let annotateResult: (event: Record<string, unknown>) => Promise<Record<string, unknown>>;
+annotateOutputs({ on(name: string, handler: typeof annotateResult) { if (name === "tool_result") annotateResult = handler; } } as unknown as ExtensionAPI);
+
+const now = new Date(2026, 10, 30, 10, 0);
+function thread(id = "a", extra: Partial<Thread> = {}): Thread {
+	return { id, messages: [{ id: id + "-m1", internalDate: "1796032800000", labelIds: ["INBOX"], payload: { mimeType: "text/plain", headers: [{ name: "From", value: "Pat <pat@example.com>" }, { name: "Subject", value: "Planning next week" }, { name: "Message-ID", value: "<original@example.com>" }], body: { data: Buffer.from("Could you review the agenda?").toString("base64url") } } }], ...extra };
+}
+function source(): Source { return { ref: "s1", kind: "email", title: "Planning next week", text: "Review the agenda", account: "dan@example.com", thread: thread(), url: "https://mail.google.com/mail/u/?authuser=dan%40example.com#all/a" }; }
+function bundle(sources = [source()]): Bundle { return { runId: "run", created: now.toISOString(), date: "2026-11-30", timezone: "Europe/Copenhagen", sources, coverage: [] }; }
+function digest(): Digest { return { summary: "A quiet morning with one follow-up.", attention: [{ title: "Reply about the agenda", reason: "Pat asked you to review it.", refs: ["s1"], draftRef: "s1" }], preparation: [], extras: [] }; }
+function googleFixture() {
+	const saved: { id: string; threadId: string; raw: string }[] = [];
+	let current = thread(); let failWrite = false;
+	const gws: Google = async <T>(method: string, params: Record<string, unknown>, body?: unknown): Promise<T> => {
+		let result: unknown;
+		if (method === "gmail.users.getProfile") result = { emailAddress: "dan@example.com" };
+		else if (method === "gmail.users.threads.get") result = structuredClone(current);
+		else if (method === "gmail.users.drafts.create") {
+			const request = body as { message: { threadId: string; raw: string } };
+			const draft = { id: "draft-" + (saved.length + 1), threadId: request.message.threadId, raw: Buffer.from(request.message.raw, "base64url").toString("utf8") };
+			saved.push(draft);
+			current.messages!.push({ ...current.messages![0], id: "draft-message-" + saved.length, labelIds: ["DRAFT"] });
+			if (failWrite) throw new Error("Transport lost after write");
+			result = { id: draft.id, message: { id: "draft-message", threadId: draft.threadId, labelIds: ["DRAFT"] } };
+		} else throw new Error("Unsupported Google operation " + method + " " + JSON.stringify(params));
+		return result as T;
+	};
+	return { gws, saved, change(value: Thread) { current = structuredClone(value); }, loseWriteResponse() { failWrite = true; } };
+}
+async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date } = {}) {
+	const google = googleFixture(); let generations = 0;
+	const action = options.action ?? ((s, step, signal) => createReply(s, step, google.gws, async () => { generations++; return "Thanks, Pat. I’ll review the agenda."; }, signal));
+	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs });
+	const url = new URL(server.url); const key = url.searchParams.get("key")!;
+	const response = await fetch(url); const html = await response.text();
+	const actionId = html.match(/data-action="([^"]+)"/)?.[1];
+	const headers = { Authorization: "Bearer " + key, Origin: url.origin, "Content-Type": "application/json" };
+	return { server, google, html, actionId, headers, origin: url.origin, generations: () => generations,
+		post: (id = actionId!, extra: RequestInit = {}) => fetch(url.origin + "/actions/" + id, { method: "POST", headers, ...extra }),
+		close: () => server.close() };
+}
+
+test("collector includes old stars, paginated tasks, deduplicated calendar events and uncertain memory", async () => {
+	const gws: Google = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+		let value: unknown;
+		if (method === "gmail.users.getProfile") value = { emailAddress: "dan@example.com" };
+		else if (method === "gmail.users.threads.list") value = { threads: [{ id: String(params.q).startsWith("is:starred") ? "old" : "new" }] };
+		else if (method === "gmail.users.threads.get") value = thread(String(params.id), params.id === "old" ? { messages: [{ ...thread().messages![0], id: "old-m1", internalDate: "946684800000" }] } : {});
+		else if (method === "calendar.calendarList.list") value = { items: [{ id: "one" }, { id: "two" }] };
+		else if (method === "calendar.events.list") value = { items: [{ id: "event", iCalUID: "shared", summary: "Planning meeting", start: { date: "2026-11-30" }, end: { date: "2026-12-01" } }, { id: "declined", summary: "Not attending", start: { date: "2026-11-30" }, attendees: [{ self: true, responseStatus: "declined" }] }] };
+		else throw new Error("Unsupported method");
+		return value as T;
+	};
+	const ctx = { async executeTool(name: string, args: Record<string, unknown>) {
+		const data = name === TODOIST ? { tasks: [{ id: args.cursor ? "t2" : "t1", content: args.cursor ? "Prepare slides" : "Pay invoice", dueDate: args.cursor ? "2026-12-02" : "2026-11-29" }], ...(args.cursor ? {} : { hasMore: true, nextCursor: "next" }) } : undefined;
+		const content = [{ type: "text", text: data ? JSON.stringify(data) : "Possible follow-up: ask about the workshop; status uncertain." }];
+		// Native MCP wraps CallToolResult; the actual main-profile annotation hook follows it.
+		const result = { content, ...(data ? { structuredContent: { content, structuredContent: data } } : {}) };
+		const annotated = await annotateResult({ toolCallId: "collect/" + name, ...result });
+		return { isError: false, result: { ...result, ...annotated } };
+	} } as unknown as ExtensionToolContext;
+	const result = await collectSources(gws, ctx, undefined, now);
+	assert.equal(result.sources.filter((s) => s.kind === "calendar").length, 1);
+	assert.deepEqual(result.sources.filter((s) => s.kind === "todoist").map((s) => s.title), ["Pay invoice", "Prepare slides"]);
+	assert.equal(result.sources.find((s) => s.starred)?.when, "2000-01-01T00:00:00.000Z");
+	assert.equal(result.sources.find((s) => s.kind === "memory")?.uncertain, true);
+});
+
+test("partial collection preserves available data and identifies failed sources", async () => {
+	const gws: Google = async <T>(method: string): Promise<T> => {
+		if (method === "calendar.calendarList.list") return { items: [{ id: "primary" }] } as T;
+		if (method === "calendar.events.list") return { items: [{ id: "e", summary: "Standup", start: { date: "2026-11-30" } }] } as T;
+		throw new Error("No credentials");
+	};
+	const ctx = { executeTool: async () => ({ isError: true, result: { content: [] } }) } as unknown as ExtensionToolContext;
+	const result = await collectSources(gws, ctx, undefined, now);
+	assert.equal(result.sources[0].title, "Standup");
+	for (const name of ["Gmail", "Todoist", "Memory"]) assert.ok(result.coverage.some((s) => s.startsWith(name + ":") && /unavailable/.test(s)));
+});
+
+test("HTTP click creates exactly one unsent threaded reply even for concurrent or repeated clicks", async () => {
+	const f = await pageFixture();
+	try {
+		const responses = await Promise.all([f.post(), f.post(), f.post()]);
+		const results = await Promise.all(responses.map((r) => r.json()));
+		assert.ok(results.every((r) => r.draftId === "draft-1"));
+		assert.equal(f.google.saved.length, 1); assert.equal(f.generations(), 1);
+		const saved = f.google.saved[0];
+		assert.equal(saved.threadId, "a");
+		assert.match(saved.raw, /To: pat@example.com/);
+		assert.match(saved.raw, /In-Reply-To: <original@example.com>/);
+		assert.ok(saved.raw.includes("Content-Type: text/plain; charset=UTF-8"));
+		assert.equal(fs.statSync(f.server.directory).mode & 0o777, 0o700);
+		assert.equal(fs.statSync(new URL(f.server.fileUrl)).mode & 0o777, 0o600);
+	} finally { await f.close(); }
+	assert.equal(fs.existsSync(f.server.directory), false);
+});
+
+test("HTTP rejects unauthenticated, cross-origin, unknown, parameterised and GET actions", async () => {
+	const f = await pageFixture();
+	try {
+		assert.equal((await fetch(f.origin)).status, 403);
+		assert.equal((await f.post(f.actionId, { headers: {} })).status, 403);
+		assert.equal((await f.post(f.actionId, { headers: { ...f.headers, Origin: "https://evil.example" } })).status, 403);
+		const invalidHost = await new Promise<number>((resolve, reject) => {
+			const req = httpRequest(f.origin + "/actions/" + f.actionId, { method: "POST", headers: { ...f.headers, Host: "evil.example" } }, (res) => { res.resume(); resolve(res.statusCode!); });
+			req.on("error", reject); req.end();
+		});
+		assert.equal(invalidHost, 403);
+		assert.equal((await f.post(f.actionId, { method: "GET" })).status, 405);
+		assert.equal((await f.post("invented")).status, 404);
+		assert.equal((await f.post(f.actionId, { body: JSON.stringify({ command: "send mail" }) })).status, 400);
+		assert.equal(f.google.saved.length, 0);
+	} finally { await f.close(); }
+});
+
+test("HTML safely renders untrusted text, uncertain memory, coverage failures and expandable extras", async () => {
+	const data = bundle([source(), { ref: "m", kind: "memory", title: "Reminder", text: "Possibly follow up", uncertain: true }, { ref: "e", kind: "calendar", title: "<img src=x onerror=alert(1)>", text: "", when: "2026-11-30", url: "javascript:alert(1)" }]);
+	data.coverage.push("Todoist: unavailable; tasks were not checked.");
+	const view = digest(); view.attention[0].title = "<script>alert(1)</script>";
+	view.extras.push({ title: "Check the workshop", reason: "May still need booking", refs: ["m"] });
+	const f = await pageFixture({ data, view });
+	try {
+		assert.ok(f.html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+		assert.ok(!f.html.includes("<img src=x")); assert.ok(!f.html.includes('href="javascript:'));
+		assert.ok(f.html.includes("status uncertain"));
+		assert.ok(f.html.includes('<aside class="warning"'));
+		assert.ok(f.html.includes("More relevant items (1)"));
+		const response = await fetch(f.server.url);
+		assert.match(response.headers.get("content-security-policy")!, /default-src 'none'/);
+		assert.equal(response.headers.get("cache-control"), "no-store");
+	} finally { await f.close(); }
+});
+
+test("publication rejects invented references and duplicate follow-ups", async () => {
+	const unknown = digest(); unknown.attention[0].refs = ["not-collected"];
+	await assert.rejects(startDigestServer(bundle(), unknown, async () => { throw new Error(); }), /unknown source/);
+	const duplicate = digest(); duplicate.extras.push({ ...duplicate.attention[0] });
+	await assert.rejects(startDigestServer(bundle(), duplicate, async () => { throw new Error(); }), /duplicate/);
+});
+
+test("changed threads and existing drafts are rejected before creating a draft", async () => {
+	for (const changed of [thread("a", { messages: [...thread().messages!, { ...thread().messages![0], id: "new-message" }] }), thread("a", { messages: [{ ...thread().messages![0], labelIds: ["DRAFT"] }] })]) {
+		const f = googleFixture(); f.change(changed);
+		await assert.rejects(createReply(source(), "Reply", f.gws, async () => "Thanks", new AbortController().signal), /changed|already contains a draft/);
+		assert.equal(f.saved.length, 0);
+	}
+});
+
+test("a thread changing during generation is rechecked before the write", async () => {
+	const f = googleFixture();
+	await assert.rejects(createReply(source(), "Reply", f.gws, async () => { f.change(thread("a", { messages: [...thread().messages!, { ...thread().messages![0], id: "new" }] })); return "Thanks"; }, new AbortController().signal), /changed while/);
+	assert.equal(f.saved.length, 0);
+});
+
+test("uncertain draft saves stay disabled across refreshes without blind write retries", async () => {
+	const google = googleFixture(); google.loseWriteResponse();
+	const ledger: DraftLedger = new Map();
+	const action = (s: Source, step: string, signal: AbortSignal) => createReply(s, step, google.gws, async () => "Thanks", signal);
+	for (let refresh = 0; refresh < 2; refresh++) {
+		const f = await pageFixture({ ledger, action });
+		try { assert.match((await (await f.post()).json()).error, /could not be confirmed/); } finally { await f.close(); }
+	}
+	assert.equal(google.saved.length, 1);
+});
+
+test("prior-day briefings cannot create drafts and idle servers expire", async () => {
+	const f = await pageFixture({ date: new Date(2026, 11, 1, 10) });
+	try { assert.equal((await f.post()).status, 409); assert.equal(f.google.saved.length, 0); } finally { await f.close(); }
+	const idle = await pageFixture({ idleMs: 30 });
+	await delay(100);
+	await assert.rejects(fetch(idle.server.url));
+	await idle.close();
+});
+
+test("cancelled generation never creates a draft", async () => {
+	const f = googleFixture(); const controller = new AbortController();
+	await assert.rejects(createReply(source(), "Reply", f.gws, async () => { controller.abort(); return "Thanks"; }, controller.signal));
+	assert.equal(f.saved.length, 0);
+});
+
+test("draft-only workflow tools require the manual command and guard unrelated writes", async () => {
+	const hooks = new Map<string, (event: Record<string, unknown>, ctx?: unknown) => unknown>();
+	const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+	let command: { handler: (args: string, ctx: unknown) => Promise<void> } | undefined;
+	let requested = false;
+	const pi = { on: (name: string, handler: never) => hooks.set(name, handler), registerCommand: (_name: string, value: typeof command) => { command = value; }, registerTool: (tool: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => tools.set(tool.name, tool), sendUserMessage: () => { requested = true; } } as unknown as ExtensionAPI;
+	dailyDigest(pi);
+	await assert.rejects(tools.get("collect_daily_digest")!.execute("id", {}, undefined, undefined, {}), /Start with/);
+	await command!.handler("", { isIdle: () => true, ui: { notify() {} } });
+	assert.equal(requested, true);
+	assert.deepEqual(hooks.get("tool_call")!({ toolName: "store_memory" }), { block: true, reason: "Daily digest permits only its collection/publication tools and their read-only dependencies." });
+	assert.equal(hooks.get("tool_call")!({ toolName: "collect_daily_digest" }), undefined);
+	let aborted = false;
+	hooks.get("input")!({ source: "interactive" }, { abort() { aborted = true; } });
+	assert.equal(aborted, true);
+	assert.equal((hooks.get("tool_call")!({ toolName: "store_memory" }) as { block: boolean }).block, true);
+	hooks.get("agent_end")!({}, { ui: { notify() {} } });
+	assert.equal(hooks.get("tool_call")!({ toolName: "store_memory" }), undefined);
+	await hooks.get("session_shutdown")!({});
+	assert.equal(localDate(now), "2026-11-30");
+});
+
+test("regeneration recovers definite pre-write failures and permits a later incoming message", async () => {
+	const google = googleFixture(); const ledger: DraftLedger = new Map();
+	const incoming = thread("a", { messages: [...thread().messages!, { ...thread().messages![0], id: "m2" }] });
+	google.change(incoming);
+	const action = (s: Source, step: string, signal: AbortSignal) => createReply(s, step, google.gws, async () => "Thanks", signal);
+	const stale = await pageFixture({ ledger, action });
+	try { assert.ok((await (await stale.post()).json()).error); } finally { await stale.close(); }
+	const updated = source(); updated.thread = incoming;
+	const refreshed = await pageFixture({ ledger, action, data: bundle([updated]) });
+	try { assert.equal((await (await refreshed.post()).json()).draftId, "draft-1"); } finally { await refreshed.close(); }
+	// The user sent/deleted the first draft and received another incoming message.
+	const later = thread("a", { messages: [...incoming.messages!, { ...thread().messages![0], id: "m3" }] });
+	google.change(later); const laterSource = source(); laterSource.thread = later;
+	const next = await pageFixture({ ledger, action, data: bundle([laterSource]) });
+	try { assert.equal((await (await next.post()).json()).draftId, "draft-2"); } finally { await next.close(); }
+	assert.equal(google.saved.length, 2);
+});
+
+test("Todoist annotated-text fallback and pagination limits are visible rather than silently empty", async () => {
+	const gws: Google = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+		if (method === "gmail.users.getProfile") return { emailAddress: "dan@example.com" } as T;
+		if (method === "gmail.users.threads.list") {
+			if (String(params.q).startsWith("is:starred")) return {} as T;
+			return { threads: Array.from({ length: 50 }, (_, n) => ({ id: (params.pageToken ? "page2-" : "page1-") + n })), nextPageToken: params.pageToken ? undefined : "next" } as T;
+		}
+		if (method === "gmail.users.threads.get") return thread(String(params.id)) as T;
+		if (method === "calendar.calendarList.list") return { items: [] } as T;
+		throw new Error("Unsupported method");
+	};
+	const ctx = { async executeTool(name: string) {
+		return { isError: false, result: { content: [{ type: "text", text: "[toolCallId: collect/1]\n" }, { type: "text", text: name === TODOIST ? JSON.stringify({ tasks: [{ id: "t", content: "Book train", dueDate: "2026-11-30" }] }) : "No relevant memories." }] } };
+	} } as unknown as ExtensionToolContext;
+	const data = await collectSources(gws, ctx, undefined, now);
+	assert.equal(data.sources.filter(s => s.kind === "email").length, 60);
+	assert.ok(data.coverage.some(s => s.includes("Recent Gmail") && s.includes("limit reached")));
+	assert.equal(data.sources.find(s => s.kind === "todoist")?.title, "Book train");
+});

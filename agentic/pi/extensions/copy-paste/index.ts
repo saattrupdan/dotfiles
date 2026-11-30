@@ -142,7 +142,8 @@ export default function (pi: ExtensionAPI) {
 	pi.on("tool_result", async (event) => {
 		const tag = store.tagFor(event.toolCallId as string);
 		const original = event.content ?? [];
-		return { content: [{ type: "text" as const, text: tag }, ...original] };
+		return { content: [{ type: "text" as const, text: tag }, ...original],
+			...(event.structuredContent === undefined ? {} : { structuredContent: event.structuredContent }) };
 	});
 
 	pi.on("tool_execution_end", async (event) => {

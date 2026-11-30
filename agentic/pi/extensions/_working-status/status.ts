@@ -9,6 +9,8 @@ const TOOL_LABELS: Record<string, string> = {
 	// extension tools
 	search: "Searching...",
 	code_tree: "Mapping...",
+	collect_daily_digest: "Gathering your day...",
+	publish_daily_digest: "Publishing digest...",
 	generate_image: "Generating image...",
 	generate_video: "Generating video...",
 	sign_pdf: "Signing PDF locally...",
