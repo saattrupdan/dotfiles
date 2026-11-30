@@ -35,11 +35,10 @@ function harness({ attach = true } = {}) {
 		pendingTools: new Map(),
 		loadedResourcesContainer: new Container(),
 		pendingMessagesContainer: new Container(),
-		settingsManager: {
-			getShowImages: () => false,
-			getImageWidthCells: () => 60,
-			getShowCacheMissNotices: () => false,
-		},
+		settingsManager: native.SettingsManager.inMemory({
+			terminal: { showImages: false, imageWidthCells: 60 },
+			notices: { cacheMisses: false },
+		}),
 		sessionManager: { getCwd: () => process.cwd(), getEntries: () => [] },
 		getRegisteredToolDefinition: (name) => name === "read" ? readCallRenderers : undefined,
 		getMarkdownThemeWithSettings: () => native.getMarkdownTheme(),

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { Agent, type BeforeToolCallResult } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import registerIsolation, { continuationArgs, isPrintMode, launchWithProgress, recoveredFromRateLimit } from "./index.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import registerLoop from "../loop/index.ts";
@@ -413,6 +413,7 @@ for (const transition of ["branch", "cleanup"] as const) {
 			let checks = 0;
 			let continuations = 0;
 			const pi = {
+				events: createEventBus(),
 				registerFlag: () => undefined, registerCommand: () => undefined, registerTool: () => undefined,
 				getFlag: () => false,
 				exec: async () => ({ code: 0, stdout: `${cwd}\n` }),
