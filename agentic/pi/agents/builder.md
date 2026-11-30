@@ -16,6 +16,7 @@ tools:
 skills:
   - commit
   - codebase-design
+  - tdd
   - systematic-debugging
   - receiving-code-review
   - domain-modeling

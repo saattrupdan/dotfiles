@@ -77,6 +77,7 @@ skills:
   - sqlmodel
   - sundhed-dk
   - systematic-debugging
+  - tdd
   - tmux
   - track-work
   - transport-dk
