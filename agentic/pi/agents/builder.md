@@ -17,6 +17,7 @@ skills:
   - commit
   - codebase-design
   - systematic-debugging
+  - receiving-code-review
   - domain-modeling
   - python
   - fastapi

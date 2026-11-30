@@ -67,6 +67,7 @@ skills:
   - pi-extension
   - prototype
   - python
+  - receiving-code-review
   - recipes
   - retro
   - retsinformation-dk
