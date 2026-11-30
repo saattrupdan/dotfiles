@@ -77,7 +77,6 @@ extensions:
   - run-python-code
   - caffeinate
   - code-tree
-  - codemode
   - codemode-collapse
   - context-limit
   - conversation-name

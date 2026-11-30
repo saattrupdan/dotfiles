@@ -5,8 +5,8 @@ import type {
 	ToolRenderResultOptions,
 	ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import type { DisplayRenderers } from "./types.ts";
-import { Text, type Component } from "@earendil-works/pi-tui";
+import type { DisplayArgs, DisplayRenderers } from "./types.ts";
+import { Container, Text, type Component } from "@earendil-works/pi-tui";
 import { stopNativeTimer } from "./native.ts";
 import { renderExpandedCall } from "./expanded-call.ts";
 import { safeCommandPreview } from "../web-browse/command.ts";
@@ -399,8 +399,14 @@ export function createBashResultRenderer(
 }
 
 export const codemodeRenderers: DisplayRenderers = {
-	renderCall(_args, theme) {
-		return new Text(theme.fg("toolTitle", theme.bold("codemode")), 0, 0);
+	renderCall(args, theme) {
+		const description = typeof args?.description === "string" ? args.description.trim() : "";
+		return new Text(
+			theme.fg("toolTitle", theme.bold("codemode")) +
+				(description ? ` ${theme.fg("accent", description)}` : ""),
+			0,
+			0,
+		);
 	},
 	renderResult(_result, options, theme, context) {
 		if (options.isPartial) return new Text(theme.fg("warning", "⋯ codemode running"), 0, 0);
@@ -415,15 +421,22 @@ export function collapseCodemodeRenderers(original?: ToolRenderers): ToolRendere
 	const results = new WeakMap<object, Component>();
 	return {
 		...original,
-		renderCall(args, theme, context) {
+		renderCall(input, theme, context) {
+			const args = input as DisplayArgs;
 			if (!context.expanded) {
 				stopNativeTimer(context.state);
-				return codemodeRenderers.renderCall!({}, theme, { ...context, args: {} });
+				return codemodeRenderers.renderCall!(args, theme, { ...context, args });
 			}
 			const component = original?.renderCall?.(args, theme, {
 				...context, lastComponent: calls.get(context.state),
 			}) ?? renderExpandedCall("codemode", args, theme);
 			if (context.state && typeof context.state === "object") calls.set(context.state, component);
+			if (typeof args?.description === "string" && args.description.trim()) {
+				const described = new Container();
+				described.addChild(new Text(theme.fg("accent", args.description.trim()), 0, 0));
+				described.addChild(component);
+				return described;
+			}
 			return component;
 		},
 		renderResult(result, options, theme, context) {

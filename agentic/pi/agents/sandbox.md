@@ -35,7 +35,6 @@ extensions:
   - bash-output
   - run-python-code
   - code-tree
-  - codemode
   - codemode-collapse
   - context-limit
   - conversation-name

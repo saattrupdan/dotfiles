@@ -270,7 +270,7 @@ test("guest supervisor keeps approved model flags separate from user arguments",
 test("sandbox retains main's offline UI and coding extensions", async () => {
 	const agentDir = path.resolve(import.meta.dirname, "..");
 	const profile = await loadProfile("sandbox", agentDir, resolvePiPackage());
-	for (const name of ["bash-output", "code-tree", "codemode", "codemode-collapse", "context-limit", "conversation-name", "edit", "git-worktree-isolation", "incognito", "loop", "precomputed-compaction", "rate-limit-retry", "read", "read-groups", "search", "splash", "thinking-status", "zero-hidden-thinking"]) assert.ok(profile.extensions.includes(name), `Missing offline extension: ${name}`);
+	for (const name of ["bash-output", "code-tree", "codemode-collapse", "context-limit", "conversation-name", "edit", "git-worktree-isolation", "incognito", "loop", "precomputed-compaction", "rate-limit-retry", "read", "read-groups", "search", "splash", "thinking-status", "zero-hidden-thinking"]) assert.ok(profile.extensions.includes(name), `Missing offline extension: ${name}`);
 	assert.ok(profile.tools.includes("search")); assert.ok(profile.tools.includes("code_tree")); assert.ok(profile.tools.includes("codemode"));
 });
 

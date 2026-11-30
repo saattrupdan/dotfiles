@@ -199,12 +199,13 @@ test("main exposes MCP through codemode and keeps concept tools private", async 
 	assert.ok(main.extensions.includes("memory-handoff"));
 	assert.ok(main.extensions.includes("context-limit"));
 	assert.ok(main.extensions.includes("mcp"));
-	assert.ok(main.extensions.includes("codemode"));
+	assert.ok(main.extensions.includes("codemode-collapse"));
 	assert.ok(main.tools.includes("codemode"));
 	assert.ok(!main.tools.some((tool) => tool.startsWith("mcp__")));
 	const args = buildProfileArgs(main, dir, ["--no-session"]);
 	assert.ok(args.includes("builtin:mcp"));
-	assert.ok(args.includes("builtin:codemode"));
+	assert.ok(args.includes(path.join(dir, "extensions", "codemode-collapse")));
+	assert.ok(!args.includes("builtin:codemode"));
 	assert.ok(main.extensions.includes("memory-snapshot"));
 	assert.ok(!main.extensions.includes("memory"));
 	assert.ok(!main.extensions.includes("memory-async"));
