@@ -6,6 +6,10 @@
   "httpIdleTimeoutMs": 0,
   "hideThinkingBlock": true,
   "quietStartup": true,
+  "codemode": {
+    "mode": "only",
+    "inlineBudget": 0
+  },
   "defaultProjectTrust": "always",
   "theme": "gruvbox",
   "terminal": {
