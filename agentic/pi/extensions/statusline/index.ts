@@ -24,6 +24,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { incognitoRequested } from "../_incognito_state/state.js";
+import { installPromptAnchor } from "./prompt-anchor.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import {
@@ -122,6 +123,7 @@ type SetupFooterOptions = {
 };
 
 export default function (pi: ExtensionAPI) {
+	let removePromptAnchor: (() => void) | undefined;
 	let branch: string | undefined;
 	let branchCwd: string | undefined;
 	let branchRefreshId = 0;
@@ -164,6 +166,7 @@ export default function (pi: ExtensionAPI) {
 		installed = true;
 
 		ctx.ui.setFooter((tui, theme, footerData) => {
+			removePromptAnchor ??= installPromptAnchor(tui);
 			requestRender = () => tui.requestRender();
 
 			// Populate live quota as soon as the footer installs.
@@ -201,6 +204,8 @@ export default function (pi: ExtensionAPI) {
 
 	// Setup footer and load quota on various events
 	pi.on("session_start", (_event, ctx) => {
+		removePromptAnchor?.();
+		removePromptAnchor = undefined;
 		refreshBranch(ctx);
 		// Pi clears the custom footer when it tears down the extension UI for
 		// /reload, /new, /resume and /fork, so the re-registered extension has to
@@ -210,6 +215,10 @@ export default function (pi: ExtensionAPI) {
 		// splash owns the chrome (a session with no messages yet).
 		setupFooter(ctx, { force: true, allowWithoutMessages: incognitoRequested() || process.env.PI_SANDBOX === "1" });
 		maybeRender?.();
+	});
+	pi.on("session_shutdown", () => {
+		removePromptAnchor?.();
+		removePromptAnchor = undefined;
 	});
 	pi.on("agent_start", (_event, ctx) => {
 		refreshBranch(ctx);
