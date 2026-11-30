@@ -4,6 +4,8 @@ import { discoverAutoloadSkills, readSkillContent } from "./discovery.ts";
 import { extractPathFromPartialInput, matchingAutoloadSkills, targetPathForToolCall } from "./matchers.ts";
 import { AUTOLOAD_TOOL_NAMES, SKILL_AUTOLOAD_EVENT, type DiscoveredSkill } from "./types.ts";
 
+type InjectedSkill = { skill: DiscoveredSkill; content: string };
+
 const loaded = new Set<string>();
 let currentSessionId: string | undefined;
 
@@ -46,7 +48,7 @@ function formatInjectedSkill(skill: DiscoveredSkill, content: string): string {
 }
 
 function formatAutoloadInjection(
-	skills: Array<{ skill: DiscoveredSkill; content: string }>,
+	skills: InjectedSkill[],
 	toolName: string,
 	rawPath: string,
 ): string {
@@ -63,97 +65,20 @@ function formatAutoloadInjection(
 }
 
 export function registerAutoload(pi: ExtensionAPI): void {
+	const pending = new Map<string, Map<string, InjectedSkill>>();
 	pi.on("session_start", async () => {
 		loaded.clear();
+		pending.clear();
 		currentSessionId = undefined;
 	});
 
-	let earlyAutoloadInFlight = false;
-
-	/**
-	 * Handle early skill autoload from streamed tool-call arguments.
-	 * This runs during message_update to detect matching skills as soon as
-	 * the path is fully available, before large write/edit bodies finish streaming.
-	 */
-	function handleEarlyDetection(
-		ctx: ExtensionContext,
-		toolName: string,
-		partialInput: unknown,
-	): void {
-		if (earlyAutoloadInFlight) return;
-
-		const pathStr = extractPathFromPartialInput(partialInput);
-		if (!pathStr || pathStr.length === 0) return;
-
-		const target = targetPathForToolCall({ path: pathStr }, ctx.cwd);
-		if (!target) return;
-
-		let matches: DiscoveredSkill[];
-		try {
-			matches = matchingAutoloadSkills(discoverAutoloadSkills(ctx.cwd), toolName, target).filter(
-				(skill) => !alreadyLoadedForSession(ctx, skill),
-			);
-		} catch {
-			return;
-		}
-
-		if (matches.length === 0) return;
-
-		const injected = matches.flatMap((skill) => {
-			try {
-				return [{ skill, content: readSkillContent(skill) }];
-			} catch {
-				return [];
-			}
-		});
-
-		if (injected.length === 0) return;
-
-		for (const { skill } of injected) {
-			markSkillLoadedForSession(ctx, skill);
-		}
-
-		earlyAutoloadInFlight = true;
-		ctx.abort();
-		pi.sendUserMessage(formatAutoloadInjection(injected, toolName, target.raw), {
-			deliverAs: "followUp",
-		});
-		pi.events.emit(SKILL_AUTOLOAD_EVENT, { session: sessionId(ctx), names: injected.map(({ skill }) => skill.name) });
-		setImmediate(() => {
-			earlyAutoloadInFlight = false;
-		});
-	}
-
-	pi.on("message_update", (event, ctx) => {
-		if (!ctx.hasUI) return;
-
-		// Detect toolCall blocks streaming in the message.
-		const content = (event.message as { content?: unknown } | undefined)?.content;
-		const blocks = Array.isArray(content) ? content : undefined;
-		if (!blocks || blocks.length === 0) return;
-
-		const last = blocks[blocks.length - 1];
-		if (!last || last.type !== "toolCall") return;
-
-		const toolName = (last as { name?: string }).name;
-		if (!toolName || !AUTOLOAD_TOOL_NAMES.has(toolName)) return;
-
-		// Try to extract path from raw streamed JSON text. Do not trust partial
-		// parsed argument objects here: string fields may still be incomplete.
-		const streamed = (last as { text?: unknown; arguments?: unknown }).text;
-		const args = typeof streamed === "string" ? streamed : (last as { arguments?: unknown }).arguments;
-		handleEarlyDetection(ctx, toolName, args);
-	});
-
-	pi.on("tool_call", async (event, ctx) => {
-		if (!AUTOLOAD_TOOL_NAMES.has(event.toolName)) return undefined;
-
-		const target = targetPathForToolCall(event.input, ctx.cwd);
+	function prepareAutoload(ctx: ExtensionContext, toolName: string, input: unknown) {
+		const target = targetPathForToolCall(input, ctx.cwd);
 		if (!target) return undefined;
 
 		let matches: DiscoveredSkill[];
 		try {
-			matches = matchingAutoloadSkills(discoverAutoloadSkills(ctx.cwd), event.toolName, target).filter(
+			matches = matchingAutoloadSkills(discoverAutoloadSkills(ctx.cwd), toolName, target).filter(
 				(skill) => !alreadyLoadedForSession(ctx, skill),
 			);
 		} catch {
@@ -172,14 +97,101 @@ export function registerAutoload(pi: ExtensionAPI): void {
 
 		if (injected.length === 0) return undefined;
 
-		for (const { skill } of injected) {
-			markSkillLoadedForSession(ctx, skill);
-		}
+		return { injected, target };
+	}
 
-		pi.events.emit(SKILL_AUTOLOAD_EVENT, { session: sessionId(ctx), names: injected.map(({ skill }) => skill.name) });
+	function markAutoloaded(ctx: ExtensionContext, injected: InjectedSkill[]): void {
+		const fresh = injected.filter(({ skill }) => !alreadyLoadedForSession(ctx, skill));
+		for (const { skill } of fresh) markSkillLoadedForSession(ctx, skill);
+		if (fresh.length) pi.events.emit(SKILL_AUTOLOAD_EVENT, { session: sessionId(ctx), names: fresh.map(({ skill }) => skill.name) });
+	}
+
+	function queueAutoload(callId: string, injected: InjectedSkill[]): void {
+		const skills = pending.get(callId) ?? new Map<string, InjectedSkill>();
+		for (const item of injected) skills.set(item.skill.filePath, item);
+		pending.set(callId, skills);
+	}
+
+	let earlyAutoloadInFlight = false;
+
+	/**
+	 * Handle early skill autoload from streamed tool-call arguments.
+	 * This runs during message_update to detect matching skills as soon as
+	 * the path is fully available, before large write/edit bodies finish streaming.
+	 */
+	function handleEarlyDetection(
+		ctx: ExtensionContext,
+		toolName: string,
+		partialInput: unknown,
+	): void {
+		if (earlyAutoloadInFlight) return;
+
+		const pathStr = extractPathFromPartialInput(partialInput);
+		if (!pathStr || pathStr.length === 0) return;
+
+		const prepared = prepareAutoload(ctx, toolName, { path: pathStr });
+		if (!prepared) return;
+
+		markAutoloaded(ctx, prepared.injected);
+		earlyAutoloadInFlight = true;
+		ctx.abort();
+		pi.sendUserMessage(formatAutoloadInjection(prepared.injected, toolName, prepared.target.raw), { deliverAs: "followUp" });
+		setImmediate(() => {
+			earlyAutoloadInFlight = false;
+		});
+	}
+
+	pi.on("message_update", (event, ctx) => {
+		if (!ctx.hasUI) return;
+
+		// Detect toolCall blocks streaming in the message.
+		const content = (event.message as { content?: unknown } | undefined)?.content;
+		const blocks = Array.isArray(content) ? content : undefined;
+		if (!blocks || blocks.length === 0) return;
+
+		const last = blocks[blocks.length - 1];
+		if (!last || last.type !== "toolCall") return;
+
+		const toolName = (last as { name?: string }).name;
+		if (!toolName || toolName === "read" || !AUTOLOAD_TOOL_NAMES.has(toolName)) return;
+
+		// Try to extract path from raw streamed JSON text. Do not trust partial
+		// parsed argument objects here: string fields may still be incomplete.
+		const streamed = (last as { text?: unknown; arguments?: unknown }).text;
+		const args = typeof streamed === "string" ? streamed : (last as { arguments?: unknown }).arguments;
+		handleEarlyDetection(ctx, toolName, args);
+	});
+
+	pi.on("tool_call", (event, ctx) => {
+		if (event.toolName === "read" || !AUTOLOAD_TOOL_NAMES.has(event.toolName)) return;
+		const prepared = prepareAutoload(ctx, event.toolName, event.input);
+		if (!prepared) return;
+		if (event.parentToolCallId) queueAutoload(event.parentToolCallId, prepared.injected);
+		else markAutoloaded(ctx, prepared.injected);
+		return { block: true, reason: formatAutoloadInjection(prepared.injected, event.toolName, prepared.target.raw) };
+	});
+
+	pi.on("tool_result", (event, ctx) => {
+		if (event.toolName === "read" && !event.isError) {
+			const prepared = prepareAutoload(ctx, event.toolName, event.input);
+			if (prepared) queueAutoload(event.toolCallId, prepared.injected);
+		}
+		const queued = pending.get(event.toolCallId);
+		if (!queued) return;
+		pending.delete(event.toolCallId);
+		const injected = [...queued.values()];
+		// Nested results can be filtered by scripts. Deliver at the outermost result
+		// and keep mutations gated until guidance reaches the model there.
+		if (event.parentToolCallId) {
+			queueAutoload(event.parentToolCallId, injected);
+			return;
+		}
+		markAutoloaded(ctx, injected);
+		const guidance = formatInjectedSummary(injected.map(({ skill }) => skill)) + "\n\n" +
+			injected.map(({ skill, content }) => formatInjectedSkill(skill, content)).join("\n\n");
 		return {
-			block: true,
-			reason: formatAutoloadInjection(injected, event.toolName, target.raw),
+			content: [...event.content, { type: "text" as const, text: guidance }],
+			structuredContent: event.structuredContent,
 		};
 	});
 }

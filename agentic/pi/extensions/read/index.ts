@@ -428,6 +428,7 @@ function guardResult(result: AgentToolResult<unknown>, filePath: string): AgentT
 		return {
 			content: [{ type: "text", text: `${filePath} would return more than ${MAX_RESULT_BYTES} bytes of text. No contents were returned. Use search to locate a smaller section or read in batches with offset=0 and limit=${DEFAULT_BATCH_BYTES} (byte offsets).` }],
 			details: undefined,
+			isError: result.isError,
 		};
 	}
 	return result;
@@ -488,6 +489,7 @@ function listDirectory(absolutePath: string): AgentToolResult<unknown> {
 		return {
 			content: [{ type: "text", text: `Could not read directory ${absolutePath}: ${(err as Error).message}` }],
 			details: undefined,
+			isError: true,
 		};
 	}
 	const dirs: string[] = [];
@@ -607,7 +609,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			const { path: filePath, symbol, offset, limit } = params;
 			const ranged = offset !== undefined || limit !== undefined;
 			if (ranged && symbol) {
-				return { content: [{ type: "text", text: "Choose either symbol or offset/limit, not both." }], details: undefined };
+				return { content: [{ type: "text", text: "Choose either symbol or offset/limit, not both." }], details: undefined, isError: true };
 			}
 			// The final guard covers every branch (including indexed symbols, cached
 			// responses, and converted documents), not just the plain-file path.
@@ -627,6 +629,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 						},
 					],
 					details: undefined,
+					isError: true,
 				};
 			}
 			const { outline, collapsedView, openIndex, refreshFile, getFileOutline, getSymbol } = deps;
@@ -645,7 +648,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				try {
 					markdown = await convertToMarkdown(filePath, sha, signal);
 				} catch (err) {
-					return { content: [{ type: "text", text: `Could not fetch ${filePath} via docling: ${(err as Error).message}` }], details: undefined };
+					return { content: [{ type: "text", text: `Could not fetch ${filePath} via docling: ${(err as Error).message}` }], details: undefined, isError: true };
 				}
 				if (ranged) return readBatch(Buffer.from(markdown, "utf-8"), filePath, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES);
 				const bytes = Buffer.byteLength(markdown, "utf-8");
@@ -653,7 +656,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				const banner = `# ${filePath} — fetched and converted to Markdown via docling`;
 				const rendered = withBanner(renderContent(filePath, "page.md", markdown, symbol, outline, collapsedView, key, sha), banner);
 				const callIdx = ++callIndex.current;
-				cacheRead(key, { sha, callIndex: callIdx, text: textOf(rendered) });
+				if (!rendered.isError) cacheRead(key, { sha, callIndex: callIdx, text: textOf(rendered) });
 				return rendered;
 			}
 
@@ -687,6 +690,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			return {
 				content: [{ type: "text", text: `File not found: ${absolutePath}` }],
 				details: undefined,
+				isError: true,
 			};
 		}
 
@@ -701,7 +705,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 		}
 
 		if (ranged && isLikelyImage(absolutePath)) {
-			return { content: [{ type: "text", text: "Byte ranges are only supported for text files, not images." }], details: undefined };
+			return { content: [{ type: "text", text: "Byte ranges are only supported for text files, not images." }], details: undefined, isError: true };
 		}
 
 		// 2. Convert HEIC/HEIF, then resize in a worker before returning image
@@ -718,6 +722,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				return {
 					content: [{ type: "text", text: `Could not convert ${path.basename(absolutePath)} from HEIC: ${(err as Error).message}` }],
 					details: undefined,
+					isError: true,
 				};
 			}
 			const mimeType =
@@ -731,7 +736,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			try {
 				const resized = await imageResizer(buffer, mimeType);
 				if (!resized) {
-					return { content: [{ type: "text", text: `Could not resize ${path.basename(absolutePath)} for image reading.` }], details: undefined };
+					return { content: [{ type: "text", text: `Could not resize ${path.basename(absolutePath)} for image reading.` }], details: undefined, isError: true };
 				}
 				const note = formatDimensionNote(resized);
 				return {
@@ -742,7 +747,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 					details: undefined,
 				};
 			} catch (err) {
-				return { content: [{ type: "text", text: `Could not resize ${path.basename(absolutePath)} for image reading: ${(err as Error).message}` }], details: undefined };
+				return { content: [{ type: "text", text: `Could not resize ${path.basename(absolutePath)} for image reading: ${(err as Error).message}` }], details: undefined, isError: true };
 			}
 		}
 
@@ -775,7 +780,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 					markdown = await convertToMarkdown(absolutePath, sha, signal);
 				} catch (err) {
 					const converter = OPENDOCUMENT_EXTENSIONS.has(ext) ? "pandoc" : "docling";
-					return { content: [{ type: "text", text: `Could not convert ${path.basename(absolutePath)} via ${converter}: ${(err as Error).message}` }], details: undefined };
+					return { content: [{ type: "text", text: `Could not convert ${path.basename(absolutePath)} via ${converter}: ${(err as Error).message}` }], details: undefined, isError: true };
 				}
 				if (ranged) return readBatch(Buffer.from(markdown, "utf-8"), filePath, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES);
 				const bytes = Buffer.byteLength(markdown, "utf-8");
@@ -785,7 +790,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				const banner = `# ${displayPath} — ${ext.slice(1).toUpperCase()} converted to Markdown via ${converter}`;
 				const rendered = withBanner(renderContent(displayPath, `${displayPath}.md`, markdown, symbol, outline, collapsedView, key, sha), banner);
 				const callIdx = ++callIndex.current;
-				cacheRead(key, { sha, callIndex: callIdx, text: textOf(rendered) });
+				if (!rendered.isError) cacheRead(key, { sha, callIndex: callIdx, text: textOf(rendered) });
 				return rendered;
 			}
 
@@ -834,6 +839,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 							},
 						],
 						details: undefined,
+						isError: true,
 					};
 				}
 				const slice = allLines.slice(sym.line_start - 1, sym.line_end);
@@ -956,6 +962,7 @@ function renderContent(
 			return {
 				content: [{ type: "text", text: `Symbol "${symbol}" not found in ${displayPath}.` }],
 				details: undefined,
+				isError: true,
 			};
 		}
 		const slice = allLines.slice(hit.line - 1, hit.lineEnd);

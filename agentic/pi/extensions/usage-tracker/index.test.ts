@@ -114,7 +114,7 @@ test("private profiles, private children and incognito sessions produce no metad
 	} finally { f.close(); }
 });
 
-test("both autoload workflows record successful injections once, preserving suppression and read failures", async () => {
+test("blocking autoload workflows record successful injections once, preserving suppression and skill read failures", async () => {
 	for (const early of [false, true]) {
 		const f = fixture(); const argv = process.argv;
 		try {
@@ -122,8 +122,8 @@ test("both autoload workflows record successful injections once, preserving supp
 			fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: autoload-fixture\ndescription: Fixture\nautoload:\n  extensions: [.usagefixture]\n---\nSynthetic guidance.\n");
 			process.argv = ["node", "pi", "--no-skills", "--skill", skill];
 			registerAutoload(f.pi); await f.emit("session_start"); await f.run();
-			const event = early ? { message: { content: [{ type: "toolCall", name: "read", text: '{"path":"test.usagefixture"}' }] } } :
-				{ toolName: "read", input: { path: "test.usagefixture" } };
+			const event = early ? { message: { content: [{ type: "toolCall", name: "write", text: '{"path":"test.usagefixture"}' }] } } :
+				{ toolName: "write", input: { path: "test.usagefixture", content: "Synthetic content." } };
 			await f.emit(early ? "message_update" : "tool_call", event);
 			await f.emit(early ? "message_update" : "tool_call", event);
 			const loads = f.journal.read().records.filter((r) => r.kind === "skill");

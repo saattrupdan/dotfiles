@@ -7,15 +7,16 @@ import {
 	DefaultResourceLoader, ExtensionRunner, ModelRegistry, ModelRuntime, SessionManager,
 } from "@earendil-works/pi-coding-agent";
 import registerSkill from "./index.ts";
+import registerRead, { type ReadExtensionOverrides } from "../read/index.ts";
 import { applyMemorySnapshot } from "../memory-snapshot/index.ts";
 
-async function fixture() {
+async function fixture(readOverrides: ReadExtensionOverrides = {}) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-skill-tool-"));
 	const argv = process.argv;
 	const skills = path.join(root, "skills");
 	for (const [name, description, extra, body] of [
 		["drift-lens", "Investigate flaky tests and intermittent CI failures.",
-			"autoload:\n  extensions: [.flakytest]\n", "Investigate nondeterministic failures before changing code."],
+			"autoload:\n  extensions: [.flakytest, .heic]\n", "Investigate nondeterministic failures before changing code."],
 		["sheet-editor", "Edit Excel bid sheets while preserving cell styles.", "", "Preserve existing formulas."],
 		["manual-investigation", "Investigate flaky tests explicitly.", "disable-model-invocation: true\n", "Manual guidance."],
 	]) {
@@ -35,6 +36,7 @@ async function fixture() {
 				applyMemorySnapshot(event.systemPromptOptions, "Synthetic memory overview");
 			}); },
 			registerSkill,
+			(pi) => registerRead(pi, readOverrides),
 			(pi) => { pi.on("before_agent_start", (event) => {
 				renderedPrompt = event.systemPrompt;
 				inventory = event.systemPromptOptions.skills.map((skill) => skill.name);
@@ -85,7 +87,7 @@ test("skill search finds description matches without loading bodies or suppressi
 		assert.equal(matches[0].location, path.join(f.root, "skills", "drift-lens", "SKILL.md"));
 		assert.ok(!text.includes("Investigate nondeterministic failures"));
 		const autoload = await f.runner.emitToolCall({
-			type: "tool_call", toolCallId: "read", toolName: "read", input: { path: "test.flakytest" },
+			type: "tool_call", toolCallId: "write", toolName: "write", input: { path: "test.flakytest", content: "test" },
 		});
 		assert.equal(autoload?.block, true);
 		assert.match(autoload?.reason ?? "", /Investigate nondeterministic failures/);
@@ -131,6 +133,92 @@ test("skill discovery obeys the profile selection and handles invalid or unmatch
 		for (const input of [{}, { query: " " }, { name: " " }, { name: "sheet-editor", query: "Excel" }]) {
 			assert.equal((await f.call(input)).isError, true);
 		}
+		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});
+
+test("reads finish normally, append guidance once, and avoid streaming interruption", async () => {
+	const f = await fixture();
+	try {
+		f.runner.setUIContext(f.runner.getUIContext(), "interactive");
+		const input = { path: path.join(f.root, "test.flakytest") };
+		fs.writeFileSync(input.path, "Synthetic file content.\n");
+		await f.runner.emit({ type: "message_update", message: { role: "assistant", content: [
+			{ type: "toolCall", id: "read", name: "read", arguments: input, text: JSON.stringify(input) },
+		] } } as never);
+		assert.deepEqual(f.errors, []);
+		assert.notEqual((await f.runner.emitToolCall({
+			type: "tool_call", toolCallId: "read", toolName: "read", input,
+		}))?.block, true);
+		const result = await f.runner.getToolDefinition("read")!.execute("read", input, undefined, undefined,
+			f.runner.createToolContext("read", undefined));
+		const event = { type: "tool_result" as const, toolCallId: "read", toolName: "read", input,
+			content: result.content, details: result.details, isError: false,
+			structuredContent: { source: input.path } };
+		const loaded = await f.runner.emitToolResult(event);
+		assert.equal(loaded?.isError, false);
+		assert.deepEqual(loaded?.content?.slice(0, result.content.length), result.content);
+		assert.deepEqual(loaded?.structuredContent, event.structuredContent);
+		assert.deepEqual(loaded?.details, result.details);
+		assert.ok(loaded?.content?.some((part) => part.type === "text" && part.text.includes("Investigate nondeterministic failures")));
+		assert.ok(loaded?.content?.some((part) => part.type === "text" && part.text.includes(path.join(f.root, "skills", "drift-lens"))));
+		assert.equal(await f.runner.emitToolResult({ ...event, toolCallId: "read-again" }), undefined);
+		assert.notEqual((await f.runner.emitToolCall({ type: "tool_call", toolCallId: "write",
+			toolName: "write", input: { ...input, content: "Updated file." } }))?.block, true);
+		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});
+
+test("failed deployed reads remain failures while writes and edits require guidance before retry", async () => {
+	for (const toolName of ["write", "edit"]) {
+		const f = await fixture({ convertHeic: async () => { throw new Error("Invalid image."); } });
+		try {
+			const filePath = path.join(f.root, toolName === "write" ? "missing.flakytest" : "broken.heic");
+			if (toolName === "edit") fs.writeFileSync(filePath, Buffer.from("000000186674797068656963000000006d69663168656963", "hex"));
+			const result = await f.runner.getToolDefinition("read")!.execute("failed-read", { path: filePath },
+				undefined, undefined, f.runner.createToolContext("failed-read", undefined));
+			assert.equal(result.isError, true);
+			const failed = { type: "tool_result" as const, toolCallId: "failed-read", toolName: "read",
+				input: { path: filePath }, ...result, isError: result.isError ?? false };
+			assert.equal(await f.runner.emitToolResult(failed), undefined);
+			const input = toolName === "write" ? { path: filePath, content: "Updated file." }
+				: { path: filePath, edits: [{ oldText: "Original", newText: "Updated" }] };
+			const call = { type: "tool_call" as const, toolCallId: toolName, toolName, input };
+			const first = await f.runner.emitToolCall(call);
+			assert.equal(first?.block, true);
+			assert.match(first?.reason ?? "", /Investigate nondeterministic failures/);
+			assert.notEqual((await f.runner.emitToolCall({ ...call, toolCallId: `${toolName}-retry` }))?.block, true);
+			assert.deepEqual(f.errors, []);
+		} finally { f.close(); }
+	}
+});
+
+test("filtered nested reads deliver guidance at the outer result before releasing mutation protection", async () => {
+	const f = await fixture();
+	try {
+		const input = { path: path.join(f.root, "test.flakytest") };
+		fs.writeFileSync(input.path, "Synthetic file content.\n");
+		const read = await f.runner.getToolDefinition("read")!.execute("nested-read", input, undefined, undefined,
+			f.runner.createToolContext("nested-read", undefined));
+		assert.equal(await f.runner.emitToolResult({ type: "tool_result", toolCallId: "nested-read",
+			parentToolCallId: "inner", toolName: "read", input, ...read, isError: read.isError ?? false }), undefined);
+		// An intermediate script discards the read result completely.
+		assert.equal(await f.runner.emitToolResult({ type: "tool_result", toolCallId: "inner",
+			parentToolCallId: "outer", toolName: "codemode", input: { code: "await tools.read(input)" },
+			content: [], details: undefined, isError: false }), undefined);
+		const mutation = { type: "tool_call" as const, toolCallId: "nested-write", parentToolCallId: "outer",
+			toolName: "write", input: { ...input, content: "Updated file." } };
+		assert.equal((await f.runner.emitToolCall(mutation))?.block, true);
+		assert.equal((await f.runner.emitToolCall({ ...mutation, toolCallId: "script-retry" }))?.block, true);
+		const output = [{ type: "text" as const, text: "Filtered script output." }];
+		const delivered = await f.runner.emitToolResult({ type: "tool_result", toolCallId: "outer",
+			toolName: "codemode", input: { code: "text('Filtered script output.')" },
+			content: output, details: undefined, isError: false });
+		assert.deepEqual(delivered?.content?.slice(0, output.length), output);
+		assert.equal(delivered?.isError, false);
+		const guidance = delivered?.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n") ?? "";
+		assert.equal(guidance.split("Investigate nondeterministic failures before changing code.").length - 1, 1);
+		assert.notEqual((await f.runner.emitToolCall({ ...mutation, toolCallId: "model-retry", parentToolCallId: undefined }))?.block, true);
 		assert.deepEqual(f.errors, []);
 	} finally { f.close(); }
 });
