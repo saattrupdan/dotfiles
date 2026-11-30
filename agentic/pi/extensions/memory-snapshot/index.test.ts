@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { appendSnapshotToSystemPrompt, buildBeforeAgentStartResult } from "./index.ts";
+import { applyMemorySnapshot } from "./index.ts";
 
-test("native snapshot is injected only when a validated overview is present", () => {
-	const event = { type: "before_agent_start", prompt: "hello", systemPrompt: "base prompt" };
-	assert.equal(buildBeforeAgentStartResult(event as never, null), undefined);
-	const result = buildBeforeAgentStartResult(event as never, "Concepts: 3. Use recall_memory.");
-	assert.equal(result?.systemPrompt, "base prompt\n\nConcepts: 3. Use recall_memory.");
-	assert.equal(appendSnapshotToSystemPrompt("system", "overview"), "system\n\noverview");
+test("native overview composes with other prompt sections and disappears when unavailable", () => {
+	const options = { sections: { skills: "Compact skill index" } };
+	applyMemorySnapshot(options, "Concepts: 3. Use recall_memory.");
+	assert.deepEqual(options.sections, {
+		skills: "Compact skill index", memory_snapshot: "Concepts: 3. Use recall_memory.",
+	});
+	applyMemorySnapshot(options, null);
+	assert.deepEqual(options.sections, { skills: "Compact skill index" });
 });

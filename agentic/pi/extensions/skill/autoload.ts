@@ -42,7 +42,7 @@ function formatInjectedSummary(skills: DiscoveredSkill[]): string {
 }
 
 function formatInjectedSkill(skill: DiscoveredSkill, content: string): string {
-	return [`<skill name="${skill.name}">`, content.trimEnd(), "</skill>"].join("\n");
+	return [`<skill name="${skill.name}">`, `Skill directory: ${skill.baseDir}`, content.trimEnd(), "</skill>"].join("\n");
 }
 
 function formatAutoloadInjection(

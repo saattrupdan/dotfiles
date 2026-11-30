@@ -27,7 +27,7 @@ function resultText(result: AgentToolResult<unknown>) {
 
 export const skillRenderers: DisplayRenderers = {
 	renderCall(args, theme) {
-		const name = args?.name ? String(args.name) : "...";
+		const name = args?.name ? String(args.name) : args?.query ? String(args.query) : "...";
 		return new Text(
 			`${theme.fg("toolTitle", theme.bold("skill"))} ${theme.fg("accent", name)}`,
 			0,
@@ -38,7 +38,9 @@ export const skillRenderers: DisplayRenderers = {
 		const text = textContent(result.content);
 		if (expanded) return new Text(text, 0, 0);
 
-		const details = result.details as { name?: string } | undefined;
+		const details = result.details as { name?: string; matches?: number } | undefined;
+		if (details?.matches !== undefined)
+			return new Text(theme.fg("success", `✓ found ${details.matches} skills`), 0, 0);
 		if (!details?.name) return new Text(firstLine(text), 0, 0);
 
 		return new Text(theme.fg("success", `✓ loaded skill "${details.name}"`), 0, 0);

@@ -1,8 +1,4 @@
-import type {
-	BeforeAgentStartEvent,
-	BeforeAgentStartEventResult,
-	ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+import type { BeforeAgentStartEvent, ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
 import { DEFAULT_PATHS, readCache, refreshCache, restoreSnapshotFromCache } from "./native-refresh.mjs";
 
@@ -31,16 +27,13 @@ function ensureSnapshotSync(): void {
 	}
 }
 
-export function appendSnapshotToSystemPrompt(systemPrompt: string, snapshot: string): string {
-	return `${systemPrompt}\n\n${snapshot}`;
-}
-
-export function buildBeforeAgentStartResult(
-	event: BeforeAgentStartEvent,
+/** Keep the overview composable with later prompt-section changes. */
+export function applyMemorySnapshot(
+	options: Pick<BeforeAgentStartEvent["systemPromptOptions"], "sections">,
 	snapshot: string | null,
-): BeforeAgentStartEventResult | undefined {
-	if (!snapshot) return undefined;
-	return { systemPrompt: appendSnapshotToSystemPrompt(event.systemPrompt, snapshot) };
+): void {
+	if (snapshot) options.sections.memory_snapshot = snapshot;
+	else delete options.sections.memory_snapshot;
 }
 
 export default function api(pi: ExtensionAPI) {
@@ -50,6 +43,6 @@ export default function api(pi: ExtensionAPI) {
 	});
 
 	pi.on("before_agent_start", (event: BeforeAgentStartEvent) => {
-		return buildBeforeAgentStartResult(event, readSnapshot());
+		applyMemorySnapshot(event.systemPromptOptions, readSnapshot());
 	});
 }
