@@ -1,1 +1,0 @@
-# kultunaut-dk package

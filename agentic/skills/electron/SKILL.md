@@ -3,8 +3,8 @@ name: electron
 description:
   Build, secure, test, package, and ship Electron desktop apps. Use for Electron app
   architecture, main/renderer/preload code, IPC, native integrations, desktop debugging,
-  Electron Forge, signing, and updates. For automating an Electron app's UI through
-  Chromium/CDP, use the agent-browser skill instead.
+  Electron Forge, signing, and updates. This skill covers app engineering, not
+  automation of an existing desktop app's UI.
 last-updated: 2026-10-16
 ---
 

@@ -20,7 +20,6 @@ skills:
   - vue
   - sqlmodel
   - full-stack
-  - agent-browser
 worktree: false
 refuse:
   - pattern: "```[\\s\\S]{1500,}```"

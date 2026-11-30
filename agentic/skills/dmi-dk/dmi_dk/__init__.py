@@ -1,1 +1,0 @@
-# dmi-dk package

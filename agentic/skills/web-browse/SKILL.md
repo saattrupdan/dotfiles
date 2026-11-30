@@ -3,9 +3,9 @@ name: web-browse
 description: >-
   Native Firefox browser automation through Pi's web_browse tool. Use for interactive
   websites, JavaScript-heavy pages, form filling, clicking, headed/headless browsing,
-  login flows, and Bitwarden-assisted sign-in. Prefer this over agent-browser for
-  normal web automation. The Firefox tool uses a dedicated persistent profile and
-  supports human handoff without sending passwords through Pi.
+  login flows, and Bitwarden-assisted sign-in. Use Firefox for browser automation.
+  The Firefox tool uses a dedicated persistent profile and supports human handoff
+  without sending passwords through Pi.
 last-updated: 2026-10-01
 ---
 
