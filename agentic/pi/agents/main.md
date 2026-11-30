@@ -43,9 +43,7 @@ skills:
   - github
   - grill-me
   - guardrails
-  - gws-calendar
-  - gws-gmail
-  - gws-shared
+  - gws
   - handoff
   - hf-cli
   - holi
