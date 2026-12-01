@@ -87,7 +87,7 @@ extensions:
   - edit
   - fast
   - file-protection
-  - final-answer-border
+  - final-answer-highlight
   - generate-image
   - generate-video
   - git-worktree-isolation
