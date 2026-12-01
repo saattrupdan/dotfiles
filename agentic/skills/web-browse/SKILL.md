@@ -48,10 +48,36 @@ Quote text containing spaces when exact argument boundaries matter.
 | `type @eN <text>` | Type into a non-secret field without clearing |
 | `press [@eN] <key>` | Send a named key such as Enter, Tab, or Escape |
 | `select @eN <option>` | Select by visible text or value |
+| `autofill @eN` | Request Bitwarden autofill in headed macOS Firefox |
 | `check @eN` / `uncheck @eN` | Change checkbox/radio state |
 | `back` / `forward` / `reload` | Navigate and return a fresh snapshot |
 | `wait <milliseconds>` | Wait, then return a fresh snapshot |
 | `handoff [<url>]` | Open normal Firefox for sign-in, then resume the same profile |
+
+## Prefer saved Bitwarden logins
+
+Reuse authenticated sessions first. When a login is needed, actively try the user’s
+Bitwarden-stored login before requesting a manual sign-in. On macOS:
+
+1. If headless Firefox is running, close it, `start --headed`, then reopen the login
+   URL and take a snapshot. The dedicated profile retains Bitwarden and site logins.
+2. Use `autofill @eN` on an enabled login textbox. This focuses the field and sends
+   the fixed **Cmd+Shift+L** shortcut to the verified, tool-owned Firefox process.
+   Bitwarden chooses the login using the user’s saved URI-matching rules.
+3. Continue the page’s normal login flow. Never read credentials, copy the clipboard,
+   or type passwords yourself. If multiple entries match, do not blindly cycle and
+   submit; confirm the intended account with the user when ambiguous.
+
+The command only confirms shortcut delivery, not successful filling or login. It
+requires one browser tab/window, the enabled Bitwarden extension in this profile,
+macOS Automation/Accessibility permission, and the default shortcut. Missing matches
+or a reassigned shortcut can produce no fill. A locked vault may open an unlock
+window: let the user unlock it directly. MFA may also require the user. Do not take
+automatic screenshots after autofill or read Bitwarden’s extension storage.
+
+If needed, use `handoff` for extension installation, vault unlocking, or manual
+sign-in. Other operating systems retain the manual workflow below. Browser restarts
+and cloned profiles do not guarantee that Bitwarden remains unlocked.
 
 ## Normal Firefox sign-in
 
@@ -127,7 +153,9 @@ geckodriver when possible; on macOS, `brew install geckodriver` is the manual fa
 
 - Only absolute HTTP(S) URLs and `about:blank` are accepted.
 - There is no arbitrary script evaluation, cookie/storage access, network interception,
-  browser-chrome automation, or extension-popup automation.
+  or extension-popup automation. The only browser-chrome action exposed is the fixed,
+  verified Bitwarden autofill shortcut; arbitrary native shortcuts are not available.
 - Screenshots capture the current viewport, not the full scrollable page.
-- Bitwarden UI actions are manual and require headed mode.
+- Bitwarden vault unlock and account selection remain manual; the fixed autofill
+  shortcut can be requested with `autofill` in headed macOS Firefox.
 - Closing the Firefox window manually may require `close` before restarting the session.

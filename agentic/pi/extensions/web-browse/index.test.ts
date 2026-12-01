@@ -307,6 +307,60 @@ test(
 );
 
 test(
+	"Bitwarden autofill requires headed Firefox and an installed extension without permitting credential typing",
+	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "pi-firefox-bitwarden-"));
+		const browser = new FirefoxSession(join(root, "profile"));
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<!doctype html><title>Login</title><input type="password" aria-label="Password">`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as AddressInfo;
+		try {
+			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
+			await assert.rejects(browser.execute(parseCommand("autofill @e1 extra"), async () => false), /usage: autofill/);
+			await assert.rejects(browser.execute(parseCommand("autofill @e1"), async () => false), /headed/);
+			await assert.rejects(browser.execute(parseCommand("fill @e1 forbidden"), async () => false), /credential field/);
+			await browser.close();
+			await browser.start("headed");
+			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
+			await assert.rejects(browser.execute(parseCommand("autofill @e1"), async () => false), /Bitwarden.*installed|macOS/);
+			assert.match(await browser.execute(parseCommand("snapshot"), async () => false), /# Login/);
+		} finally {
+			await browser.shutdown();
+			await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
+	"Bitwarden autofill refuses a login field that opens another tab when focused",
+	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "pi-firefox-bitwarden-target-"));
+		const browser = new FirefoxSession(join(root, "profile"));
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<!doctype html><title>Login</title><input type="password" onclick="window.open('about:blank')">`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as AddressInfo;
+		try {
+			await browser.start("headed");
+			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
+			await assert.rejects(browser.execute(parseCommand("autofill @e1"), async () => false), /target changed/);
+		} finally {
+			await browser.shutdown();
+			await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
 	"explicit screenshots return current Firefox pixels inline and as private PNG files",
 	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
 	async () => {

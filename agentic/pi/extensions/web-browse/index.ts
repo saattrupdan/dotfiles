@@ -29,7 +29,7 @@ const Params = Type.Object({
 	command: Type.String({
 		description:
 			"Firefox browser command. Start with `help`. Common commands: `open <url>`, `snapshot`, `click @e1`, " +
-			"`fill @e2 <text>`, `screenshot`, `handoff [<url>]`, and `close`. Screenshots capture the current viewport and return an inline image plus a private PNG file URL. Handoff opens normal Firefox for manual sign-in and resumes the same profile after you quit it. Headless is the default for automation.",
+			"`fill @e2 <text>`, `autofill @e2` (Bitwarden; headed macOS Firefox), `screenshot`, `handoff [<url>]`, and `close`. Screenshots capture the current viewport and return an inline image plus a private PNG file URL. Handoff opens normal Firefox for manual sign-in and resumes the same profile after you quit it. Headless is the default for automation.",
 	}),
 	timeout_ms: Type.Optional(
 		Type.Integer({
@@ -103,7 +103,7 @@ export default function (pi: ExtensionAPI) {
 		label: "web browse",
 		description:
 			"Drive native Firefox through a constrained, persistent automation session. Use `help` to list commands. " +
-			"Headless mode is the default for automation. Use `handoff [<url>]` for manual sign-in in normal Firefox, then quit that window to resume the same profile without sending passwords through Pi. " +
+			"Headless mode is the default for automation. Use `autofill @eN` in headed macOS Firefox for Bitwarden-stored logins without exposing credentials. Use `handoff [<url>]` when manual unlock or sign-in is needed, then quit that window to resume the same profile. " +
 			"Use for interactive flows, JS-rendered pages, and explicit screenshots of the current viewport; prefer `read` for static pages.",
 		parameters: Params,
 		executionMode: "sequential",

@@ -11,6 +11,7 @@ import { Builder, By, Key, type WebDriver } from "selenium-webdriver";
 import * as firefox from "selenium-webdriver/firefox";
 
 import type { ParsedCommand } from "./command.ts";
+import { requestBitwardenAutofill } from "./bitwarden.ts";
 import { formatSnapshot, type SnapshotElement, takeSnapshot } from "./snapshot.ts";
 import { clearFirefoxOwner, firefoxExecutable, invalidateSeed, nativeLockHolder, newSecondaryProfile, recordFirefoxOwner, recoverOrphanedFirefox, refreshSeed, removeSecondaryProfile, seedPath, terminateOwnedFirefox, terminateOwnedFirefoxOnExit, type FirefoxIdentity } from "./profile.ts";
 
@@ -656,7 +657,7 @@ export class FirefoxSession {
 
 	private assertWritable(entry: SnapshotElement): void {
 		if (entry.sensitive) {
-			throw new Error(`${entry.ref} is a password or credential field. Use headed Bitwarden handoff instead.`);
+			throw new Error(`${entry.ref} is a password or credential field. Use autofill in headed Firefox with Bitwarden, or handoff.`);
 		}
 		if (entry.disabled) throw new Error(`${entry.ref} is disabled.`);
 	}
@@ -680,10 +681,11 @@ export class FirefoxSession {
 				"  start [--headed|--headless] | status | close",
 				"  open <https-url> | snapshot | screenshot | back | forward | reload | wait <ms>",
 				"  click @eN | fill @eN <text> | type @eN <text> | press [@eN] <key>",
-				"  select @eN <option> | check @eN | uncheck @eN | handoff [<https-url>]",
+				"  select @eN <option> | check @eN | uncheck @eN | autofill @eN | handoff [<https-url>]",
+				"autofill focuses a field and requests Bitwarden Cmd+Shift+L in headed macOS Firefox; passwords stay in Bitwarden/Firefox. Unlock and MFA may still need you.",
 				"handoff opens normal Firefox for manual sign-in; quit it before confirming to resume automation.",
 				"screenshot captures the current viewport as a private PNG and returns its image; visible page content is included.",
-				"Credential entry and password values in text snapshots remain blocked; cookie/storage APIs, arbitrary JavaScript, and network bodies are not exposed.",
+				"Direct credential entry and password values in text snapshots remain blocked; cookie/storage APIs, arbitrary JavaScript, and network bodies are not exposed.",
 			].join("\n");
 		}
 		if (name === "status") return this.status();
@@ -727,6 +729,31 @@ export class FirefoxSession {
 			if (args.length !== 1) throw new Error("usage: click @eN");
 			await this.requireRef(args[0]).element.click();
 			return await this.snapshotAfterAction();
+		}
+		if (name === "autofill") {
+			if (args.length !== 1) throw new Error("usage: autofill @eN");
+			const driver = this.requireDriver();
+			if (this.mode !== "headed") throw new Error("Bitwarden autofill requires headed Firefox. Close, start --headed, reopen the page and snapshot first.");
+			const entry = this.requireRef(args[0]);
+			if (entry.disabled || !["input", "textarea"].includes(entry.tag) || entry.role !== "textbox") {
+				throw new Error("Bitwarden autofill requires an enabled login text field.");
+			}
+			if (!this.owner || (await driver.getAllWindowHandles()).length !== 1) {
+				throw new Error("Bitwarden autofill requires one owned Firefox window/tab.");
+			}
+			const expectedHandle = await driver.getWindowHandle();
+			const expectedUrl = await driver.getCurrentUrl();
+			const verifyTarget = async () => {
+				const handles = await driver.getAllWindowHandles();
+				if (handles.length !== 1 || handles[0] !== expectedHandle ||
+					await driver.getWindowHandle() !== expectedHandle || await driver.getCurrentUrl() !== expectedUrl) {
+					throw new Error("Bitwarden autofill target changed; take a new snapshot before retrying.");
+				}
+			};
+			await entry.element.click();
+			await verifyTarget();
+			await requestBitwardenAutofill(this.profilePath, this.owner, verifyTarget, signal);
+			return "Sent Bitwarden autofill shortcut. Bitwarden chooses the matching login; filling, submission and login outcomes are unverified. Unlock Bitwarden directly if prompted. Pi did not read credentials or request form submission.";
 		}
 		if (name === "fill" || name === "type") {
 			if (args.length < 2) throw new Error(`usage: ${name} @eN <text>`);
