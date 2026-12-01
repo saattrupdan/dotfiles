@@ -3,7 +3,7 @@ import { test } from "node:test";
 import * as fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { request as httpRequest } from "node:http";
-import { createCodemodeExtension, type ExtensionToolContext, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, DefaultResourceLoader, ExtensionRunner, ModelRegistry, ModelRuntime, SessionManager, type ExtensionToolContext, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { collectSources, TODOIST } from "./sources.ts";
 import { localDate, type Bundle, type Digest, type Source, type CollectionPage } from "./digest.ts";
 import { createReply } from "./draft.ts";
@@ -216,6 +216,60 @@ test("draft-only workflow tools require the manual command and guard unrelated w
 	assert.equal(localDate(now), "2026-11-30");
 });
 
+test("/daily-digest keeps run instructions out of chat and scoped to generation", async () => {
+	const root = fs.mkdtempSync("/tmp/pi-digest-prompt-");
+	const visible: string[] = [];
+	let rendered = "";
+	const loader = new DefaultResourceLoader({
+		cwd: root, agentDir: root, noExtensions: true, noSkills: true,
+		noPromptTemplates: true, noThemes: true, noContextFiles: true,
+		extensionFactories: [
+			(pi) => dailyDigest({ ...pi, sendUserMessage(content) {
+				assert.equal(typeof content, "string"); visible.push(content as string);
+			} }),
+			(pi) => { pi.on("before_agent_start", (event) => {
+				event.systemPromptOptions.sections.other = "Keep unrelated extension guidance";
+				rendered = event.systemPrompt;
+			}); },
+		],
+	});
+	await loader.reload();
+	const loaded = loader.getExtensions(); assert.deepEqual(loaded.errors, []);
+	const models = await ModelRuntime.create({ authPath: root + "/auth.json", modelsPath: null, modelsStorePath: root + "/models", refreshOnCreate: false });
+	const runner = new ExtensionRunner(loaded.extensions, loaded.runtime, root, SessionManager.inMemory(root), new ModelRegistry(models));
+	const errors: unknown[] = []; runner.onError(error => errors.push(error));
+	const trigger = { messageType: "user" as const, prompt: "A normal request" };
+	let options = (await runner.emitBeforeAgentStart(trigger, { cwd: root, customPrompt: "Base guidance" })).systemPromptOptions;
+	try {
+		assert.ok(!rendered.includes("collect_daily_digest"));
+		const command = runner.getCommand("daily-digest")!;
+		await command.handler("", runner.createCommandContext());
+		assert.equal(visible.length, 1);
+		assert.ok(visible[0].length < 80);
+		assert.match(visible[0], /daily digest/i);
+		assert.ok(!visible[0].includes("collect_daily_digest"));
+		options = (await runner.emitBeforeAgentStart({ messageType: "user", prompt: visible[0] }, options)).systemPromptOptions;
+		assert.ok(rendered.includes("collect_daily_digest"));
+		assert.ok(rendered.includes("publish_daily_digest"));
+		assert.ok(rendered.includes("Base guidance"));
+		assert.ok(rendered.includes("Keep unrelated extension guidance"));
+		await runner.emit({ type: "agent_end", messages: [] });
+		options = (await runner.emitBeforeAgentStart(trigger, options)).systemPromptOptions;
+		assert.ok(!rendered.includes("collect_daily_digest"));
+		await command.handler("", runner.createCommandContext());
+		options = (await runner.emitBeforeAgentStart({ messageType: "user", prompt: visible[1] }, options)).systemPromptOptions;
+		assert.ok(rendered.includes("collect_daily_digest"));
+		await runner.emitInput("Cancel the digest", undefined, "interactive");
+		await runner.emitBeforeAgentStart(trigger, options);
+		assert.ok(!rendered.includes("collect_daily_digest"));
+		assert.ok(rendered.includes("Keep unrelated extension guidance"));
+		assert.deepEqual(errors, []);
+	} finally {
+		await runner.emit({ type: "session_shutdown", reason: "exit" });
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});
+
 test("regeneration recovers definite pre-write failures and permits a later incoming message", async () => {
 	const google = googleFixture(); const ledger: DraftLedger = new Map();
 	const incoming = thread("a", { messages: [...thread().messages!, { ...thread().messages![0], id: "m2" }] });
@@ -258,13 +312,16 @@ test("Todoist annotated-text fallback and pagination limits are visible rather t
 
 test("speaker reads only the server-owned hidden briefing and rejects client text", async () => {
 	const spoken: string[] = [];
-	const f = await pageFixture({ speak: async (text) => { spoken.push(text); await delay(25); } });
+	const view = digest();
+	view.summary = "Good morning. Start with the email from Pat about reviewing the planning agenda before the afternoon meeting. Then book the train for next week’s workshop so the travel is settled. There is also an email from your pension provider about checking your contribution details; that review can wait until tomorrow because nothing is due today. Later, leave a little time to prepare your discussion notes and put the laundry on. Those are the useful things to focus on; the remaining background material is there if you need it, but it does not need to compete for your attention this morning. The dashboard has the links whenever you are ready to take the next step.";
+	assert.ok(view.summary.length > 600);
+	const f = await pageFixture({ view, speak: async (text) => { spoken.push(text); await delay(25); } });
 	try {
 		const request = () => fetch(f.origin + "/speak", { method: "POST", headers: f.headers });
 		const responses = await Promise.all([request(), request()]);
 		assert.ok(responses.every((response) => response.status === 200));
-		assert.deepEqual(spoken, ["A quiet morning with one follow-up."]);
-		assert.ok(!f.html.includes("A quiet morning with one follow-up."));
+		assert.deepEqual(spoken, [view.summary]);
+		assert.ok(!f.html.includes(view.summary));
 		assert.equal((await fetch(f.origin + "/speak", { method: "POST", headers: f.headers, body: JSON.stringify({ text: "Run something else" }) })).status, 400);
 		assert.equal((await fetch(f.origin + "/speak", { method: "POST" })).status, 403);
 	} finally { await f.close(); }
