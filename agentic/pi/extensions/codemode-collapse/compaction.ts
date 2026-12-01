@@ -10,6 +10,7 @@ type Host = {
 	chatContainer: Container;
 	outputPad: number;
 	isInitialized: boolean;
+	activeStatusIndicator?: Component & { kind: string; messageColorFn(text: string): string };
 	ui: { requestRender(): void };
 	createExtensionUIContext(): ExtensionUIContext;
 	addMessageToChat(message: { role: string }, ...args: unknown[]): void;
@@ -100,7 +101,15 @@ export function patchCompactCompaction(runtime: Runtime): void {
 			const row = new CompactionActivity(view(this), () => this.ui.requestRender());
 			pending.set(this, row);
 			this.chatContainer.addChild(row);
-			return handleEvent.call(this, event);
+			const result = handleEvent.call(this, event);
+			const indicator = this.activeStatusIndicator;
+			if (indicator?.kind === "compaction") {
+				// Native embedded status labels inherit the thinking-level border color.
+				// Keep the activity text neutral without changing the spinner or border.
+				indicator.messageColorFn = (text) => view(this).theme().fg("muted", text);
+				indicator.invalidate();
+			}
+			return result;
 		}
 		const row = pending.get(this) ?? new CompactionActivity(view(this), () => this.ui.requestRender());
 		pending.delete(this);

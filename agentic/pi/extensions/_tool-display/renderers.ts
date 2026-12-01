@@ -403,9 +403,11 @@ export function createBashResultRenderer(
 export const codemodeRenderers: DisplayRenderers = {
 	renderCall(args, theme, context) {
 		const description = typeof args?.description === "string" ? args.description.trim() : "";
-		const [symbol, color] = context.isPartial ? ["⋯", "warning"] : context.isError ? ["✗", "error"] : ["✓", "success"];
-		return new TruncatedText(theme.fg(color as "warning" | "error" | "success", symbol) +
-			(description ? ` ${theme.fg("accent", description)}` : ""), context.outputPad ?? 0, 0);
+		const symbol = context.isPartial ? "⋯" : context.isError ? "✗" : "✓";
+		const label = context.isPartial
+			? theme.fg("warning", symbol) + (description ? ` ${theme.fg("accent", description)}` : "")
+			: theme.fg("muted", symbol + (description ? ` ${description}` : ""));
+		return new TruncatedText(label, context.outputPad ?? 0, 0);
 	},
 	renderResult() {
 		return new Container();
@@ -431,7 +433,7 @@ export function collapseCodemodeRenderers(original?: ToolRenderers): ToolRendere
 			if (context.state && typeof context.state === "object") calls.set(context.state, component);
 			if (typeof args?.description === "string" && args.description.trim()) {
 				const described = new Container();
-				described.addChild(new Text(theme.fg("accent", args.description.trim()), 0, 0));
+				described.addChild(new Text(theme.fg(context.isPartial ? "accent" : "muted", args.description.trim()), 0, 0));
 				described.addChild(component);
 				return described;
 			}

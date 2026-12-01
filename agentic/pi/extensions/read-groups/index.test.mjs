@@ -341,7 +341,10 @@ function compactionHarness(options) {
 	h.mode.defaultEditor = { onEscape() {} };
 	h.mode.editor = h.mode.defaultEditor;
 	h.mode.session = { thinkingLevel: "off", abortCompaction() {} };
-	h.mode.showStatusIndicator = (indicator) => indicator.dispose();
+	h.mode.showStatusIndicator = (indicator) => {
+		h.mode.activeStatusIndicator = indicator;
+		indicator.dispose();
+	};
 	h.mode.clearStatusIndicator = () => {};
 	h.mode.flushCompactionQueue = async () => {};
 	for (const name of ["showError", "showStatus"]) h.mode[name] = native.InteractiveMode.prototype[name];
@@ -429,4 +432,50 @@ test("cancelled compaction diagnostics survive later statuses and invalidation",
 	const rendered = plain(h.chat.render(80));
 	assert.match(rendered, /Compaction cancelled/);
 	assert.equal(rendered.match(/Unrelated later notification/g)?.length, 1);
+});
+
+for (const reason of ["manual", "threshold", "overflow"]) {
+	test(reason + " compaction status text stays grey while the spinner follows the editor", async () => {
+		const h = compactionHarness();
+		const theme = h.context.theme;
+		h.mode.editor = { embedWorkingStatus: true, setWorkingStatusIndicator() {} };
+		const label = reason === "manual" ? "Compacting context..." : "Auto-compacting...";
+		h.mode.editor.borderColor = (text) => theme.fg("thinkingHigh", text);
+		await h.mode.handleEvent({ type: "compaction_start", reason });
+		const indicator = h.mode.activeStatusIndicator;
+		for (const color of ["thinkingHigh", "thinkingXhigh", "thinkingLow"]) {
+			h.mode.editor.borderColor = (text) => theme.fg(color, text);
+			indicator.invalidate();
+			const line = indicator.renderInBorder(120);
+			const index = line.indexOf(label);
+			assert.notEqual(index, -1);
+			// eslint-disable-next-line no-control-regex -- Inspect the rendered label's ANSI foreground.
+			const foreground = [...line.slice(0, index).matchAll(/\x1b\[([\d;]*)m/g)].at(-1)?.[0];
+			assert.equal(foreground, theme.getFgAnsi("muted"));
+			assert.match(line, /to cancel/);
+			assert.equal(indicator.renderSpinnerInBorder(20), h.mode.editor.borderColor("⠋"));
+		}
+	});
+}
+
+test("codemode keeps running descriptions orange and completed rows muted, including expansion", () => {
+	const h = harness();
+	const theme = h.context.theme;
+	const row = new native.ToolExecutionComponent("codemode", "colour-transition", { description: "Read files", code: "text(42)" },
+		{ showImages: false, outputPad: 1 }, collapseCodemodeRenderers(), h.mode.ui, process.cwd());
+	row.markExecutionStarted();
+	assert.ok(row.render(80).join("\n").includes(theme.fg("warning", "⋯")));
+	assert.ok(row.render(80).join("\n").includes(theme.fg("accent", "Read files")));
+	row.setExpanded(true);
+	assert.ok(row.render(80).join("\n").includes(theme.fg("accent", "Read files")));
+	row.setExpanded(false);
+	for (const isError of [false, true]) {
+		row.updateResult({ content: [{ type: "text", text: "42" }], isError });
+		const label = (isError ? "✗" : "✓") + " Read files";
+		assert.ok(row.render(80).join("\n").includes(theme.fg("muted", label)));
+		row.setExpanded(true);
+		assert.ok(row.render(80).join("\n").includes(theme.fg("muted", "Read files")));
+		row.setExpanded(false);
+		assert.ok(row.render(80).join("\n").includes(theme.fg("muted", label)));
+	}
 });
