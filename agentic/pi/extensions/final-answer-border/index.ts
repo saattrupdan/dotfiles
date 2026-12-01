@@ -43,7 +43,7 @@ export function installFinalAnswerBorder(runtime: Runtime, accent: () => string)
 		const message = view.lastMessage;
 		if (view.isStreaming || message?.stopReason !== "stop"
 			|| message.content.some((block) => block.type === "toolCall")
-			|| !Array.isArray(view.markdownSlots) || width < 3) return render.call(this, width);
+			|| !Array.isArray(view.markdownSlots) || width < 4) return render.call(this, width);
 
 		const texts = message.content.filter((block): block is TextContent => block.type === "text" && !!block.text.trim());
 		const border = state.accent();
@@ -58,14 +58,14 @@ export function installFinalAnswerBorder(runtime: Runtime, accent: () => string)
 				const original = markdown.render;
 				restore.push(() => { markdown.render = original; });
 				markdown.render = function (childWidth) {
-					// Reuse the left margin. With padding disabled, reserve one column.
+					// Reuse the left margin for the rail, and reserve one space before text.
 					const padded = view.outputPad > 0;
-					const source = original.call(this, padded ? childWidth : Math.max(1, childWidth - 1));
+					const source = original.call(this, Math.max(1, childWidth - (padded ? 1 : 2)));
 					const cached = cache.get(markdown);
 					if (cached?.source === source && cached.border === border) return cached.lines;
 					// Native terminal-image rows have cursor placement and no Markdown margin.
 					const lines = source.map((line) => line.includes("\x1b_G") || line.includes("\x1b]1337;File=") ? line
-						: border + (padded && line.startsWith(" ") ? line.slice(1) : line));
+						: border + " " + (padded && line.startsWith(" ") ? line.slice(1) : line));
 					cache.set(markdown, { source, border, lines });
 					return lines;
 				};

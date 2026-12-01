@@ -29,7 +29,7 @@ function plain(lines) {
 	return lines.map(stripVTControlCharacters);
 }
 function unmark(lines) {
-	return lines.map((line) => line.replaceAll(accent, " "));
+	return lines.map((line) => line.replaceAll(accent + " ", " "));
 }
 
 test("completed history answers gain only an accent rail, preserving formatting and spacing", () => {
@@ -37,9 +37,10 @@ test("completed history answers gain only an accent rail, preserving formatting 
 	const snapshot = JSON.parse(JSON.stringify(value));
 	const answer = row(value);
 	for (const width of [80, 19, 40]) {
-		const before = nativeRender.call(answer, width);
+		const before = nativeRender.call(answer, width - 1);
 		const after = answer.render(width);
 		assert.ok(after.some((line) => line.includes(accent)));
+		assert.ok(plain(after).filter((line) => line.trim()).every((line) => line.startsWith("│ ")));
 		assert.deepEqual(unmark(after), before);
 		assert.equal(after.length, before.length);
 		assert.ok(after.every((line) => visibleWidth(line) <= width));
@@ -93,10 +94,10 @@ test("zero-padding answers wrap inside the rail and narrow terminals remain usab
 	for (const width of [80, 17, 7]) {
 		const lines = answer.render(width);
 		assert.ok(lines.every((line) => visibleWidth(line) <= width));
-		assert.ok(plain(lines).filter((line) => line.trim()).every((line) => line.startsWith("│")));
+		assert.ok(plain(lines).filter((line) => line.trim()).every((line) => line.startsWith("│ ")));
 	}
 	const narrow = row(message());
-	for (const width of [1, 2]) assert.deepEqual(narrow.render(width), nativeRender.call(narrow, width));
+	for (const width of [1, 2, 3]) assert.deepEqual(narrow.render(width), nativeRender.call(narrow, width));
 });
 
 test("reload updates the accent without stacking borders on existing answers", () => {
