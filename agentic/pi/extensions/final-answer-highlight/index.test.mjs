@@ -4,7 +4,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { backgroundAnsi, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(root, "../_outliner/package.json"));
@@ -128,6 +128,9 @@ test("answers remain renderable while the previous extension context is invalida
 	assert.deepEqual(errors, []);
 	const answer = row(message());
 	const before = answer.render(80);
+	const amber = backgroundAnsi(rgbColor(59, 46, 22), theme.getColorMode());
+	assert.ok(before.some((line) => line.includes(amber)));
+	assert.ok(before.every((line) => !line.includes(theme.getBgAnsi("userMessageBg"))));
 	runner.invalidate();
 	try {
 		assert.deepEqual(answer.render(80), before);

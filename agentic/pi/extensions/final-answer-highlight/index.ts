@@ -4,7 +4,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { getPackageDir, type AssistantMessageComponent, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { AssistantMessage, TextContent } from "@earendil-works/pi-ai";
-import type { Component } from "@earendil-works/pi-tui";
+import { rgbColor, type Component } from "@earendil-works/pi-tui";
 
 const PATCHED = Symbol.for("pi.finalAnswerHighlight");
 type Runtime = { AssistantMessageComponent: typeof AssistantMessageComponent };
@@ -86,7 +86,10 @@ export default function (pi: ExtensionAPI): void {
 			const bundle = path.join(root, "dist/bundle/index.js");
 			const entry = existsSync(bundle) ? bundle : path.join(root, "dist/index.js");
 			const runtime = await import(pathToFileURL(entry).href) as Runtime;
-			if (!installFinalAnswerHighlight(runtime, (line) => ui.theme.bg("customMessageBg", line)))
+			// Warm amber is deliberately distinct from the grey user-message background.
+			if (!installFinalAnswerHighlight(runtime, (line) => ui.theme.style(line, {
+				bg: ui.theme.appearance === "dark" ? rgbColor(59, 46, 22) : rgbColor(255, 243, 214),
+			})))
 				console.warn("[final-answer-highlight] Pi's renderer changed; keeping native answers.");
 		} catch (error) {
 			console.warn("[final-answer-highlight] Could not attach background; keeping native answers:", error);
