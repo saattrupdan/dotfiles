@@ -27,6 +27,12 @@ interface View {
 }
 
 const ATTACHED = Symbol.for("pi.readGroups.compactChat");
+interface Attachment {
+	implementation: typeof attachReadGroups;
+	originalRender: Container["render"];
+	originalMouse: Container["handleMouse"];
+	projected: Container;
+}
 
 class ReadGroup implements Component {
 	private height = 0;
@@ -57,11 +63,16 @@ class ReadGroup implements Component {
 
 /** Attach once to the main chat only. Native children stay available to every existing Pi control. */
 export function attachReadGroups(chat: Container, native: NativeRows, view: View): void {
-	const marked = chat as Container & { [ATTACHED]?: boolean };
-	if (marked[ATTACHED]) return;
-	const originalRender = chat.render.bind(chat);
-	const originalMouse = chat.handleMouse.bind(chat);
-	const projected = new Container();
+	const marked = chat as Container & { [ATTACHED]?: boolean | Attachment };
+	const previous = marked[ATTACHED];
+	const saved = previous && typeof previous === "object" ? previous : undefined;
+	if (saved?.implementation === attachReadGroups) return;
+	// Legacy boolean markers retain an inaccessible projected container and its old
+	// two-line codemode crop. Replace those owned hooks, rather than wrapping them.
+	const base = previous === true ? Object.getPrototypeOf(chat) as Container : chat;
+	const originalRender = saved?.originalRender ?? base.render.bind(chat);
+	const originalMouse = saved?.originalMouse ?? base.handleMouse.bind(chat);
+	const projected = saved?.projected ?? new Container();
 	installCompactToolSpacing(projected, (child) => child instanceof native.ToolExecutionComponent || child instanceof ReadGroup);
 	let enabled = true;
 
@@ -103,5 +114,5 @@ export function attachReadGroups(chat: Container, native: NativeRows, view: View
 		}
 	};
 	chat.handleMouse = (event) => enabled ? projected.handleMouse(event) : originalMouse(event);
-	marked[ATTACHED] = true;
+	marked[ATTACHED] = { implementation: attachReadGroups, originalRender, originalMouse, projected };
 }

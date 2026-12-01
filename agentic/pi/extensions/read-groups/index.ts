@@ -16,7 +16,7 @@ interface InteractiveHost {
 interface Runtime extends NativeRows {
 	InteractiveMode: {
 		prototype: {
-			[PATCHED]?: boolean;
+			[PATCHED]?: boolean | { attach: typeof attachReadGroups };
 			createExtensionUIContext(this: InteractiveHost): ExtensionUIContext;
 			renderSessionItems(this: InteractiveHost, ...args: unknown[]): void;
 		};
@@ -30,17 +30,22 @@ export function patchReadGrouping(runtime: Runtime): boolean {
 		|| typeof proto.renderSessionItems !== "function"
 		|| typeof runtime.ToolExecutionComponent !== "function"
 		|| typeof runtime.AssistantMessageComponent !== "function") return false;
-	if (proto[PATCHED]) return true;
+	const previous = proto[PATCHED];
+	if (previous && typeof previous === "object") {
+		previous.attach = attachReadGroups;
+		return true;
+	}
+	const state = { attach: attachReadGroups };
 	const original = proto.renderSessionItems;
 	proto.renderSessionItems = function (...args) {
 		const context = proto.createExtensionUIContext.call(this);
-		if (this.chatContainer) attachReadGroups(this.chatContainer, runtime, {
+		if (this.chatContainer) state.attach(this.chatContainer, runtime, {
 			theme: () => context.theme,
 			requestRender: () => this.ui.requestRender(),
 		});
 		return original.apply(this, args);
 	};
-	proto[PATCHED] = true;
+	proto[PATCHED] = state;
 	return true;
 }
 

@@ -479,3 +479,76 @@ test("codemode keeps running descriptions orange and completed rows muted, inclu
 		assert.ok(row.render(80).join("\n").includes(theme.fg("muted", label)));
 	}
 });
+
+// Older released extensions used boolean guards	and captured the original two-line
+// codemode transform. Model that installed adapter, then exercise the real reload hook.
+function attachLegacyReadLayout(chat) {
+	const attached = Symbol.for("pi.readGroups.compactChat");
+	if (chat[attached]) return;
+	const render = chat.render.bind(chat);
+	chat.render = (width) => {
+		const restore = [];
+		try {
+			for (const child of chat.children) {
+				if (!(child instanceof native.ToolExecutionComponent)) continue;
+				const original = child.render;
+				child.render = function (childWidth) {
+					const lines = original.call(this, childWidth);
+					return this.toolName === "codemode" && !this.expanded ? lines.slice(0, 2) : lines;
+				};
+				restore.push(() => { child.render = original; });
+			}
+			return render(width);
+		} finally { for (const reset of restore) reset(); }
+	};
+	chat[attached] = true;
+}
+
+test("reload upgrades the legacy grouped layout instead of clipping the submitted answer", async () => {
+	const h = harness({ attach: false });
+	attachLegacyReadLayout(h.chat);
+	const row = new native.ToolExecutionComponent("codemode", "legacy-question", {description:"Ask question", code:"..."},
+		{showImages:false, outputPad:1}, collapseCodemodeRenderers(), h.mode.ui, process.cwd());
+	row.updateResult({content:[], details:{questionAnswers:[{question:"Which change?",answer:"Keep the selected change"}]}, isError:false});
+	h.chat.addChild(row);
+	assert.match(plain(h.chat.render(80)), /Which change/);
+	assert.doesNotMatch(plain(h.chat.render(80)), /Keep the selected change/);
+	const children = h.chat.children;
+	const proto = Object.create(native.InteractiveMode.prototype);
+	const renderItems = native.InteractiveMode.prototype.renderSessionItems;
+	proto.renderSessionItems = function (...args) {
+		attachLegacyReadLayout(this.chatContainer);
+		return renderItems.apply(this, args);
+	};
+	proto[Symbol.for("pi.readGroups.compactRuntime")] = true;
+	const runtime = {...native, InteractiveMode:{prototype:proto}};
+	const reload = async () => {
+		const fresh = createJiti(import.meta.url, { moduleCache:false });
+		const loaded = await fresh.import(path.join(root, "index.ts"));
+		assert.equal(loaded.patchReadGrouping(runtime), true);
+		proto.renderSessionItems.call(h.mode, []);
+	};
+	read(h, "first.ts");
+	read(h, "second.ts");
+	const tail = new native.ToolExecutionComponent("codemode", "after-reads", {description:"After reads", code:"..."},
+		{showImages:false, outputPad:1}, collapseCodemodeRenderers(), h.mode.ui, process.cwd());
+	tail.updateResult({content:[], isError:false});
+	h.chat.addChild(tail);
+	let firstReload;
+	for (let attempt = 0; attempt < 2; attempt++) {
+		await reload();
+		const lines = h.chat.render(80);
+		assert.match(plain(lines), /Which change[\s\S]*Keep the selected change/);
+		assert.ok(lines.find((line) => stripVTControlCharacters(line).includes("Keep the selected change"))
+			.includes(h.context.theme.getBgAnsi("userMessageBg")));
+		assert.equal(h.chat.children, children);
+		if (firstReload) assert.deepEqual(lines, firstReload, "Reload must preserve grouping and compact spacing");
+		else firstReload = lines;
+	}
+	const grouped = h.chat.render(80);
+	const groupY = grouped.findIndex((line) => stripVTControlCharacters(line).includes("2 file chunks"));
+	assert.ok(groupY > 0);
+	h.chat.handleMouse({type:"click",button:"left",x:2,y:groupY,width:80,height:grouped.length});
+	assert.match(plain(h.chat.render(80)), /first\.ts/);
+	assert.match(plain(h.chat.render(80)), /second\.ts/);
+});
