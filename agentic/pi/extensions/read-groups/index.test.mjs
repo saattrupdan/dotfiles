@@ -511,7 +511,7 @@ test("reload upgrades the legacy grouped layout instead of clipping the submitte
 		{showImages:false, outputPad:1}, collapseCodemodeRenderers(), h.mode.ui, process.cwd());
 	row.updateResult({content:[], details:{questionAnswers:[{question:"Which change?",answer:"Keep the selected change"}]}, isError:false});
 	h.chat.addChild(row);
-	assert.match(plain(h.chat.render(80)), /Which change/);
+	assert.match(plain(h.chat.render(80)), /Ask question/);
 	assert.doesNotMatch(plain(h.chat.render(80)), /Keep the selected change/);
 	const children = h.chat.children;
 	const proto = Object.create(native.InteractiveMode.prototype);
@@ -551,4 +551,26 @@ test("reload upgrades the legacy grouped layout instead of clipping the submitte
 	h.chat.handleMouse({type:"click",button:"left",x:2,y:groupY,width:80,height:grouped.length});
 	assert.match(plain(h.chat.render(80)), /first\.ts/);
 	assert.match(plain(h.chat.render(80)), /second\.ts/);
+});
+
+
+test("mixed codemode calls retain their single-line status above the answered question", () => {
+	const h = harness();
+	const row = new native.ToolExecutionComponent("codemode", "mixed-question", {description:"Checking files and asking", code:"..."},
+		{showImages:false, outputPad:1}, collapseCodemodeRenderers(), h.mode.ui, process.cwd());
+	h.chat.addChild(row);
+	const details = {calls:[{name:"read",status:"ok",args:"unshown arguments"},{name:"question",status:"ok",args:"unshown options"}],
+		questionAnswers:[{question:"Which change?", answer:"Keep this change"}]};
+	for (const [partial, error, symbol] of [[true,false,"⋯"],[false,false,"✓"],[false,true,"✗"]]) {
+		row.updateResult({content:[{type:"text",text:"unshown output"}],details,isError:error}, partial);
+		const lines = h.chat.render(80);
+		const text = lines.map((line) => stripVTControlCharacters(line).trimEnd());
+		assert.deepEqual(text.slice(0, 4), ["", " " + symbol + " Checking files and asking", "", " Which change?"]);
+		assert.equal(text.filter((line) => line.includes("Checking files and asking")).length, 1);
+		assert.ok(lines[1].includes(partial ? h.context.theme.fg("accent", "Checking files and asking")
+			: h.context.theme.fg("muted", symbol + " Checking files and asking")));
+		assert.ok(lines.find((line) => stripVTControlCharacters(line).includes("Keep this change"))
+			.includes(h.context.theme.getBgAnsi("userMessageBg")));
+		assert.doesNotMatch(text.join("\n"), /unshown/);
+	}
 });

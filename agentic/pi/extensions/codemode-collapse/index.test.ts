@@ -290,6 +290,9 @@ for (const answer of ["Keep", "Keep, Replace", "My own answer\non two lines"]) {
 			chat.addChild(completeRow("After"));
 			const expected = new Container();
 			expected.addChild(completeRow("Before"));
+			const header = completeRow("Choosing changes");
+			header.setOutputPad(2);
+			expected.addChild(header);
 			expected.addChild(new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: question }] } as never, true, undefined, "", 2));
 			expected.addChild(new Spacer(1));
 			expected.addChild(new UserMessageComponent(answer, undefined, 2));
@@ -301,7 +304,8 @@ for (const answer of ["Keep", "Keep, Replace", "My own answer\non two lines"]) {
 		const replay = toolPresentation("codemode", args, restored, "answered", "/tmp");
 		assert.ok(replay.includes(question.trim()));
 		assert.ok(replay.includes(answer));
-		assert.doesNotMatch(replay, /Choosing changes|Never shown|unrelated output|codemode/);
+		assert.match(replay, /✓ Choosing changes/);
+		assert.doesNotMatch(replay, /Never shown|unrelated output|codemode/);
 	});
 }
 

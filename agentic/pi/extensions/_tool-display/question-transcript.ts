@@ -20,7 +20,7 @@ export function answeredQuestions(details: unknown): QuestionAnswer[] {
 		item && typeof item === "object" && typeof item.question === "string" && typeof item.answer === "string");
 }
 
-/** The tool shell already supplies the first message's leading separator. */
+/** Native message separators keep the conversation distinct from the status row. */
 export function questionTranscript(questions: QuestionAnswer[], outputPad: number): Component {
 	const transcript = new Container();
 	for (const { question, answer } of questions) {
@@ -30,13 +30,5 @@ export function questionTranscript(questions: QuestionAnswer[], outputPad: numbe
 		transcript.addChild(new Spacer(1));
 		transcript.addChild(new messages.UserMessageComponent(answer, undefined, outputPad));
 	}
-	return {
-		render: (width) => {
-			const [separator, ...lines] = transcript.render(width);
-			// Preserve shell-integration markers carried by the removed blank separator.
-			if (separator && lines.length) lines[0] = separator + lines[0];
-			return lines;
-		},
-		invalidate: () => transcript.invalidate(),
-	};
+	return transcript;
 }

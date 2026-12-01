@@ -419,7 +419,6 @@ export const codemodeRenderers: DisplayRenderers = {
 export function collapseCodemodeRenderers(original?: ToolRenderers): ToolRenderers {
 	const calls = new WeakMap<object, Component>();
 	const results = new WeakMap<object, Component>();
-	const questionRows = new WeakSet<object>();
 	return {
 		...original,
 		renderShell: "self",
@@ -427,12 +426,7 @@ export function collapseCodemodeRenderers(original?: ToolRenderers): ToolRendere
 			const args = input as DisplayArgs;
 			if (!context.expanded) {
 				stopNativeTimer(context.state);
-				const label = codemodeRenderers.renderCall!(args, theme, { ...context, args });
-				// Result rendering runs after call rendering; defer visibility until the frame is drawn.
-				return {
-					render: (width) => questionRows.has(context.state) ? [] : label.render(width),
-					invalidate: () => label.invalidate(),
-				};
+				return codemodeRenderers.renderCall!(args, theme, { ...context, args });
 			}
 			const component = original?.renderCall?.(args, theme, {
 				...context, lastComponent: calls.get(context.state),
@@ -451,10 +445,8 @@ export function collapseCodemodeRenderers(original?: ToolRenderers): ToolRendere
 				stopNativeTimer(context.state);
 				const questions = answeredQuestions(result.details);
 				if (questions.length) {
-					questionRows.add(context.state);
 					return questionTranscript(questions, context.outputPad ?? 0);
 				}
-				questionRows.delete(context.state);
 				return codemodeRenderers.renderResult!(result, options, theme, { ...context, args: {} });
 			}
 			const component = original?.renderResult?.(result, options, theme, {
