@@ -162,9 +162,9 @@ export default function (pi: ExtensionAPI): void {
 			const bundle = path.join(root, "dist/bundle/index.js");
 			const entry = existsSync(bundle) ? bundle : path.join(root, "dist/index.js");
 			const runtime = await import(pathToFileURL(entry).href) as Runtime;
-			// Warm amber is deliberately distinct from the grey user-message background.
+			// Muted terracotta is deliberately distinct from the grey user-message background.
 			if (!installFinalAnswerHighlight(runtime, (line) => ui.theme.style(line, {
-				bg: ui.theme.appearance === "dark" ? rgbColor(59, 46, 22) : rgbColor(255, 243, 214),
+				bg: ui.theme.appearance === "dark" ? rgbColor(74, 41, 36) : rgbColor(255, 243, 214),
 			}), isCurrent, submitted))
 				console.warn("[final-answer-highlight] Pi's renderer changed; keeping native answers.");
 		} catch (error) {

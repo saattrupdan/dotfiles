@@ -131,8 +131,8 @@ test("answers remain renderable while the previous extension context is invalida
 	assert.deepEqual(errors, []);
 	const answer = row(value);
 	const before = answer.render(80);
-	const amber = backgroundAnsi(rgbColor(59, 46, 22), theme.getColorMode());
-	assert.ok(before.some((line) => line.includes(amber)));
+	const terracotta = backgroundAnsi(rgbColor(74, 41, 36), theme.getColorMode());
+	assert.ok(before.some((line) => line.includes(terracotta)));
 	assert.ok(before.every((line) => !line.includes(theme.getBgAnsi("userMessageBg"))));
 	runner.invalidate();
 	try {
@@ -192,8 +192,8 @@ async function startHighlightSession(session = native.SessionManager.inMemory(ro
 	await emit({ type: "session_start", reason: "startup" });
 	return { session, emit };
 }
-const amberStart = backgroundAnsi(rgbColor(59, 46, 22), theme.getColorMode());
-const highlighted = (answer) => answer.render(80).some((line) => line.includes(amberStart));
+const terracottaStart = backgroundAnsi(rgbColor(74, 41, 36), theme.getColorMode());
+const highlighted = (answer) => answer.render(80).some((line) => line.includes(terracottaStart));
 const userMessage = (content) => ({ role: "user", content, timestamp: Date.now() });
 
 // A replay may use a projected/cloned message; the public constructor receives its persisted entry id.
