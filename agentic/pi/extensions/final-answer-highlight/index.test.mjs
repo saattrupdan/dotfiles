@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { stripVTControlCharacters as stripAnsi } from "node:util";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, rgbColor, visibleWidth } from "@earendil-works/pi-tui";
 
@@ -27,10 +28,19 @@ function row(value, padding = 1, hidden = true) {
 	return new native.AssistantMessageComponent(value, hidden, native.getMarkdownTheme(), "", padding);
 }
 function unmark(lines) {
-	return lines.map((line) => line.replaceAll(backgroundStart, "").replaceAll("\x1b[49m", ""));
+	const first = lines.findIndex((line) => line.includes(backgroundStart));
+	const last = lines.findLastIndex((line) => line.includes(backgroundStart));
+	const plain = lines.map((line) => line.replaceAll(backgroundStart, "").replaceAll("\x1b[49m", ""));
+	if (first !== -1) {
+		// Preserve native terminal-zone markers when removing the added bottom padding.
+		plain[last - 1] = plain[last].trimEnd() + plain[last - 1];
+		plain.splice(last, 1);
+		plain.splice(first, 1);
+	}
+	return plain;
 }
 
-test("completed history answers gain only a full-width background, preserving formatting and spacing", () => {
+test("completed answers gain a full-width background and two padding lines, preserving formatting", () => {
 	const value = message([{ type: "text", text: "Normal **bold**, *italic* and \u0060code\u0060.\n\n- A list item\n- A second item\n\n\u0060\u0060\u0060js\nconst answer = 42;\n\u0060\u0060\u0060" }]);
 	const snapshot = JSON.parse(JSON.stringify(value));
 	const answer = row(value);
@@ -42,7 +52,12 @@ test("completed history answers gain only a full-width background, preserving fo
 			if (visibleWidth(before[index]) > 0) assert.ok(after[index].includes(backgroundStart));
 		}
 		assert.deepEqual(unmark(after), before);
-		assert.equal(after.length, before.length);
+		assert.equal(after.length, before.length + 2);
+		const padded = after.filter((line) => line.includes(backgroundStart));
+		for (const line of [padded[0], padded.at(-1)]) {
+			assert.equal(visibleWidth(line), width);
+			assert.equal(stripAnsi(line).trim(), "");
+		}
 		assert.ok(after.every((line) => visibleWidth(line) <= width));
 		assert.deepEqual(answer.render(width), after);
 	}
@@ -89,7 +104,7 @@ test("only answer text is marked, not commentary or expanded thinking", () => {
 	assert.ok(answer.render(80).some((line) => line.includes(backgroundStart) && line.includes("Final answer")));
 });
 
-test("backgrounds preserve native wrapping with zero padding and on narrow terminals", () => {
+test("backgrounds preserve native wrapping with zero horizontal padding and on narrow terminals", () => {
 	const answer = row(message([{ type: "text", text: "A long answer with 中文 and emoji 🌳 wrapping across lines." }]), 0);
 	for (const width of [80, 17, 7]) {
 		const lines = answer.render(width);
@@ -131,8 +146,8 @@ test("answers remain renderable while the previous extension context is invalida
 	assert.deepEqual(errors, []);
 	const answer = row(value);
 	const before = answer.render(80);
-	const terracotta = backgroundAnsi(rgbColor(74, 41, 36), theme.getColorMode());
-	assert.ok(before.some((line) => line.includes(terracotta)));
+	const green = backgroundAnsi(rgbColor(25, 59, 45), theme.getColorMode());
+	assert.ok(before.some((line) => line.includes(green)));
 	assert.ok(before.every((line) => !line.includes(theme.getBgAnsi("userMessageBg"))));
 	runner.invalidate();
 	try {
@@ -192,8 +207,8 @@ async function startHighlightSession(session = native.SessionManager.inMemory(ro
 	await emit({ type: "session_start", reason: "startup" });
 	return { session, emit };
 }
-const terracottaStart = backgroundAnsi(rgbColor(74, 41, 36), theme.getColorMode());
-const highlighted = (answer) => answer.render(80).some((line) => line.includes(terracottaStart));
+const greenStart = backgroundAnsi(rgbColor(25, 59, 45), theme.getColorMode());
+const highlighted = (answer) => answer.render(80).some((line) => line.includes(greenStart));
 const userMessage = (content) => ({ role: "user", content, timestamp: Date.now() });
 
 // A replay may use a projected/cloned message; the public constructor receives its persisted entry id.
@@ -215,6 +230,7 @@ test("only the latest answer is highlighted; input clears it immediately and com
 	try {
 		assert.equal(highlighted(firstRow), false);
 		assert.equal(highlighted(secondRow), true);
+		assert.equal(secondRow.render(80).length, nativeRender.call(secondRow, 80).length + 2);
 		await h.emit({ type: "input", text: "Third question", images: [], source: "interactive" });
 		// Clearing is not delayed until persistence, a tool call, or the next model response.
 		assert.equal(highlighted(secondRow), false);
@@ -234,6 +250,7 @@ test("only the latest answer is highlighted; input clears it immediately and com
 		assert.equal(highlighted(thirdRow), false);
 		await h.emit({ type: "agent_settled", aborted: false });
 		assert.equal(highlighted(thirdRow), true);
+		assert.equal(thirdRow.render(80).length, nativeRender.call(thirdRow, 80).length + 2);
 		assert.equal(highlighted(firstRow), false);
 		assert.equal(highlighted(secondRow), false);
 		await h.emit({ type: "session_start", reason: "reload" });
@@ -334,6 +351,7 @@ for (const followUp of [false, true]) {
 			if (followUp) await ui.mode.handleFollowUp();
 			else await ui.mode.defaultEditor.onSubmit("Next question");
 			assert.equal(highlighted(oldRow), false);
+			assert.deepEqual(oldRow.render(80), nativeRender.call(oldRow, 80));
 			assert.ok(ui.redraws() > 0);
 			// The previous run may settle before the queued reply reaches input hooks.
 			await h.emit({ type: "agent_settled", aborted: false });
@@ -358,6 +376,7 @@ test("accepted normal input clears the background before settlement-deferred pro
 		await ui.mode.defaultEditor.onSubmit("Next question");
 		assert.equal(await accepted, "Next question");
 		assert.equal(highlighted(oldRow), false);
+		assert.deepEqual(oldRow.render(80), nativeRender.call(oldRow, 80));
 		assert.ok(ui.redraws() > 0);
 		await h.emit({ type: "agent_settled", aborted: false });
 		assert.equal(highlighted(oldRow), false);
@@ -374,5 +393,28 @@ test("accepted normal input clears the background before settlement-deferred pro
 		assert.equal(highlighted(oldRow), false);
 	} finally {
 		installFinalAnswerHighlight(native, background, () => true);
+	}
+});
+
+
+test("multipart answers have one outer padding pair without padding commentary or thinking", () => {
+	const first = { type: "text", text: "First part" };
+	const second = { type: "text", text: "Second part" };
+	const answer = row(message([first, second]), 1, false);
+	for (const content of [
+		[first, second],
+		[first, { type: "thinking", thinking: "Visible reasoning" }, second],
+		[first, { ...second, textSignature: JSON.stringify({ phase: "commentary" }) }],
+		[{ ...first, textSignature: JSON.stringify({ phase: "commentary" }) }, second],
+		[first, second],
+	]) {
+		answer.updateContent(message(content), false);
+		const before = nativeRender.call(answer, 50);
+		const after = answer.render(50);
+		assert.equal(after.length, before.length + 2);
+		assert.deepEqual(unmark(after), before);
+		const marked = after.filter((line) => line.includes(backgroundStart));
+		assert.equal(stripAnsi(marked[0]).trim(), "");
+		assert.equal(stripAnsi(marked.at(-1)).trim(), "");
 	}
 });

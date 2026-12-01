@@ -76,7 +76,7 @@ export function installFinalAnswerHighlight(runtime: Runtime, background: (line:
 	}
 	const state = { background, isCurrent };
 	const render = proto.render;
-	const cache = new WeakMap<Component, { source: readonly string[]; style: string; lines: string[] }>();
+	const cache = new WeakMap<Component, { source: readonly string[]; style: string; top: boolean; bottom: boolean; lines: string[] }>();
 	proto.render = function (width) {
 		const view = this as unknown as RenderState;
 		const message = view.lastMessage;
@@ -87,24 +87,30 @@ export function installFinalAnswerHighlight(runtime: Runtime, background: (line:
 
 		const texts = message.content.filter((block): block is TextContent => block.type === "text" && !!block.text.trim());
 		const style = state.background(" ");
+		const answerSlots = view.markdownSlots.filter((slot) => slot.kind === "text")
+			.filter((_slot, index) => texts[index] && !isCommentary(texts[index]));
 		const restore: Array<() => void> = [];
-		let textIndex = 0;
 		try {
-			for (const slot of view.markdownSlots) {
-				if (slot.kind !== "text") continue;
-				const block = texts[textIndex++];
-				if (!block || isCommentary(block)) continue;
+			for (const slot of answerSlots) {
+				const top = slot === answerSlots[0];
+				const bottom = slot === answerSlots[answerSlots.length - 1];
 				const markdown = slot.markdown;
 				const original = markdown.render;
 				restore.push(() => { markdown.render = original; });
 				markdown.render = function (childWidth) {
 					const source = original.call(this, childWidth);
 					const cached = cache.get(markdown);
-					if (cached?.source === source && cached.style === style) return cached.lines;
+					if (cached?.source === source && cached.style === style
+						&& cached.top === top && cached.bottom === bottom) return cached.lines;
 					// Native terminal-image rows have cursor placement and no Markdown margin.
 					const lines = source.map((line) => line.includes("\x1b_G") || line.includes("\x1b]1337;File=") ? line
 						: state.background(line));
-					cache.set(markdown, { source, style, lines });
+					if (source.length > 0) {
+						const padding = state.background(" ".repeat(childWidth));
+						if (top) lines.unshift(padding);
+						if (bottom) lines.push(padding);
+					}
+					cache.set(markdown, { source, style, top, bottom, lines });
 					return lines;
 				};
 			}
@@ -162,9 +168,9 @@ export default function (pi: ExtensionAPI): void {
 			const bundle = path.join(root, "dist/bundle/index.js");
 			const entry = existsSync(bundle) ? bundle : path.join(root, "dist/index.js");
 			const runtime = await import(pathToFileURL(entry).href) as Runtime;
-			// Muted terracotta is deliberately distinct from the grey user-message background.
+			// Forest green is deliberately distinct from the grey user-message background.
 			if (!installFinalAnswerHighlight(runtime, (line) => ui.theme.style(line, {
-				bg: ui.theme.appearance === "dark" ? rgbColor(74, 41, 36) : rgbColor(255, 243, 214),
+				bg: ui.theme.appearance === "dark" ? rgbColor(25, 59, 45) : rgbColor(229, 242, 233),
 			}), isCurrent, submitted))
 				console.warn("[final-answer-highlight] Pi's renderer changed; keeping native answers.");
 		} catch (error) {
