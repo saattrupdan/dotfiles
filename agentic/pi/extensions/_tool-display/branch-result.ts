@@ -1,5 +1,6 @@
 import type { DisplayRenderers } from "./types.ts";
-import { Text } from "@earendil-works/pi-tui";
+import { Container, Text } from "@earendil-works/pi-tui";
+import { codemodeRenderers } from "./renderers.ts";
 export function renderBranchResult(
 	result: { content: Array<{ type: string; text?: string }> },
 	options: { expanded: boolean; isPartial: boolean },
@@ -25,8 +26,15 @@ const labels: Record<string, [string, string]> = {
 };
 export const branchRenderers: Record<string, DisplayRenderers> = Object.fromEntries(
 	Object.entries(labels).map(([name, [summary, progress]]) => {
+		const compact = name !== "isolated_new_branch";
+		const description = name === "clean_up_isolated_branch" ? "Clean up worktree" : "Discard worktree";
 		const renderers: DisplayRenderers = {
-			renderCall(args, theme) {
+			...(compact ? { renderShell: "self" as const } : {}),
+			renderCall(args, theme, context) {
+				if (compact && !context?.expanded)
+					return codemodeRenderers.renderCall!({ description }, theme, {
+						...context, isPartial: context?.isPartial ?? true,
+					});
 				return new Text(
 					theme.fg("toolTitle", theme.bold(name)) +
 						(name === "isolated_new_branch" ? " " + theme.fg("accent", args.name ?? "...") : ""),
@@ -35,6 +43,10 @@ export const branchRenderers: Record<string, DisplayRenderers> = Object.fromEntr
 				);
 			},
 			renderResult(result, options, theme, context) {
+				if (compact) {
+					if (!options.expanded) return new Container();
+					return renderBranchResult(result, { ...options, isPartial: false }, theme, context.isError, summary!, progress!);
+				}
 				return renderBranchResult(result, options, theme, context.isError, summary!, progress!);
 			},
 		};

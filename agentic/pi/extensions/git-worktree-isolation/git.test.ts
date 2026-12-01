@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import { Agent, type BeforeToolCallResult } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { createAgentSession, createEventBus, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { stripVTControlCharacters } from "node:util";
+import { toolPresentation } from "../_tool-display/presentation.ts";
+import { createAgentSession, createEventBus, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import registerCodemode from "../codemode-collapse/index.ts";
 import registerIsolation, { continuationArgs, isPrintMode, launchWithProgress, recoveredFromRateLimit } from "./index.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
@@ -557,9 +559,30 @@ test("cleanup tool is discoverable in the exempt dotfiles checkout", async () =>
 	assert.deepEqual(tools.map((tool) => tool.name), ["discard_isolated_branch", "clean_up_isolated_branch"]);
 	assert.deepEqual(commands, ["clean_up_isolated_branch"]);
 	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
-	assert.equal(tools[0]!.renderCall({}, theme).render(100).join("").trimEnd(), "discard_isolated_branch");
-	assert.equal(tools[1]!.renderCall({}, theme).render(100).join("").trimEnd(), "clean_up_isolated_branch");
-	assert.equal(tools[1]!.renderResult({ content: [] }, { expanded: false, isPartial: true }, theme, { isError: false }).render(100).join("").trimEnd(), "⋯ cleaning up branch");
+	initTheme("dark");
+	for (const tool of tools) {
+		const description = tool.name === "clean_up_isolated_branch" ? "Clean up worktree" : "Discard worktree";
+		const row = new ToolExecutionComponent(tool.name, "cleanup-display", {},
+			{ showImages: false, outputPad: 0 }, tool as never, { requestRender() {} } as never, cwd);
+		const visible = () => row.render(80).map((line) => stripVTControlCharacters(line).trimEnd()).filter(Boolean);
+		assert.deepEqual(visible(), [`⋯ ${description}`]);
+		row.markExecutionStarted();
+		assert.deepEqual(visible(), [`⋯ ${description}`]);
+		for (const isError of [false, true]) {
+			const result = { content: [{ type: "text" as const, text: "Full cleanup details\nMore details" }], isError };
+			row.updateResult(result);
+			const expected = `${isError ? "✗" : "✓"} ${description}`;
+			assert.deepEqual(visible(), [expected]);
+			assert.equal(toolPresentation(tool.name, {}, result, "replayed", cwd), expected);
+			// eslint-disable-next-line no-control-regex -- No card background in the compact row.
+			assert.doesNotMatch(row.render(80).join(""), /\x1b\[(?:4[0-7]|10[0-7]|48;)/);
+			row.setExpanded(true);
+			assert.match(visible().join("\n"), /Full cleanup details\nMore details/);
+			row.setExpanded(false);
+			assert.deepEqual(visible(), [expected]);
+		}
+	}
+	assert.deepEqual(tools[1]!.renderResult({ content: [] }, { expanded: false, isPartial: true }, theme, { isError: false }).render(100), []);
 });
 
 test("ordinary startup reaps a clean abandoned managed worktree", async () => {
@@ -1921,8 +1944,8 @@ test("cleanup retires a legacy managed worktree whose target branch was deleted"
 	const render = tools.get("clean_up_isolated_branch")!.renderResult;
 	const theme = { fg: (_color: string, text: string) => text };
 	const output = result as { content: Array<{ type: "text"; text: string }> };
-	assert.equal(render(output, { expanded: false, isPartial: true }, theme, { isError: false }).render(100).join("").trimEnd(), "⋯ cleaning up branch");
-	assert.equal(render(output, { expanded: false, isPartial: false }, theme, { isError: false }).render(100).join("").trimEnd(), "✓ cleaned up branch and worktree");
+	assert.deepEqual(render(output, { expanded: false, isPartial: true }, theme, { isError: false }).render(100), []);
+	assert.deepEqual(render(output, { expanded: false, isPartial: false }, theme, { isError: false }).render(100), []);
 	assert.match(render(output, { expanded: true, isPartial: false }, theme, { isError: false }).render(200).join(""), /Verified this worktree/);
 	assert.equal(aborted, false, "cleanup handoff must not abort the agent run");
 	assert.deepEqual(cleanupGuard?.(), {
