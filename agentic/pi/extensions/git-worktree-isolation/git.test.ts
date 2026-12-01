@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { Agent, type BeforeToolCallResult } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
-import { createEventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createEventBus, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import registerCodemode from "../codemode-collapse/index.ts";
 import registerIsolation, { continuationArgs, isPrintMode, launchWithProgress, recoveredFromRateLimit } from "./index.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import registerLoop from "../loop/index.ts";
@@ -271,6 +272,10 @@ test("registers an opt-in branch tool without isolating ordinary sessions", asyn
 		assert.deepEqual(command(root, ["worktree", "list", "--porcelain"]).match(/^worktree /gm), ["worktree "]);
 		const branchGuard = handlers.get("tool_call")?.at(-1);
 		assert.equal(branchGuard?.(), undefined);
+		await assert.rejects(tools.get("isolated_new_branch")!.execute("invalid", { name: "../invalid" }, undefined, undefined, {
+			cwd: root, sessionManager: { getSessionFile: () => path.join(agentDir, "session.jsonl") },
+		}));
+		assert.equal(branchGuard?.({ toolName: "read", toolCallId: "after-failure" }), undefined, "a failed creation must not lock ordinary work");
 		let aborted = false;
 		const result = await tools.get("isolated_new_branch")!.execute("call", { name: "feat/from-tool" }, undefined, undefined, {
 			cwd: root,
@@ -300,6 +305,74 @@ test("registers an opt-in branch tool without isolating ordinary sessions", asyn
 		else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 	}
 });
+
+for (const mode of ["ordinary", "managed", "unavailable"] as const) {
+	test(`codemode-only keeps ${mode} branch transitions direct and out of scripts`, async () => {
+		const { root, agentDir } = createRepo();
+		const cwd = mode === "managed" ? (await createLaunchPlan(root, agentDir, "feat/routing")).childCwd
+			: mode === "unavailable" ? agentDir : root;
+		fs.mkdirSync(cwd, { recursive: true });
+		const settingsManager = SettingsManager.inMemory({ codemode: { mode: "only", inlineBudget: 0 }, cacheWarming: "off" });
+		const resourceLoader = new DefaultResourceLoader({
+			cwd, agentDir, settingsManager, noExtensions: true, noSkills: true,
+			noPromptTemplates: true, noThemes: true, noContextFiles: true,
+			extensionFactories: [registerIsolation, registerCodemode],
+		});
+		await resourceLoader.reload();
+		assert.deepEqual(resourceLoader.getExtensions().errors, []);
+		const model: Model<"openai-completions"> = {
+			id: "routing-test", name: "Routing test", api: "openai-completions", provider: "openai",
+			baseUrl: "https://example.invalid", input: ["text"], reasoning: false,
+			contextWindow: 128000, maxTokens: 1000,
+			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		};
+		const modelRuntime = await ModelRuntime.create({ authPath: path.join(agentDir, "auth.json"), modelsPath: null, refreshOnCreate: false });
+		await modelRuntime.setRuntimeApiKey("openai", "test-not-a-credential");
+		const { session } = await createAgentSession({
+			cwd, agentDir, model, modelRuntime, resourceLoader, settingsManager, noTools: "builtin",
+			sessionManager: SessionManager.inMemory(cwd),
+			customTools: [{ name: "probe", label: "probe", description: "Harmless probe", parameters: Type.Object({}),
+				execute: async () => ({ content: [{ type: "text", text: "probe ran" }], details: undefined }) }],
+		});
+		try {
+			await session.bindExtensions({ mode: "print" });
+			session.setActiveToolsByName([...session.getActiveToolNames(), "codemode"]);
+			const transitions = ["clean_up_isolated_branch", "discard_isolated_branch", ...(mode !== "unavailable" ? ["isolated_new_branch"] : [])];
+			for (const name of transitions) {
+				assert.ok(session.getActiveToolNames().includes(name), name + " must remain directly available");
+				assert.ok(!session.getCallableToolNames().includes(name), name + " must not be callable inside codemode");
+			}
+			assert.ok(session.getCallableToolNames().includes("probe"));
+			assert.ok(session.getActiveToolNames().includes("codemode"));
+			let requests = 0;
+			session.agent.streamFunction = () => {
+				const first = requests++ === 0;
+				const message: AssistantMessage = {
+					role: "assistant", api: model.api, provider: model.provider, model: model.id,
+					content: first ? [{ type: "toolCall", id: "wrapper", name: "codemode", arguments: {
+						description: "Check transition routing",
+						code: 'text(await tools.probe({})); text(ALL_TOOLS.map(t => t.name)); for (const name of ["isolated_new_branch", "clean_up_isolated_branch", "discard_isolated_branch"]) { try { await tools[name]({name:"feat/forbidden"}); text("UNSAFE_TRANSITION"); } catch { text("blocked " + name); } }',
+					} }] : [{ type: "text", text: "done" }],
+					stopReason: first ? "toolUse" : "stop", timestamp: Date.now(),
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+				};
+				const stream = createAssistantMessageEventStream();
+				stream.push({ type: "done", reason: first ? "toolUse" : "stop", message });
+				stream.end();
+				return stream;
+			};
+			await session.prompt("Check only routing; never create or remove a branch.");
+			const result = session.messages.find((message) => message.role === "toolResult" && message.toolName === "codemode");
+			assert.ok(result?.role === "toolResult");
+			assert.equal(result.isError, false, JSON.stringify(result.content));
+			assert.match(JSON.stringify(result.content), /probe ran/);
+			assert.doesNotMatch(JSON.stringify(result.content), /UNSAFE_TRANSITION/);
+			for (const name of transitions) assert.match(JSON.stringify(result.content), new RegExp("blocked " + name));
+			assert.equal(command(root, ["branch", "--list", "feat/forbidden"]), "");
+			assert.equal(fs.existsSync(cwd), true);
+		} finally { session.dispose(); }
+	});
+}
 
 test("branch continuation restores Pi's existing working indicator", async () => {
 	const { root, agentDir } = createRepo();
@@ -1608,16 +1681,22 @@ test("discard preserves worktree and transcripts when another saved session is a
 	}
 });
 
-for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) {
-	for (const mixed of [false, true]) {
-		test(`${toolName} ends the old run before another edit can be requested (${mixed ? "mixed retry" : "standalone"})`, async () => {
+for (const toolName of ["isolated_new_branch", "discard_isolated_branch", "clean_up_isolated_branch"]) {
+	for (const order of ["standalone", "read-first", "branch-first"]) {
+		const mixed = order !== "standalone";
+		test(`${toolName} ends the old run before another edit can be requested (${order})`, async () => {
 			const { root, agentDir } = createRepo();
-			const plan = await createLaunchPlan(root, agentDir, "feat/stop-before-edit");
-			const current = path.join(sessionDirectoryForCwd(plan.childCwd, agentDir), "current.jsonl");
-			fs.writeFileSync(current, `${JSON.stringify({ type: "session", cwd: plan.childCwd })}\n`);
+			const creating = toolName === "isolated_new_branch";
+			const plan = creating ? undefined : await createLaunchPlan(root, agentDir, "feat/stop-before-edit");
+			const cwd = plan?.childCwd ?? root;
+			const current = path.join(sessionDirectoryForCwd(cwd, agentDir), "current.jsonl");
+			fs.mkdirSync(path.dirname(current), { recursive: true });
+			fs.writeFileSync(current, `${JSON.stringify({ type: "session", cwd })}\n`);
 			const tools = new Map<string, { execute: (...args: unknown[]) => Promise<{ content: Array<{ type: "text"; text: string }>; terminate?: boolean }> }>();
 			const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
 			const previousToken = process.env.PI_PROFILE_RELOAD_TOKEN;
+			const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+			process.env.PI_CODING_AGENT_DIR = agentDir;
 			process.env.PI_PROFILE_RELOAD_TOKEN = "cleanup-regression";
 			const notifications: string[] = [];
 			const events = new EventEmitter();
@@ -1625,7 +1704,7 @@ for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) 
 				const pi = {
 					registerFlag: () => undefined, registerCommand: () => undefined,
 					getFlag: () => false,
-					exec: async () => ({ code: 0, stdout: `${plan.childCwd}\n` }),
+					exec: async () => ({ code: 0, stdout: `${cwd}\n` }),
 					registerTool: (tool: { name: string; execute: (...args: unknown[]) => Promise<{ content: Array<{ type: "text"; text: string }>; terminate?: boolean }> }) => { tools.set(tool.name, tool); },
 					on: (name: string, handler: (...args: unknown[]) => unknown) => {
 						handlers.set(name, [...(handlers.get(name) ?? []), handler]);
@@ -1636,7 +1715,7 @@ for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) 
 				// Load notify first: correctness must not depend on handler ordering.
 				registerNotify(pi, (title) => { notifications.push(title); });
 				await registerIsolation(pi);
-				const ctx = { sessionManager: { getSessionFile: () => current } };
+				const ctx = { cwd, sessionManager: { getSessionFile: () => current } };
 				// A nested cleanup cannot terminate its outer codemode call either.
 				for (const handler of handlers.get("message_end") ?? []) {
 					await handler({ message: { role: "assistant", content: [{ type: "toolCall", id: "wrapper", name: "codemode", arguments: {} }] } }, ctx);
@@ -1648,7 +1727,7 @@ for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) 
 				}
 				assert.equal(blockedCalls.length, 1);
 				assert.equal(blockedCalls[0]!.block, true);
-				assert.match(blockedCalls[0]!.reason!, /Cleanup has not started/);
+				assert.match(blockedCalls[0]!.reason!, creating ? /Branch creation has not started/ : /Cleanup has not started/);
 				let requests = 0;
 				let cleanups = 0;
 				const model: Model<"openai-completions"> = {
@@ -1662,7 +1741,7 @@ for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) 
 						{ name: "read", label: "Read", description: "Read", parameters: Type.Object({}), execute: async () => ({ content: [{ type: "text", text: "read" }] }) },
 						{ name: toolName, label: toolName, description: toolName, parameters: Type.Object({}), execute: async () => {
 							cleanups++;
-							return tools.get(toolName)!.execute("cleanup", {}, undefined, undefined, ctx);
+							return tools.get(toolName)!.execute("cleanup", creating ? { name: "feat/stop-before-edit" } : {}, undefined, undefined, ctx);
 						} },
 					] },
 					beforeToolCall: async ({ toolCall }) => {
@@ -1678,8 +1757,9 @@ for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) 
 						const message: AssistantMessage = {
 							role: "assistant", api: model.api, provider: model.provider, model: model.id,
 							content: [
-								...(mixed && requests === 1 ? [{ type: "toolCall" as const, id: "read", name: "read", arguments: {} }] : []),
-								{ type: "toolCall", id: "cleanup", name: toolName, arguments: {} },
+								...(order === "read-first" && requests === 1 ? [{ type: "toolCall" as const, id: "read", name: "read", arguments: {} }] : []),
+								{ type: "toolCall", id: "cleanup", name: toolName, arguments: creating ? { name: "feat/stop-before-edit" } : {} },
+								...(order === "branch-first" && requests === 1 ? [{ type: "toolCall" as const, id: "read", name: "read", arguments: {} }] : []),
 							],
 							stopReason: "toolUse", timestamp: Date.now(),
 							usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
@@ -1701,11 +1781,14 @@ for (const toolName of ["discard_isolated_branch", "clean_up_isolated_branch"]) 
 				const results = agent.state.messages.filter((message) => message.role === "toolResult");
 				assert.equal(results.filter((result) => result.isError).length, mixed ? 1 : 0);
 				assert.doesNotMatch(JSON.stringify(results), /Branch cleanup is already in progress/);
-				assert.equal(fs.existsSync(plan.childCwd), true, "removal waits for the persisted result and agent settlement");
+				assert.equal(fs.existsSync(cwd), true, "checkout removal waits for the persisted result and agent settlement");
+				if (creating) assert.equal(command(root, ["branch", "--list", "feat/stop-before-edit"]), "+ feat/stop-before-edit");
 				assert.ok(handlers.get("agent_settled")?.length, "the stopped run must still hand off to main");
 			} finally {
 				if (previousToken === undefined) delete process.env.PI_PROFILE_RELOAD_TOKEN;
 				else process.env.PI_PROFILE_RELOAD_TOKEN = previousToken;
+				if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+				else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 			}
 		});
 	}

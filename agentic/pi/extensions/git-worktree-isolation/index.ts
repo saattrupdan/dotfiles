@@ -300,6 +300,7 @@ function registerUnavailableCleanupTool(pi: ExtensionAPI): void {
 		label: "Discard isolated branch",
 		description: "Permanently discard the current Pi-created isolated branch, including unmerged commits and all local files, and remove its worktree. Returns the saved session to main. Requires the original managed branch; never merges or deletes remote branches.",
 		parameters: Type.Object({}),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute() { throw new Error(CLEANUP_UNAVAILABLE); },
 		...branchRenderers["discard_isolated_branch"],
@@ -314,12 +315,31 @@ function registerUnavailableCleanupTool(pi: ExtensionAPI): void {
 		label: "Clean up isolated branch",
 		description: "Clean up an explicitly created isolated feature branch after its changes are on main. Requires running inside that managed branch; never merges a PR or branch automatically.",
 		parameters: Type.Object({}),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute() {
 			throw new Error(CLEANUP_UNAVAILABLE);
 		},
 		...branchRenderers["clean_up_isolated_branch"],
 
+	});
+}
+
+/** Admit transitions only when the agent loop can terminate the entire tool batch. */
+function registerTransitionGuard(pi: ExtensionAPI, names: string[], pendingReason: () => string | undefined): void {
+	let standaloneCallId: string | undefined;
+	pi.on("message_end", ({ message }) => {
+		if (message.role !== "assistant") return;
+		const calls = message.content.filter((block) => block.type === "toolCall");
+		standaloneCallId = calls.length === 1 && names.includes(calls[0]!.name) ? calls[0]!.id : undefined;
+	});
+	pi.on("tool_call", (event) => {
+		const reason = pendingReason();
+		if (reason) return { block: true, reason, terminate: true };
+		if (event && names.includes(event.toolName) && event.toolCallId !== standaloneCallId) {
+			const action = event.toolName === "isolated_new_branch" ? "Branch creation" : "Cleanup";
+			return { block: true, reason: `Call ${event.toolName} directly and on its own, without other tools in the same batch or a codemode wrapper. ${action} has not started; retry it as a standalone call.` };
+		}
 	});
 }
 
@@ -331,6 +351,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 		label: "Create isolated branch",
 		description: "Unavailable inside an isolated worktree. Return to an ordinary checkout before creating another branch.",
 		parameters: Type.Object({ name: Type.String({ description: "Name of the new feature branch" }) }),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute() {
 			throw new Error("An isolated branch is already active; cannot create another branch from this worktree.");
@@ -340,7 +361,6 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 	});
 	let repairTurns = 0;
 	let enforcementRunning = false;
-	let standaloneCleanupCallId: string | undefined;
 	let pendingCleanup: { sessionFile: string; mainRoot: string; branchSha: string; branchExists: boolean; discard?: boolean } | null = null;
 	let releaseSessionLease: (() => Promise<void>) | null = null;
 
@@ -550,6 +570,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 		label: "Clean up isolated branch",
 		description: "Return to main and remove this managed worktree after its changes are already on main. Deletes only a feature branch created by isolated_new_branch if it still exists. Fetches and safely fast-forwards main. Never merges a branch or PR automatically. Call this tool directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes on main.",
 		parameters: Type.Object({}),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
 			if (pendingCleanup) throw new Error("Cleanup is already in progress.");
@@ -567,6 +588,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 		label: "Discard isolated branch",
 		description: "Permanently abandon this Pi-created isolated branch: delete unmerged commits, tracked edits, untracked and ignored files, and its worktree, then return the saved sessions to main. Preserves linked targets in the original checkout. Requires the original managed branch. Never merges, changes main, or deletes remote branches. Use only when the work should be abandoned. Call this tool directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes on main.",
 		parameters: Type.Object({}),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
 			if (pendingCleanup) throw new Error("Cleanup is already in progress.");
@@ -579,23 +601,8 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 		...branchRenderers["discard_isolated_branch"],
 
 	});
-	// Pi only honors terminate when every result in a batch requests it. Require
-	// a direct, standalone call before preparing cleanup so a mixed or nested
-	// batch cannot keep the old run alive while the launcher waits for settlement.
-	pi.on("message_end", ({ message }) => {
-		if (message.role !== "assistant") return;
-		const calls = message.content.filter((block) => block.type === "toolCall");
-		standaloneCleanupCallId = calls.length === 1 &&
-			["clean_up_isolated_branch", "discard_isolated_branch"].includes(calls[0]!.name)
-			? calls[0]!.id : undefined;
-	});
-	pi.on("tool_call", (event) => {
-		if (pendingCleanup) return { block: true, reason: "Branch cleanup is already in progress.", terminate: true };
-		if (["clean_up_isolated_branch", "discard_isolated_branch"].includes(event.toolName) &&
-			event.toolCallId !== standaloneCleanupCallId) {
-			return { block: true, reason: `Call ${event.toolName} directly and on its own, without other tools in the same batch or a codemode wrapper. Cleanup has not started; retry it as a standalone call.` };
-		}
-	});
+	registerTransitionGuard(pi, ["clean_up_isolated_branch", "discard_isolated_branch"],
+		() => pendingCleanup ? "Branch cleanup is already in progress." : undefined);
 	onTransitionBoundary(pi, async (_event, ctx) => {
 		if (!pendingCleanup) return;
 		const { sessionFile, mainRoot, branchSha, branchExists, discard } = pendingCleanup;
@@ -774,8 +781,9 @@ export default async function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "isolated_new_branch",
 		label: "Create isolated branch",
-		description: "Create a named feature branch in an isolated worktree and continue this saved Pi session there. Requires a clean Git checkout; ignored configuration is linked as usual.",
+		description: "Create a named feature branch in an isolated worktree and continue this saved Pi session there. Requires a clean Git checkout; ignored configuration is linked as usual. Call directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes in the new worktree.",
 		parameters: Type.Object({ name: Type.String({ description: "Name of the new feature branch" }) }),
+		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_toolCallId, { name }, _signal, _onUpdate, ctx) {
 			if (pending) throw new Error("A branch transition is already in progress.");
@@ -783,16 +791,13 @@ export default async function (pi: ExtensionAPI) {
 			if (!sessionFile) throw new Error("Save this Pi session before creating an isolated branch.");
 			const plan = await createLaunchPlan(ctx.cwd, undefined, name);
 			pending = { plan, sessionFile };
-			return { content: [{ type: "text", text: `Created ${name} at ${plan.childCwd}. Continuing this session there now; do not perform more work in the original checkout. Do not call isolated_new_branch again for this request.` }], details: undefined };
+			return { content: [{ type: "text", text: `Created ${name} at ${plan.childCwd}. Continuing this session there now; do not perform more work in the original checkout. Do not call isolated_new_branch again for this request.` }], details: { worktreeHandoff: true }, terminate: true };
 		},
 		...branchRenderers["isolated_new_branch"],
 
 	});
-	// Stop later tool calls in the same batch before switching checkouts. Handoff
-	// at turn_end, once the branch tool's result is safely in the transcript.
-	pi.on("tool_call", () => pending
-		? { block: true, reason: "Branch transition is already in progress.", terminate: true }
-		: undefined);
+	registerTransitionGuard(pi, ["isolated_new_branch"],
+		() => pending ? "Branch transition is already in progress." : undefined);
 	onTransitionBoundary(pi, async (_event, ctx) => {
 		if (!pending) return;
 		const { plan, sessionFile } = pending;

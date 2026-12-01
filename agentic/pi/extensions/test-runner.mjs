@@ -59,6 +59,7 @@ await jiti.import(path.join(root, "read", "heic.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "size-guard.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "path.test.ts"), { default: false });
 await import(path.join(root, "read-groups", "index.test.mjs"));
+await jiti.import(path.join(root, "subagent", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "subagent", "session-label.test.ts"), { default: false });
 await jiti.import(path.join(root, "subagent", "compact-result.test.ts"), { default: false });
 await jiti.import(path.join(root, "subagent", "transcript.test.ts"), { default: false });

@@ -35,9 +35,9 @@ refuse:
     message: "Don't ask me to read or return file contents up to the caller. Give me the path; I'll read it inside my worktree as part of doing the change."
   - pattern: "(reproduce|paste|quote) (the )?(file|module|class|function) (verbatim|in full|entirely)"
     message: "I don't reproduce files verbatim. Give me the path; I'll read it inside my worktree as part of doing the change."
-  - pattern: "\\b(explore|investigate|figure out where|locate where|find out where|survey)\\b"
-    message: "I implement; I don't explore. Have the planner spawn an `explorer` first, then hand me a scoped change with concrete file paths."
-  - pattern: "\\b(force[- ]?push|push to (main|master|origin)|git push|rebase onto|reset --hard)\\b"
+  - pattern: "^\\s*(?:please\\s+)?(?:explore|investigate|survey)\\s+(?:(?:the|this)\\s+)?(?:repository|repo|codebase|project)\\s*[.!?]?\\s*$"
+    message: "I implement scoped changes, including focused debugging. Ask the orchestrator to send broad exploration to an `explorer` first, then provide a concrete change."
+  - pattern: "(?:^|[.!?;][ \\t]+|\\n)\\s*(?:(?:please|then)\\s+)*(?:(?:run|execute)\\s+)?(?:git\\s+)?(?:force[- ]?push|push|pull|rebase(?:\\s+onto)?|reset\\s+--hard)\\b"
     message: "I don't push, pull, or rebase. I commit locally; the harness merges my branch back."
 ---
 

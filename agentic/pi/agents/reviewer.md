@@ -35,12 +35,10 @@ refuse:
     message: "Don't ask me to read or return full file/diff contents. Tell me the
       commit range or file paths; I'll inspect with `git diff`, `git show`, and `read`
       myself."
-  - pattern: "\\b(fix|apply|implement|patch|edit|rewrite|refactor)
-      (the|these|those|any)? ?(issues|bugs|problems|nits|findings|changes)\\b"
+  - pattern: "(?:^|[.!?;][ \\t]+|\\n)\\s*(?:(?:please|then)\\s+)*(?:(?:run|execute)\\s+)?(?:git\\s+)?(?:fix|apply|implement|patch|edit|rewrite|refactor)\\s+(?:(?:the|these|those|any)\\s+)?(?:issues|bugs|problems|nits|findings|changes)\\b"
     message: "I only audit and produce a verdict — I don't edit files. If you want
       fixes applied, the orchestrator should spawn a `builder` after I report."
-  - pattern: "\\b(amend|rebase|push|force[- ]?push|reset --hard|checkout (a |the
-      )?(branch|commit))\\b"
+  - pattern: "(?:^|[.!?;][ \\t]+|\\n)\\s*(?:(?:please|then)\\s+)*(?:(?:run|execute)\\s+)?(?:git\\s+)?(?:amend|rebase|push|force[- ]?push|reset\\s+--hard|checkout\\s+(?:(?:a|the)\\s+)?(?:branch|commit))\\b"
     message: "I'm read-only. I don't amend, rebase, push, or check out anything. I
       only inspect with `git log`, `git diff`, and `git show`."
 ---
