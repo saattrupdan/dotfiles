@@ -37,6 +37,46 @@ export function validateDigest(bundle: Bundle, digest: Digest): void {
 		if (item.draftRef && (!item.refs.includes(item.draftRef) || known.get(item.draftRef)?.kind !== "email" || !known.get(item.draftRef)?.thread)) throw new Error("Draft target must be an email source cited on the card");
 	}
 }
-export function publicBundle(bundle: Bundle) {
-	return { ...bundle, sources: bundle.sources.map(({ thread: _thread, account: _account, ...source }) => source) };
+export type SourceHealth = Record<Source["kind"], "ready" | "partial" | "unavailable">;
+export function sourceHealth(bundle: Bundle): SourceHealth {
+	const health: SourceHealth = { email: "ready", calendar: "ready", todoist: "ready", memory: "ready" };
+	for (const [kind, prefix] of [["email", "Gmail|Recent Gmail|Starred Gmail"], ["calendar", "Calendar"], ["todoist", "Todoist"], ["memory", "Memory"]] as const) {
+		const issues = bundle.coverage.filter((line) => new RegExp("^(?:" + prefix + ")").test(line) && /unavailable|incomplete|limit reached|more tasks exist|no readable/i.test(line));
+		if (issues.length) health[kind] = bundle.sources.some((source) => source.kind === kind) || !issues.some((line) => /unavailable/i.test(line)) ? "partial" : "unavailable";
+	}
+	return health;
+}
+const HealthSchema = Type.Object({ email: Type.String(), calendar: Type.String(), todoist: Type.String(), memory: Type.String() });
+export const CollectionPageSchema = Type.Object({
+	runId: Type.String(), created: Type.String(), date: Type.String(), timezone: Type.String(),
+	cursor: Type.Integer(), nextCursor: Type.Union([Type.Integer(), Type.Null()]), totalSources: Type.Integer(),
+	sourceHealth: HealthSchema,
+	sources: Type.Array(Type.Object({
+		ref: Type.String(), kind: Type.String(), title: Type.String(), text: Type.String(), part: Type.Integer(), parts: Type.Integer(),
+		url: Type.Optional(Type.String()), when: Type.Optional(Type.String()), end: Type.Optional(Type.String()),
+		uncertain: Type.Optional(Type.Boolean()), starred: Type.Optional(Type.Boolean()),
+	})),
+});
+export type CollectionPage = Static<typeof CollectionPageSchema>;
+
+/** Lossless bounded pages, including long memories. Repeated refs are text continuations. */
+export function publicBundle(bundle: Bundle, cursor = 0): CollectionPage {
+	const fragments = bundle.sources.flatMap(({ thread: _thread, account: _account, ...source }) => {
+		const parts = source.text.match(/[\s\S]{1,2500}/gu) ?? [""];
+		return parts.map((text, index) => ({ ...source, text, part: index + 1, parts: parts.length }));
+	});
+	if (!Number.isSafeInteger(cursor) || cursor < 0 || (cursor > 0 && cursor >= fragments.length)) throw new Error("Invalid collection cursor");
+	const page: CollectionPage = { runId: bundle.runId, created: bundle.created, date: bundle.date, timezone: bundle.timezone, cursor, nextCursor: null, totalSources: bundle.sources.length, sourceHealth: sourceHealth(bundle), sources: [] };
+	let index = cursor;
+	while (index < fragments.length) {
+		page.sources.push(fragments[index]);
+		if (Buffer.byteLength(JSON.stringify(page)) > 20_000) {
+			page.sources.pop();
+			if (!page.sources.length) throw new Error("Source metadata exceeds the digest page limit");
+			break;
+		}
+		index++;
+	}
+	page.nextCursor = index < fragments.length ? index : null;
+	return page;
 }

@@ -8,13 +8,14 @@ import { Value } from "typebox/value";
 import { DigestSchema, localDate, validateDigest, type Bundle, type Digest, type Source } from "./digest.ts";
 import { renderPage } from "./page.ts";
 import { UncertainDraftError, type DraftResult } from "./draft.ts";
+import { runProcess } from "./google.ts";
 
 type ActionResult = DraftResult | { error: string };
 export type DraftLedger = Map<string, Promise<ActionResult>>;
 export type DraftAction = (source: Source, nextStep: string, signal: AbortSignal) => Promise<DraftResult>;
 export interface DigestServer { url: string; fileUrl: string; directory: string; close(): Promise<void> }
 
-export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date } = {}): Promise<DigestServer> {
+export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date; speak?: (text: string, signal: AbortSignal) => Promise<void>; speechTimeoutMs?: number } = {}): Promise<DigestServer> {
 	if (!Value.Check(DigestSchema, digest)) throw new Error("Invalid digest");
 	validateDigest(bundle, digest);
 	const directory = fs.mkdtempSync("/tmp/pi-daily-digest-"); fs.chmodSync(directory, 0o700);
@@ -34,6 +35,11 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 	let lastInteraction = Date.now(); const started = Date.now();
 	const idleMs = options.idleMs ?? 60 * 60_000, lifetimeMs = options.lifetimeMs ?? 4 * 60 * 60_000;
 	const now = options.now ?? (() => new Date());
+	const speak = options.speak ?? (async (text: string, signal: AbortSignal) => {
+		if (process.platform !== "darwin") throw new Error("Speech requires macOS");
+		await runProcess("/usr/bin/say", [], { input: text, signal, timeout: 120_000, maxOutput: 1_000 });
+	});
+	let speaking: Promise<{ spoken: boolean; error?: string }> | undefined;
 	const server = createServer(async (req, res) => {
 		res.setHeader("Cache-Control", "no-store"); res.setHeader("Referrer-Policy", "no-referrer");
 		res.setHeader("X-Content-Type-Options", "nosniff");
@@ -55,6 +61,17 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 			for await (const part of req) { body += String(part); if (body.length > 2) { respond(400, { error: "Actions do not accept parameters" }); return; } }
 			if (body !== "" && body !== "{}") { respond(400, { error: "Actions do not accept parameters" }); return; }
 			if (url.pathname === "/close") { respond(200, { closed: true }); void close(); return; }
+			if (url.pathname === "/speak") {
+				if (!speaking) {
+					lastInteraction = Date.now();
+					const speechSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.speechTimeoutMs ?? 120_000)]);
+					speaking = Promise.resolve().then(() => speak(digest.summary, speechSignal))
+						.then(() => ({ spoken: true }))
+						.catch(() => ({ spoken: false, error: "Could not read the briefing aloud. Check macOS speech output and try again." }))
+						.finally(() => { speaking = undefined; lastInteraction = Date.now(); });
+				}
+				respond(200, await speaking); return;
+			}
 			const action = actions.get(url.pathname.startsWith("/actions/") ? url.pathname.slice(9) : "");
 			if (!action) { respond(404, { error: "Unknown action" }); return; }
 			if (localDate(now()) !== bundle.date) { respond(409, { error: "Briefing is from another day; regenerate it" }); return; }

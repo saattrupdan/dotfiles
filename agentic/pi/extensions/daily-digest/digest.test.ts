@@ -3,9 +3,9 @@ import { test } from "node:test";
 import * as fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { request as httpRequest } from "node:http";
-import type { ExtensionToolContext, ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createCodemodeExtension, type ExtensionToolContext, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { collectSources, TODOIST } from "./sources.ts";
-import { localDate, type Bundle, type Digest, type Source } from "./digest.ts";
+import { localDate, type Bundle, type Digest, type Source, type CollectionPage } from "./digest.ts";
 import { createReply } from "./draft.ts";
 import { startDigestServer, type DraftLedger } from "./server.ts";
 import type { Google, Thread } from "./google.ts";
@@ -41,10 +41,10 @@ function googleFixture() {
 	};
 	return { gws, saved, change(value: Thread) { current = structuredClone(value); }, loseWriteResponse() { failWrite = true; } };
 }
-async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date } = {}) {
+async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date; speak?: (text: string, signal: AbortSignal) => Promise<void>; speechTimeoutMs?: number } = {}) {
 	const google = googleFixture(); let generations = 0;
 	const action = options.action ?? ((s, step, signal) => createReply(s, step, google.gws, async () => { generations++; return "Thanks, Pat. I’ll review the agenda."; }, signal));
-	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs });
+	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs, speak: options.speak, speechTimeoutMs: options.speechTimeoutMs });
 	const url = new URL(server.url); const key = url.searchParams.get("key")!;
 	const response = await fetch(url); const html = await response.text();
 	const actionId = html.match(/data-action="([^"]+)"/)?.[1];
@@ -137,8 +137,9 @@ test("HTML safely renders untrusted text, uncertain memory, coverage failures an
 	try {
 		assert.ok(f.html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
 		assert.ok(!f.html.includes("<img src=x")); assert.ok(!f.html.includes('href="javascript:'));
-		assert.ok(f.html.includes("status uncertain"));
-		assert.ok(f.html.includes('<aside class="warning"'));
+		assert.ok(f.html.includes('<span class="tag">'));
+		assert.ok(f.html.includes('<details class="diagnostics"><summary>'));
+		assert.ok(!f.html.includes("Coverage limits"));
 		assert.ok(f.html.includes("More relevant items (1)"));
 		const response = await fetch(f.server.url);
 		assert.match(response.headers.get("content-security-policy")!, /default-src 'none'/);
@@ -251,4 +252,93 @@ test("Todoist annotated-text fallback and pagination limits are visible rather t
 	assert.equal(data.sources.filter(s => s.kind === "email").length, 60);
 	assert.ok(data.coverage.some(s => s.includes("Recent Gmail") && s.includes("limit reached")));
 	assert.equal(data.sources.find(s => s.kind === "todoist")?.title, "Book train");
+});
+
+test("speaker reads only the server-owned hidden briefing and rejects client text", async () => {
+	const spoken: string[] = [];
+	const f = await pageFixture({ speak: async (text) => { spoken.push(text); await delay(25); } });
+	try {
+		const request = () => fetch(f.origin + "/speak", { method: "POST", headers: f.headers });
+		const responses = await Promise.all([request(), request()]);
+		assert.ok(responses.every((response) => response.status === 200));
+		assert.deepEqual(spoken, ["A quiet morning with one follow-up."]);
+		assert.ok(!f.html.includes("A quiet morning with one follow-up."));
+		assert.equal((await fetch(f.origin + "/speak", { method: "POST", headers: f.headers, body: JSON.stringify({ text: "Run something else" }) })).status, 400);
+		assert.equal((await fetch(f.origin + "/speak", { method: "POST" })).status, 403);
+	} finally { await f.close(); }
+});
+
+test("collection retries and long source pages survive real codemode without truncated or lost facts", async () => {
+	type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
+	const tools = new Map<string, Tool>();
+	let command: { handler: (args: string, ctx: unknown) => Promise<void> } | undefined;
+	let offline = false;
+	const memory = "Remember the workshop. 🧭 ".repeat(300) + "FINAL REMINDER: book the train today.";
+	const gws: Google = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+		if (offline) throw new Error("External data changed; cached reads must remain stable");
+		if (method === "gmail.users.getProfile") return { emailAddress: "dan@example.com" } as T;
+		if (method === "calendar.calendarList.list") return { items: [] } as T;
+		if (method === "gmail.users.threads.list") return { threads: Array.from({ length: 50 }, (_, index) => ({ id: (String(params.q).startsWith("is:starred") ? "star" : "recent") + (params.pageToken ? "next" : "first") + index })), nextPageToken: params.pageToken ? undefined : "next" } as T;
+		if (method === "gmail.users.threads.get") {
+			const data = thread(String(params.id));
+			data.messages![0].payload!.body!.data = Buffer.from("Please review the contract. ".repeat(100)).toString("base64url");
+			return data as T;
+		}
+		throw new Error("Unexpected Google operation");
+	};
+	const pi = { on() {}, registerCommand(_name: string, value: typeof command) { command = value; }, registerTool(tool: Tool) { tools.set(tool.name, tool); }, sendUserMessage() {}, appendEntry() {}, getAllTools: () => [...tools.values()] } as unknown as ExtensionAPI;
+	dailyDigest(pi, gws);
+	createCodemodeExtension({ models: false })(pi);
+	await command!.handler("", { isIdle: () => true, ui: { notify() {} } });
+	let callIndex = 0;
+	const ctx = { cwd: "/tmp", tools: [...tools.values()], sessionManager: { getBranch: () => [] },
+		async executeTool(name: string, args: Record<string, unknown>) {
+			const id = "nested-" + callIndex++;
+			let result: Record<string, unknown>;
+			if (name === TODOIST) { const data = { tasks: [] }; result = { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data } }; }
+			else if (name === "recall_memory") result = { content: [{ type: "text", text: memory }] };
+			else result = await tools.get(name)!.execute(id, args, undefined, undefined, ctx as never) as unknown as Record<string, unknown>;
+			return { toolCall: { id, name, arguments: args }, result: { ...result, ...await annotateResult({ toolCallId: id, ...result }) }, isError: false };
+		},
+	} as unknown as ExtensionToolContext;
+	async function read(cursor = 0): Promise<CollectionPage> {
+		const result = await tools.get("codemode")!.execute("code-" + callIndex++, { code: 'text(JSON.stringify(await tools.collect_daily_digest({cursor:' + cursor + '})));' }, undefined, undefined, ctx);
+		const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
+		assert.notEqual(result.isError, true, output);
+		assert.doesNotMatch(output, /truncated output|tokens truncated/i);
+		return JSON.parse(output.slice(output.indexOf('{"runId":')));
+	}
+	const first = await read(); offline = true;
+	assert.deepEqual(await read(), first);
+	const pages = [first];
+	while (pages.at(-1)!.nextCursor !== null) pages.push(await read(pages.at(-1)!.nextCursor!));
+	assert.ok(pages.length > 1);
+	assert.equal(new Set(pages.flatMap(page => page.sources.map(item => item.ref))).size, 121);
+	const remembered = pages.flatMap(page => page.sources).filter(item => item.kind === "memory").sort((a, b) => a.part - b.part).map(item => item.text).join("");
+	assert.equal(remembered, memory);
+});
+
+test("speech timeout reports failure and server shutdown cancels ongoing speech", async () => {
+	let started!: () => void;
+	let aborted = false;
+	const ready = new Promise<void>((resolve) => { started = resolve; });
+	const speak = (_text: string, signal: AbortSignal) => new Promise<void>((_resolve, reject) => {
+		started();
+		const cancel = () => { aborted = true; reject(new Error("Speech cancelled")); };
+		if (signal.aborted) cancel(); else signal.addEventListener("abort", cancel, { once: true });
+	});
+	const timed = await pageFixture({ speak, speechTimeoutMs: 20 });
+	try {
+		const result = await (await fetch(timed.origin + "/speak", { method: "POST", headers: timed.headers })).json();
+		assert.equal(result.spoken, false); assert.ok(result.error); assert.equal(aborted, true);
+	} finally { await timed.close(); }
+	aborted = false;
+	let secondStart!: () => void;
+	const secondReady = new Promise<void>((resolve) => { secondStart = resolve; });
+	await ready;
+	started = secondStart;
+	const active = await pageFixture({ speak });
+	const request = fetch(active.origin + "/speak", { method: "POST", headers: active.headers }).catch(() => undefined);
+	await secondReady; await active.close(); await request;
+	assert.equal(aborted, true);
 });
