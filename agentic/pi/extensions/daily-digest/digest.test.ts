@@ -204,8 +204,9 @@ test("draft-only workflow tools require the manual command and guard unrelated w
 	await assert.rejects(tools.get("collect_daily_digest")!.execute("id", {}, undefined, undefined, {}), /Start with/);
 	await command!.handler("", { isIdle: () => true, ui: { notify() {} } });
 	assert.equal(requested, true);
-	assert.deepEqual(hooks.get("tool_call")!({ toolName: "store_memory" }), { block: true, reason: "Daily digest permits only its collection/publication tools and their read-only dependencies." });
+	assert.equal((hooks.get("tool_call")!({ toolName: "store_memory" }) as { block: boolean }).block, true);
 	assert.equal(hooks.get("tool_call")!({ toolName: "collect_daily_digest" }), undefined);
+	assert.equal((hooks.get("tool_call")!({ toolName: "mcp__todoist__add_tasks" }) as { block: boolean }).block, true);
 	let aborted = false;
 	hooks.get("input")!({ source: "interactive" }, { abort() { aborted = true; } });
 	assert.equal(aborted, true);
@@ -320,7 +321,8 @@ test("speaker reads only the server-owned hidden briefing and rejects client tex
 		const request = () => fetch(f.origin + "/speak", { method: "POST", headers: f.headers });
 		const responses = await Promise.all([request(), request()]);
 		assert.ok(responses.every((response) => response.status === 200));
-		assert.deepEqual(spoken, [view.summary]);
+		assert.deepEqual(spoken, ["Good morning. Here’s your briefing for Monday, 30 November 2026.\n\n" + view.summary]);
+		assert.match(f.html, /<h1>Monday, 30 November 2026<\/h1>/);
 		assert.ok(!f.html.includes(view.summary));
 		assert.equal((await fetch(f.origin + "/speak", { method: "POST", headers: f.headers, body: JSON.stringify({ text: "Run something else" }) })).status, 400);
 		assert.equal((await fetch(f.origin + "/speak", { method: "POST" })).status, 403);

@@ -1,10 +1,12 @@
 /** Trusted provenance and plain-text digest interface shared by collection and publication. */
 import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
 import type { Thread } from "./google.ts";
 
 export interface Source {
 	ref: string; kind: "email" | "calendar" | "todoist" | "memory";
 	title: string; text: string; url?: string; when?: string; end?: string;
+	key?: string; since?: string;
 	uncertain?: boolean; starred?: boolean; thread?: Thread; account?: string;
 }
 export interface Bundle { runId: string; created: string; date: string; timezone: string; sources: Source[]; coverage: string[] }
@@ -12,10 +14,11 @@ const Item = Type.Object({
 	title: Type.String({ minLength: 1, maxLength: 180 }),
 	reason: Type.String({ maxLength: 600 }),
 	refs: Type.Array(Type.String(), { minItems: 1, maxItems: 12 }),
+	todoistTask: Type.Optional(Type.String({ minLength: 1, maxLength: 180, description: "Concise missing action to create due today. Only on attention cards, supported by email/calendar facts. Omit for existing Todoist tasks, uncertain memories, informational items or future-only preparation." })),
 	draftRef: Type.Optional(Type.String({ description: "Known email ref only, if replying is a useful concrete next step." })),
 });
 export const DigestSchema = Type.Object({
-	summary: Type.String({ maxLength: 1000, description: "Self-contained, relaxed morning briefing, about 20–30 seconds (roughly 60–90 words). Open with a friendly greeting, then introduce the important items with enough context to recognise each task or email and its next action. Usually 3–5 items, up to 7 if warranted, fewer when quiet. Never assume the listener has read the dashboard. Natural sentences, not a list or vague topic labels." }),
+	summary: Type.String({ maxLength: 1000, description: "Spoken item paragraphs, separated by a BLANK LINE: one semantic item per paragraph, up to 7; multiple sentences within an item stay together. NO greeting or date: the application adds them accurately. Aim for 60–90 words INCLUDING that added greeting. Relaxed, self-contained context and next action for each task/email, usually 3–5 items, fewer when quiet. No assumed dashboard knowledge, headings or vague labels. One-second pauses are inserted between paragraphs." }),
 	attention: Type.Array(Item, { maxItems: 12 }),
 	preparation: Type.Array(Item, { maxItems: 15 }),
 	extras: Type.Array(Item, { maxItems: 80 }),
@@ -23,10 +26,21 @@ export const DigestSchema = Type.Object({
 export type Digest = Static<typeof DigestSchema>;
 export type DigestItem = Digest["attention"][number];
 
-export function localDate(date = new Date()): string {
+export function localDate(date = new Date(), timezone?: string): string {
+	if (timezone) return new Intl.DateTimeFormat("sv-SE", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 	return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
 }
+export function digestDateLabel(bundle: Pick<Bundle, "date">): string {
+	return new Intl.DateTimeFormat("en-GB", { dateStyle: "full", timeZone: "UTC" }).format(new Date(bundle.date + "T12:00:00Z"));
+}
+export function spokenBrief(bundle: Bundle, digest: Digest): string {
+	return "Good morning. Here’s your briefing for " + digestDateLabel(bundle) + ".\n\n" + digest.summary.trim();
+}
 export function validateDigest(bundle: Bundle, digest: Digest): void {
+	if (!Value.Check(DigestSchema, digest)) throw new Error("Invalid digest");
+	const paragraphs = digest.summary.split(/\n\s*\n/u).filter(part => part.trim());
+	if (!paragraphs.length || paragraphs.length > 7) throw new Error("Provide one spoken paragraph per item, up to seven");
+	if ([...digest.preparation, ...digest.extras].some(item => item.todoistTask)) throw new Error("Only today's attention items can create Todoist tasks");
 	const known = new Map(bundle.sources.map((s) => [s.ref, s]));
 	const used = new Set<string>();
 	for (const item of [...digest.attention, ...digest.preparation, ...digest.extras]) {
@@ -61,7 +75,7 @@ export type CollectionPage = Static<typeof CollectionPageSchema>;
 
 /** Lossless bounded pages, including long memories. Repeated refs are text continuations. */
 export function publicBundle(bundle: Bundle, cursor = 0): CollectionPage {
-	const fragments = bundle.sources.flatMap(({ thread: _thread, account: _account, ...source }) => {
+	const fragments = bundle.sources.flatMap(({ thread: _thread, account: _account, key: _key, since: _since, ...source }) => {
 		const parts = source.text.match(/[\s\S]{1,2500}/gu) ?? [""];
 		return parts.map((text, index) => ({ ...source, text, part: index + 1, parts: parts.length }));
 	});

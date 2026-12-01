@@ -1,0 +1,14 @@
+#!/bin/sh
+# Cron has no login-shell PATH. Do not source interactive shell configuration.
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin
+export PATH
+script=$0
+while [ -L "$script" ]; do
+  target=$(readlink "$script")
+  case $target in
+    /*) script=$target ;;
+    *) script=$(dirname "$script")/$target ;;
+  esac
+done
+if [ -z "${PI_NODE:-}" ]; then PI_NODE=$(command -v node) || exit 1; fi
+exec "$PI_NODE" "$(dirname "$script")/../services/daily-digest.mjs"

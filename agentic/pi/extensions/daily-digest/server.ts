@@ -4,19 +4,18 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import * as fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Value } from "typebox/value";
-import { DigestSchema, localDate, validateDigest, type Bundle, type Digest, type Source } from "./digest.ts";
+import { localDate, spokenBrief, validateDigest, type Bundle, type Digest, type Source } from "./digest.ts";
 import { renderPage } from "./page.ts";
 import { UncertainDraftError, type DraftResult } from "./draft.ts";
 import { speakBriefing } from "./speech.ts";
+import type { TaskOutcome } from "./todoist.ts";
 
 type ActionResult = DraftResult | { error: string };
 export type DraftLedger = Map<string, Promise<ActionResult>>;
 export type DraftAction = (source: Source, nextStep: string, signal: AbortSignal) => Promise<DraftResult>;
-export interface DigestServer { url: string; fileUrl: string; directory: string; close(): Promise<void> }
+export interface DigestServer { url: string; fileUrl: string; directory: string; closed: Promise<void>; close(): Promise<void> }
 
-export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date; speak?: (text: string, signal: AbortSignal) => Promise<void>; speechTimeoutMs?: number } = {}): Promise<DigestServer> {
-	if (!Value.Check(DigestSchema, digest)) throw new Error("Invalid digest");
+export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date; speak?: (text: string, signal: AbortSignal) => Promise<void>; speechTimeoutMs?: number; tasks?: TaskOutcome[] } = {}): Promise<DigestServer> {
 	validateDigest(bundle, digest);
 	const directory = fs.mkdtempSync("/tmp/pi-daily-digest-"); fs.chmodSync(directory, 0o700);
 	const token = randomBytes(32).toString("hex"), nonce = randomBytes(24).toString("base64");
@@ -29,7 +28,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 		const id = randomUUID(); actionRefs.set(item.draftRef, id);
 		actions.set(id, { source, nextStep: item.title + ": " + item.reason });
 	}
-	const html = renderPage(bundle, digest, actionRefs, nonce);
+	const html = renderPage(bundle, digest, actionRefs, nonce, options.tasks);
 	const file = path.join(directory, "digest.html"); fs.writeFileSync(file, html, { mode: 0o600 });
 	let origin = "", closed = false, active = false;
 	let lastInteraction = Date.now(); const started = Date.now();
@@ -62,7 +61,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 				if (!speaking) {
 					lastInteraction = Date.now();
 					const speechSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.speechTimeoutMs ?? 120_000)]);
-					speaking = Promise.resolve().then(() => speak(digest.summary, speechSignal))
+					speaking = Promise.resolve().then(() => speak(spokenBrief(bundle, digest), speechSignal))
 						.then(() => ({ spoken: true }))
 						.catch(() => ({ spoken: false, error: "Could not read the briefing aloud. Start Kokoro with make kokoro in ~/local-models and check audio output, then try again." }))
 						.finally(() => { speaking = undefined; lastInteraction = Date.now(); });
@@ -71,7 +70,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 			}
 			const action = actions.get(url.pathname.startsWith("/actions/") ? url.pathname.slice(9) : "");
 			if (!action) { respond(404, { error: "Unknown action" }); return; }
-			if (localDate(now()) !== bundle.date) { respond(409, { error: "Briefing is from another day; regenerate it" }); return; }
+			if (localDate(now(), bundle.timezone) !== bundle.date) { respond(409, { error: "Briefing is from another day; regenerate it" }); return; }
 			const target = action.source.account + "/" + action.source.thread?.id;
 			const threadKey = "thread:" + target;
 			const versionKey = "version:" + target + "/" + action.source.thread?.messages?.map((message) => message.id).join("/");
@@ -95,11 +94,13 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 	server.requestTimeout = 190_000; server.headersTimeout = 10_000; server.timeout = 190_000;
 	let timer: ReturnType<typeof setInterval> | undefined;
 	let closing: Promise<void> | undefined;
+	let markClosed: () => void;
+	const closedPromise = new Promise<void>(resolve => { markClosed = resolve; });
 	function close(): Promise<void> {
 		if (closing) return closing;
 		closed = true; controller.abort(); if (timer) clearInterval(timer);
 		closing = new Promise((resolve) => {
-			server.close(() => { fs.rmSync(directory, { recursive: true, force: true }); resolve(); });
+			server.close(() => { fs.rmSync(directory, { recursive: true, force: true }); markClosed(); resolve(); });
 			server.closeAllConnections();
 		});
 		return closing;
@@ -110,6 +111,6 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 		origin = "http://127.0.0.1:" + address.port;
 		timer = setInterval(() => { if ((!active && Date.now() - lastInteraction >= idleMs) || Date.now() - started >= lifetimeMs) void close(); }, Math.min(30_000, idleMs));
 		timer.unref(); server.unref();
-		return { url: origin + "/?key=" + token, fileUrl: pathToFileURL(file).href, directory, close };
+		return { url: origin + "/?key=" + token, fileUrl: pathToFileURL(file).href, directory, closed: closedPromise, close };
 	} catch (error) { fs.rmSync(directory, { recursive: true, force: true }); throw error; }
 }

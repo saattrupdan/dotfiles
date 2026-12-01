@@ -52,7 +52,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 					if (messages.some((m) => m.labelIds?.some((l) => ["TRASH", "SPAM"].includes(l)))) continue;
 					const latest = messages.filter((m) => !m.labelIds?.includes("DRAFT")).at(-1);
 					if (!latest) continue;
-					add({ kind: "email", title: header(latest, "Subject") || "(no subject)", starred, account, thread,
+					add({ kind: "email", key: "email:" + account + "/" + id + "/" + latest.id, since: latest.internalDate ? new Date(Number(latest.internalDate)).toISOString() : undefined, title: header(latest, "Subject") || "(no subject)", starred, account, thread,
 						when: latest.internalDate ? new Date(Number(latest.internalDate)).toISOString() : undefined,
 						url: "https://mail.google.com/mail/u/?authuser=" + encodeURIComponent(account) + "#all/" + encodeURIComponent(id),
 						text: messages.slice(-3).map((m) => ["From: " + header(m, "From"), "Date: " + header(m, "Date"), "Labels: " + (m.labelIds ?? []).join(","), messageText(m).slice(0, 1200)].join("\n")).join("\n---\n") });
@@ -82,7 +82,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 				if (!when || event.status === "cancelled" || event.attendees?.some((a) => a.self && a.responseStatus === "declined")) continue;
 				const key = (event.iCalUID ?? event.id) + "/" + when;
 				if (seen.has(key)) continue; seen.add(key);
-				add({ kind: "calendar", title: event.summary ?? "Private event", text: [cal.summary, event.location, event.description].filter(Boolean).join("\n").slice(0, 1600), when, end: event.end?.dateTime ?? event.end?.date, url: event.htmlLink });
+				add({ kind: "calendar", key: "calendar:" + key, since: event.created, title: event.summary ?? "Private event", text: [cal.summary, event.location, event.description].filter(Boolean).join("\n").slice(0, 1600), when, end: event.end?.dateTime ?? event.end?.date, url: event.htmlLink });
 			}
 		}
 		bundle.coverage.push("Calendar: today and the next 7 days across readable calendars; cancelled and declined events excluded.");
@@ -113,7 +113,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 			if (data.hasMore && !data.nextCursor) bundle.coverage.push("Todoist: more tasks exist but no pagination cursor was returned.");
 			return { items: data.tasks, next: data.nextCursor };
 		}, "Todoist", 300);
-		for (const task of tasks) if (!task.checked && !task.isDeleted && !task.isUncompletable) add({ kind: "todoist", title: task.content, text: [task.description, "Priority: " + task.priority, task.deadlineDate ? "Deadline: " + task.deadlineDate : ""].filter(Boolean).join("\n").slice(0, 1600), when: task.dueDate ?? task.deadlineDate, url: "https://app.todoist.com/app/task/" + encodeURIComponent(task.id) });
+		for (const task of tasks) if (!task.checked && !task.isDeleted && !task.isUncompletable) add({ kind: "todoist", key: "todoist:" + task.id, title: task.content, text: [task.description, "Priority: " + task.priority, task.deadlineDate ? "Deadline: " + task.deadlineDate : ""].filter(Boolean).join("\n").slice(0, 1600), when: task.dueDate ?? task.deadlineDate, url: "https://app.todoist.com/app/task/" + encodeURIComponent(task.id) });
 		bundle.coverage.push("Todoist: overdue and next 7 days, assigned to you or unassigned. Unscheduled backlog and other people's tasks excluded.");
 	}
 	await Promise.all([email(), calendar(), todoist()]);

@@ -5,7 +5,7 @@ export type GoogleMethod = "gmail.users.getProfile" | "gmail.users.threads.list"
 export interface Message { id: string; threadId?: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: { headers?: { name: string; value: string }[]; mimeType?: string; body?: { data?: string }; parts?: Message["payload"][] } }
 export interface Thread { id: string; messages?: Message[] }
 export interface Calendar { id: string; summary?: string; accessRole?: string }
-export interface CalendarEvent { id: string; iCalUID?: string; summary?: string; description?: string; location?: string; htmlLink?: string; status?: string; start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string }; attendees?: { self?: boolean; responseStatus?: string }[] }
+export interface CalendarEvent { id: string; created?: string; iCalUID?: string; summary?: string; description?: string; location?: string; htmlLink?: string; status?: string; start?: { date?: string; dateTime?: string }; end?: { date?: string; dateTime?: string }; attendees?: { self?: boolean; responseStatus?: string }[] }
 export type Google = <T>(method: GoogleMethod, params: Record<string, unknown>, body?: unknown, signal?: AbortSignal) => Promise<T>;
 
 /** Bounded process execution, no shell; input is piped rather than interpolated. */
