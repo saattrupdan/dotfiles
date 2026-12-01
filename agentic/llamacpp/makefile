@@ -10,7 +10,11 @@ LLAMA_SERVER ?= ./.cache/llama.cpp-mimir/build/bin/llama-server
 MLX_DIR := $(abspath $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../mlx)
 MLX_PYTHON := $(HOME)/local-models/.cache/inkling-mlx-env/bin/python
 
-.PHONY: llamacpp mlx mlx-setup whisper whisper-setup whisper-tiny
+KOKORO_DIR := $(abspath $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../kokoro)
+KOKORO_ENV := $(HOME)/local-models/.cache/kokoro-env
+KOKORO_PYTHON := $(KOKORO_ENV)/bin/python
+
+.PHONY: llamacpp mlx mlx-setup whisper whisper-setup whisper-tiny kokoro kokoro-setup
 
 llamacpp: mlx-setup
 	@node "$(MLX_DIR)/gateway.mjs" --python "$(MLX_PYTHON)" -- $(LLAMA_SERVER) \
@@ -28,6 +32,14 @@ llamacpp: mlx-setup
 		--webui-mcp-proxy \
 		--gpu-layers 99 \
 		--reasoning-preserve
+
+kokoro: kokoro-setup
+	@"$(KOKORO_PYTHON)" "$(KOKORO_DIR)/server.py" --models-dir "$(CURDIR)" --port 8082
+
+kokoro-setup:
+	@test -x "$(KOKORO_PYTHON)" || uv venv --python 3.12 "$(KOKORO_ENV)"
+	@uv pip sync --python "$(KOKORO_PYTHON)" "$(KOKORO_DIR)/requirements.lock"
+	@"$(KOKORO_PYTHON)" "$(KOKORO_DIR)/server.py" --download --models-dir "$(CURDIR)"
 
 # Standalone lightweight endpoint; the GPU worker starts only for inference.
 mlx: mlx-setup

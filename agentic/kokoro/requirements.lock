@@ -1,0 +1,73 @@
+annotated-doc==0.0.7
+    # via fastapi
+annotated-types==0.8.0
+    # via pydantic
+anyio==4.16.0
+    # via
+    #   fastapi
+    #   starlette
+attrs==26.1.0
+    # via phonemizer
+cffi==2.1.1
+    # via soundfile
+click==8.5.1
+    # via uvicorn
+cloudpickle==3.1.3
+    # via joblib
+dlinfo==2.0.0
+    # via phonemizer
+espeakng-loader==0.2.4
+    # via kokoro-onnx
+fastapi==0.165.0
+    # via -r agentic/kokoro/requirements.in
+flatbuffers==25.12.19
+    # via onnxruntime
+h11==0.16.0
+    # via uvicorn
+idna==3.20
+    # via anyio
+joblib==1.6.0
+    # via phonemizer
+kokoro-onnx==0.6.1
+    # via -r agentic/kokoro/requirements.in
+numpy==2.5.5
+    # via
+    #   kokoro-onnx
+    #   onnxruntime
+    #   soundfile
+onnxruntime==1.32.0
+    # via kokoro-onnx
+opentelemetry-api==1.45.2
+    # via fastapi
+packaging==26.4
+    # via onnxruntime
+phonemizer==3.6.0
+    # via kokoro-onnx
+protobuf==7.36.2
+    # via onnxruntime
+pycparser==3.12
+    # via cffi
+pydantic==2.14.4
+    # via fastapi
+pydantic-core==2.50.5
+    # via pydantic
+soundfile==0.13.1
+    # via -r agentic/kokoro/requirements.in
+starlette==1.10.0
+    # via fastapi
+typing-extensions==4.16.0
+    # via
+    #   anyio
+    #   fastapi
+    #   opentelemetry-api
+    #   phonemizer
+    #   pydantic
+    #   pydantic-core
+    #   starlette
+    #   typing-inspection
+typing-inspection==0.4.5
+    # via
+    #   fastapi
+    #   pydantic
+uvicorn==0.55.0
+    # via -r agentic/kokoro/requirements.in
