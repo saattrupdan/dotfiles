@@ -26,12 +26,12 @@ const labels: Record<string, [string, string]> = {
 };
 export const branchRenderers: Record<string, DisplayRenderers> = Object.fromEntries(
 	Object.entries(labels).map(([name, [summary, progress]]) => {
-		const compact = name !== "isolated_new_branch";
-		const description = name === "clean_up_isolated_branch" ? "Clean up worktree" : "Discard worktree";
+		const description = name === "isolated_new_branch" ? "Switching to new isolated branch"
+			: name === "discard_isolated_branch" ? "Discarding existing branch" : "Clean up worktree";
 		const renderers: DisplayRenderers = {
-			...(compact ? { renderShell: "self" as const } : {}),
+			renderShell: "self",
 			renderCall(args, theme, context) {
-				if (compact && !context?.expanded)
+				if (!context?.expanded)
 					return codemodeRenderers.renderCall!({ description }, theme, {
 						...context, isPartial: context?.isPartial ?? true,
 					});
@@ -43,11 +43,8 @@ export const branchRenderers: Record<string, DisplayRenderers> = Object.fromEntr
 				);
 			},
 			renderResult(result, options, theme, context) {
-				if (compact) {
-					if (!options.expanded) return new Container();
-					return renderBranchResult(result, { ...options, isPartial: false }, theme, context.isError, summary!, progress!);
-				}
-				return renderBranchResult(result, options, theme, context.isError, summary!, progress!);
+				if (!options.expanded) return new Container();
+				return renderBranchResult(result, { ...options, isPartial: false }, theme, context.isError, summary!, progress!);
 			},
 		};
 		return [name, renderers];

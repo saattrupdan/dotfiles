@@ -130,7 +130,13 @@ test("phone replays shared laptop renderers, not the first line of raw tool outp
     "isolated_new_branch",
     { name: "feature/chat" },
     result("RAW_BRANCH_PATH"),
-    "isolated_new_branch feature/chat\n✓ switched to new branch",
+    "✓ Switching to new isolated branch",
+  ]);
+  fixtures.push([
+    "discard_isolated_branch",
+    {},
+    result("RAW_BRANCH_PATH"),
+    "✓ Discarding existing branch",
   ]);
   for (const [name, args, output, expected] of fixtures)
     assert.equal(

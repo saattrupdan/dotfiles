@@ -294,12 +294,32 @@ test("registers an opt-in branch tool without isolating ordinary sessions", asyn
 		const render = tools.get("isolated_new_branch")!.renderResult!;
 		const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 		const output = result as { content: Array<{ type: "text"; text: string }> };
-		assert.equal(tools.get("isolated_new_branch")!.renderCall!({ name: "feat/from-tool" }, theme).render(100).join("").trimEnd(), "isolated_new_branch feat/from-tool");
-		assert.equal(render(output, { expanded: false, isPartial: true }, theme, { isError: false }).render(100).join("").trimEnd(), "⋯ creating branch");
-		assert.equal(render(output, { expanded: false, isPartial: false }, theme, { isError: false }).render(100).join("").trimEnd(), "✓ switched to new branch");
+		initTheme("dark");
+		const row = new ToolExecutionComponent("isolated_new_branch", "branch-display", { name: "feat/from-tool" },
+			{ showImages: false, outputPad: 0 }, tools.get("isolated_new_branch") as never, { requestRender() {} } as never, root);
+		const visible = () => row.render(80).map((line) => stripVTControlCharacters(line).trimEnd()).filter(Boolean);
+		assert.deepEqual(visible(), ["⋯ Switching to new isolated branch"]);
+		row.markExecutionStarted();
+		assert.deepEqual(visible(), ["⋯ Switching to new isolated branch"]);
+		for (const isError of [false, true]) {
+			row.updateResult({ ...output, isError });
+			const expected = (isError ? "✗" : "✓") + " Switching to new isolated branch";
+			assert.deepEqual(visible(), [expected]);
+			assert.equal(toolPresentation("isolated_new_branch", { name: "feat/from-tool" }, { ...output, isError }, "replayed", root), expected);
+			assert.equal(row.render(20).filter((line) => stripVTControlCharacters(line).trim()).length, 1);
+			row.setExpanded(true);
+			assert.match(visible().join("\n"), /isolated_new_branch feat\/from-tool/);
+			assert.match(visible().join("\n"), /Created feat\/from-tool at/);
+			row.setExpanded(false);
+			assert.deepEqual(visible(), [expected]);
+		}
+		assert.equal(toolPresentation("isolated_new_branch", { name: "feat/from-tool" }, undefined, "pending", root), "⋯ Switching to new isolated branch");
+		assert.equal(toolPresentation("isolated_new_branch", { name: "feat/from-tool" }, output, "done", root), "✓ Switching to new isolated branch");
+		assert.deepEqual(render(output, { expanded: false, isPartial: true }, theme, { isError: false }).render(100), []);
+		assert.deepEqual(render(output, { expanded: false, isPartial: false }, theme, { isError: false }).render(100), []);
 		assert.match(render(output, { expanded: true, isPartial: false }, theme, { isError: false }).render(200).join(""), /Created feat\/from-tool at/);
 		const failed = { content: [{ type: "text" as const, text: "Cannot create branch: checkout is dirty" }] };
-		assert.match(render(failed, { expanded: false, isPartial: false }, theme, { isError: true }).render(100).join(""), /checkout is dirty/);
+		assert.match(render(failed, { expanded: true, isPartial: false }, theme, { isError: true }).render(100).join(""), /checkout is dirty/);
 		assert.equal(command(root, ["branch", "--show-current"]), "main");
 		assert.equal(command(root, ["branch", "--list", "feat/from-tool"]), "+ feat/from-tool");
 	} finally {
@@ -561,7 +581,7 @@ test("cleanup tool is discoverable in the exempt dotfiles checkout", async () =>
 	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 	initTheme("dark");
 	for (const tool of tools) {
-		const description = tool.name === "clean_up_isolated_branch" ? "Clean up worktree" : "Discard worktree";
+		const description = tool.name === "clean_up_isolated_branch" ? "Clean up worktree" : "Discarding existing branch";
 		const row = new ToolExecutionComponent(tool.name, "cleanup-display", {},
 			{ showImages: false, outputPad: 0 }, tool as never, { requestRender() {} } as never, cwd);
 		const visible = () => row.render(80).map((line) => stripVTControlCharacters(line).trimEnd()).filter(Boolean);
@@ -1504,8 +1524,8 @@ test("managed feature sessions expose cleanup but do not auto-release on quit", 
 	const branchTool = tools.get("isolated_new_branch")!;
 	const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text };
 	const savedResult = { content: [{ type: "text" as const, text: `Created feat/keep at ${plan.childCwd}. Continuing this session there now.` }] };
-	assert.equal(branchTool.renderCall!({ name: "feat/keep" }, theme).render(100).join("").trimEnd(), "isolated_new_branch feat/keep");
-	assert.equal(branchTool.renderResult!(savedResult, { expanded: false, isPartial: false }, theme, { isError: false }).render(100).join("").trimEnd(), "✓ switched to new branch");
+	assert.equal(toolPresentation("isolated_new_branch", { name: "feat/keep" }, savedResult, "saved", plan.childCwd), "✓ Switching to new isolated branch");
+	assert.deepEqual(branchTool.renderResult!(savedResult, { expanded: false, isPartial: false }, theme, { isError: false }).render(100), []);
 	assert.match(branchTool.renderResult!(savedResult, { expanded: true, isPartial: false }, theme, { isError: false }).render(200).join(""), /Created feat\/keep at/);
 	await assert.rejects(branchTool.execute("call", { name: "feat/nested" }), /already active/);
 	const sessionFile = path.join(agentDir, "current.jsonl");
