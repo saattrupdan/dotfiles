@@ -593,7 +593,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 		name: "read",
 		label: "read",
 		description:
-			"Read a file, document, web page, or list a directory. The `path` may be a local path or an http(s) URL.\n" +
+			"Read local files, documents, and web pages; view/open local images; or list directories. Supports image inspection for JPEG, PNG, GIF, WebP, and HEIC/HEIF. The `path` may be a local path or an http(s) URL.\n" +
 			"  • Path is a directory → truncated listing of entries (dirs first, then files).\n" +
 			"  • Image (JPEG, PNG, GIF, WebP, HEIC/HEIF) → returned as image content; HEIC/HEIF is converted to an orientation-corrected JPEG.\n" +
 			"  • Document (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP) or URL → converted to Markdown via docling, then rendered exactly like any Markdown file (outline for large ones; read a section with symbol=\"<heading>\"). Conversions are cached, so re-reading the same document/URL is cheap.\n" +
