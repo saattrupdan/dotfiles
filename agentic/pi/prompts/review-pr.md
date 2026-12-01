@@ -2,8 +2,11 @@
 description: Review a PR without submitting the review
 argument-hint: "<pr-number>"
 ---
-Please review PR #$1. Add line-level comments to the PR, but don't submit the review
-yet. Write a summary of what the PR is trying to do to me here in the chat.
+Please review PR #$1. Add line-level comments only for actionable errors, mistakes,
+or concrete warnings about risks in the changes. Don't post general notes, praise,
+style nits, or optional suggestions as GitHub comments; keep those here in chat.
+If there are no actionable findings, don't add any GitHub comments. Don't submit
+the review yet. Write a summary of what the PR is trying to do to me here in the chat.
 
 If the PR implements anything visual, like updating the frontend or updating an
 application, then you should start up a test application for me to test. Remember to
