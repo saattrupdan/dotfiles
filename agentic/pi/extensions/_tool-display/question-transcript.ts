@@ -1,6 +1,6 @@
 /** Render answered questions with the same native message styles as the conversation. */
 import { AssistantMessageComponent, UserMessageComponent } from "@earendil-works/pi-coding-agent";
-import { Container, type Component } from "@earendil-works/pi-tui";
+import { Container, Spacer, type Component } from "@earendil-works/pi-tui";
 
 let messages = { AssistantMessageComponent, UserMessageComponent };
 
@@ -27,6 +27,7 @@ export function questionTranscript(questions: QuestionAnswer[], outputPad: numbe
 		transcript.addChild(new messages.AssistantMessageComponent({
 			role: "assistant", content: [{ type: "text", text: question }],
 		} as ConstructorParameters<typeof AssistantMessageComponent>[0], true, undefined, "", outputPad));
+		transcript.addChild(new Spacer(1));
 		transcript.addChild(new messages.UserMessageComponent(answer, undefined, outputPad));
 	}
 	return {

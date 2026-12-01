@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { AssistantMessageComponent, UserMessageComponent, ExtensionRunner, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
-import { Container, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
+import { Container, Spacer, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { installCompactToolSpacing } from "./layout.ts";
 import { Value } from "typebox/value";
 import { Type } from "typebox";
@@ -291,6 +291,7 @@ for (const answer of ["Keep", "Keep, Replace", "My own answer\non two lines"]) {
 			const expected = new Container();
 			expected.addChild(completeRow("Before"));
 			expected.addChild(new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: question }] } as never, true, undefined, "", 2));
+			expected.addChild(new Spacer(1));
 			expected.addChild(new UserMessageComponent(answer, undefined, 2));
 			expected.addChild(completeRow("After"));
 			assert.deepEqual(withoutZones(chat.render(width)), withoutZones(expected.render(width)));
