@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Container, type Component } from "@earendil-works/pi-tui";
+import { isCompactionRow, patchCompactCompaction } from "./compaction.ts";
 
 const PATCHED = Symbol.for("pi.compactToolSpacing");
 
@@ -22,7 +23,8 @@ export function installCompactToolSpacing(chat: Container, isTool: (child: Compo
 		const restore: Array<() => void> = [];
 		try {
 			for (const child of this.children) {
-				const tool = isTool(child);
+				const compact = (row: Component) => isTool(row) || isCompactionRow(row);
+				const tool = compact(child);
 				if (tool && child.handleMouse && !mousePatched.has(child)) {
 					const mouse = child.handleMouse;
 					child.handleMouse = function (event) {
@@ -38,7 +40,7 @@ export function installCompactToolSpacing(chat: Container, isTool: (child: Compo
 					// Native image attachments bypass renderResult; keep them behind expansion too.
 					const details = child as unknown as { toolName?: string; expanded?: boolean };
 					if (tool && details.toolName === "codemode" && !details.expanded) lines = lines.slice(0, 2);
-					const offset = tool && previous !== undefined && isTool(previous) && lines[0] === "" ? 1 : 0;
+					const offset = tool && previous !== undefined && compact(previous) && lines[0] === "" ? 1 : 0;
 					offsets.set(child, offset);
 					if (offset) lines = lines.slice(offset);
 					if (lines.length) previous = child;
@@ -62,6 +64,7 @@ export async function installCompactCodemodeLayout(): Promise<void> {
 	const bundle = path.join(root, "dist/bundle/index.js");
 	const runtime = await import(pathToFileURL(existsSync(bundle) ? bundle : path.join(root, "dist/index.js")).href);
 	type Mode = { chatContainer: Container; renderSessionEntries(...args: unknown[]): unknown; [PATCHED]?: boolean };
+	patchCompactCompaction(runtime);
 	const proto = runtime.InteractiveMode.prototype as Mode;
 	if (proto[PATCHED]) return;
 	const original = proto.renderSessionEntries;

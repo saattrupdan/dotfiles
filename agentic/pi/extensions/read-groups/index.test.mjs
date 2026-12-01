@@ -52,7 +52,7 @@ function harness({ attach = true } = {}) {
 		programStatus: { handleEvent() {} },
 		maybeShowInstallChangeWarning() {},
 	};
-	for (const name of ["addMessageToChat", "renderSessionEntries", "renderSessionItems", "setToolsExpanded", "handleEvent"])
+	for (const name of ["addMessageToChat", "renderSessionEntries", "renderSessionItems", "setToolsExpanded", "handleEvent", "createExtensionUIContext"])
 		mode[name] = native.InteractiveMode.prototype[name];
 	const context = native.InteractiveMode.prototype.createExtensionUIContext.call(mode);
 	if (attach) mode.renderSessionItems([]);
@@ -329,4 +329,104 @@ test("compact codemode rows compose with read grouping in history, live updates 
 	h.mode.setToolsExpanded(true);
 	h.mode.setToolsExpanded(false);
 	assert.deepEqual(plain(h.chat.render(80)).split("\n").map((line) => line.trimEnd()), expected);
+});
+
+const compactedEntry = {
+	type: "compaction", id: "compacted", parentId: null, timestamp: new Date(0).toISOString(),
+	summary: "Retained session facts", tokensBefore: 207466, firstKeptEntryId: "kept",
+};
+
+function compactionHarness(options) {
+	const h = harness(options);
+	h.mode.defaultEditor = { onEscape() {} };
+	h.mode.editor = h.mode.defaultEditor;
+	h.mode.session = { thinkingLevel: "off", abortCompaction() {} };
+	h.mode.showStatusIndicator = (indicator) => indicator.dispose();
+	h.mode.clearStatusIndicator = () => {};
+	h.mode.flushCompactionQueue = async () => {};
+	for (const name of ["showError", "showStatus"]) h.mode[name] = native.InteractiveMode.prototype[name];
+	h.mode.sessionManager.buildContextEntries = () => [compactedEntry];
+	return h;
+}
+
+const transcript = (h, width = 80) => h.chat.render(width).map((line) => stripVTControlCharacters(line).trimEnd());
+
+for (const attach of [false, true]) {
+	test("compaction history is muted and compact with native expansion; grouping=" + attach, () => {
+		const h = harness({ attach });
+		const entry = { type: "message", id: "before", timestamp: compactedEntry.timestamp, message: {
+			role: "assistant", content: [{ type: "text", text: "Before" }], stopReason: "stop",
+		} };
+		h.mode.renderSessionEntries([entry, compactedEntry]);
+		assistant(h, [{ type: "text", text: "After" }]);
+		assert.deepEqual(transcript(h), ["", " Before", "", " ✓ Session compacted", "", " After"]);
+		assert.ok(h.chat.render(80).join("\n").includes(h.context.theme.fg("muted", "✓ Session compacted")));
+		const row = h.chat.children.find((child) => child instanceof native.CompactionSummaryMessageComponent);
+		assert.ok(row);
+		click(h, 3, 80);
+		assert.match(plain(h.chat.render(80)), /Retained session facts/);
+		h.mode.setToolsExpanded(true);
+		h.mode.setToolsExpanded(false);
+		assert.deepEqual(transcript(h), ["", " Before", "", " ✓ Session compacted", "", " After"]);
+		row.invalidate();
+		assert.deepEqual(transcript(h), ["", " Before", "", " ✓ Session compacted", "", " After"]);
+	});
+}
+
+test("compaction shares separators with codemode rows in both directions", () => {
+	const h = harness();
+	h.mode.getRegisteredToolDefinition = () => collapseCodemodeRenderers();
+	const call = (id) => ({ role: "assistant", content: [{ type: "toolCall", id, name: "codemode", arguments: { description: "Check files", code: "text(42)" } }], stopReason: "toolUse" });
+	const result = (id) => ({ role: "toolResult", toolCallId: id, toolName: "codemode", content: [], isError: false });
+	h.mode.renderSessionItems([call("before"), result("before")]);
+	h.mode.renderSessionEntries([compactedEntry]);
+	h.mode.renderSessionItems([call("after"), result("after")]);
+	assert.deepEqual(transcript(h), ["", " ✓ Check files", " ✓ Session compacted", " ✓ Check files"]);
+	click(h, 2, 40);
+	assert.match(plain(h.chat.render(40)), /Retained session facts/);
+	h.mode.setToolsExpanded(true);
+	h.mode.setToolsExpanded(false);
+	assert.deepEqual(transcript(h), ["", " ✓ Check files", " ✓ Session compacted", " ✓ Check files"]);
+});
+
+for (const reason of ["manual", "threshold", "overflow"]) {
+	test(reason + " compaction updates from pending to success without duplicate rows", async () => {
+		const h = compactionHarness();
+		assistant(h, [{ type: "text", text: "Before" }]);
+		await h.mode.handleEvent({ type: "compaction_start", reason });
+		assert.deepEqual(transcript(h), ["", " Before", "", " ⋯ Compacting session"]);
+		await h.mode.handleEvent({ type: "compaction_end", reason, result: compactedEntry, aborted: false, willRetry: false });
+		assert.deepEqual(transcript(h), ["", " ✓ Session compacted"]);
+		h.chat.clear();
+		h.mode.renderSessionEntries([compactedEntry]);
+		assert.deepEqual(transcript(h), ["", " ✓ Session compacted"]);
+	});
+
+	for (const aborted of [false, true]) {
+		test(reason + " compaction failure/cancellation replaces pending and preserves diagnostics; aborted=" + aborted, async () => {
+			const h = compactionHarness();
+			assistant(h, [{ type: "text", text: "Before" }]);
+			await h.mode.handleEvent({ type: "compaction_start", reason });
+			await h.mode.handleEvent({ type: "compaction_end", reason, result: undefined, aborted, errorMessage: aborted ? undefined : "Summary provider unavailable", willRetry: false });
+			assert.deepEqual(transcript(h), ["", " Before", "", " ✗ Session compaction failed"]);
+			assert.ok(h.chat.render(80).join("\n").includes(h.context.theme.fg("muted", "✗ Session compaction failed")));
+			click(h, 3);
+			assert.match(plain(h.chat.render(80)), aborted ? /cancelled/ : /Summary provider unavailable/);
+			click(h, 3);
+			assert.deepEqual(transcript(h), ["", " Before", "", " ✗ Session compaction failed"]);
+		});
+	}
+}
+
+test("cancelled compaction diagnostics survive later statuses and invalidation", async () => {
+	const h = compactionHarness();
+	await h.mode.handleEvent({ type: "compaction_start", reason: "threshold" });
+	await h.mode.handleEvent({ type: "compaction_end", reason: "threshold", result: undefined, aborted: true, willRetry: false });
+	h.mode.showStatus("Unrelated later notification");
+	click(h, 1);
+	assert.match(plain(h.chat.render(80)), /Compaction cancelled/);
+	h.chat.invalidate();
+	const rendered = plain(h.chat.render(80));
+	assert.match(rendered, /Compaction cancelled/);
+	assert.equal(rendered.match(/Unrelated later notification/g)?.length, 1);
 });
