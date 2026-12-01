@@ -11,10 +11,11 @@ type Nested = Pick<ExtensionToolContext, "executeTool">;
 export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSignal, now = new Date()): Promise<Bundle> {
 	const bundle: Bundle = { runId: randomUUID(), created: now.toISOString(), date: localDate(now), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, sources: [], coverage: [] };
 	const add = (source: Omit<Source, "ref">) => bundle.sources.push({ ...source, ref: "s" + (bundle.sources.length + 1) });
-	async function pages<T>(load: (token?: string) => Promise<{ items: T[]; next?: string }>, label: string, limit = 100): Promise<T[]> {
+	async function pages<T>(load: (token?: string) => Promise<{ items: T[]; next?: string }>, label: string, limit = Infinity): Promise<T[]> {
 		const items: T[] = []; let token: string | undefined;
+		const tokens = new Set<string>();
 		try {
-			for (let page = 0; page < 10; page++) {
+			while (true) {
 				signal?.throwIfAborted();
 				const result = await load(token);
 				const room = limit - items.length;
@@ -23,8 +24,9 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 					if (token || result.items.length > room) bundle.coverage.push(label + ": collection limit reached; some items were not checked.");
 					return items;
 				}
+				if (tokens.has(token)) throw new Error("Repeated pagination token");
+				tokens.add(token);
 			}
-			if (token) bundle.coverage.push(label + ": page limit reached; some items were not checked.");
 		} catch { bundle.coverage.push(label + ": unavailable or incomplete; check connection, authentication and permissions."); }
 		return items;
 	}
@@ -37,7 +39,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 			const threads = await pages(async (pageToken) => {
 				const result = await gws<{ threads?: { id: string }[]; nextPageToken?: string }>("gmail.users.threads.list", { userId: account, q, maxResults: 50, ...(pageToken ? { pageToken } : {}) }, undefined, signal);
 				return { items: result.threads ?? [], next: result.nextPageToken };
-			}, label, 60);
+			}, label);
 			for (const thread of threads) found.set(thread.id, found.get(thread.id) === true || q.startsWith("is:starred"));
 		}
 		const entries = [...found]; let next = 0;
@@ -57,7 +59,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 				} catch { bundle.coverage.push("Gmail: a thread could not be read; email coverage is incomplete."); }
 			}
 		}));
-		bundle.coverage.push("Gmail: recent 7 days plus starred threads of any age; up to 60 threads per search, last 3 messages and 1,200 characters per message. Older unstarred mail and omitted message content were not checked.");
+		bundle.coverage.push("Gmail: all threads from the recent 7 days plus starred threads of any age; last 3 messages and 1,200 characters per message. Older unstarred mail and omitted message content were not checked.");
 	}
 	async function calendar() {
 		const calendars = await pages(async (pageToken) => {

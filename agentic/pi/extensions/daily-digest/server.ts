@@ -8,7 +8,7 @@ import { Value } from "typebox/value";
 import { DigestSchema, localDate, validateDigest, type Bundle, type Digest, type Source } from "./digest.ts";
 import { renderPage } from "./page.ts";
 import { UncertainDraftError, type DraftResult } from "./draft.ts";
-import { runProcess } from "./google.ts";
+import { speakBriefing } from "./speech.ts";
 
 type ActionResult = DraftResult | { error: string };
 export type DraftLedger = Map<string, Promise<ActionResult>>;
@@ -35,10 +35,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 	let lastInteraction = Date.now(); const started = Date.now();
 	const idleMs = options.idleMs ?? 60 * 60_000, lifetimeMs = options.lifetimeMs ?? 4 * 60 * 60_000;
 	const now = options.now ?? (() => new Date());
-	const speak = options.speak ?? (async (text: string, signal: AbortSignal) => {
-		if (process.platform !== "darwin") throw new Error("Speech requires macOS");
-		await runProcess("/usr/bin/say", [], { input: text, signal, timeout: 120_000, maxOutput: 1_000 });
-	});
+	const speak = options.speak ?? speakBriefing;
 	let speaking: Promise<{ spoken: boolean; error?: string }> | undefined;
 	const server = createServer(async (req, res) => {
 		res.setHeader("Cache-Control", "no-store"); res.setHeader("Referrer-Policy", "no-referrer");
@@ -67,7 +64,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 					const speechSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.speechTimeoutMs ?? 120_000)]);
 					speaking = Promise.resolve().then(() => speak(digest.summary, speechSignal))
 						.then(() => ({ spoken: true }))
-						.catch(() => ({ spoken: false, error: "Could not read the briefing aloud. Check macOS speech output and try again." }))
+						.catch(() => ({ spoken: false, error: "Could not read the briefing aloud. Start Kokoro with make kokoro in ~/local-models and check audio output, then try again." }))
 						.finally(() => { speaking = undefined; lastInteraction = Date.now(); });
 				}
 				respond(200, await speaking); return;

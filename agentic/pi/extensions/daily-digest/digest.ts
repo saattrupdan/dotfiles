@@ -15,7 +15,7 @@ const Item = Type.Object({
 	draftRef: Type.Optional(Type.String({ description: "Known email ref only, if replying is a useful concrete next step." })),
 });
 export const DigestSchema = Type.Object({
-	summary: Type.String({ maxLength: 600 }),
+	summary: Type.String({ maxLength: 600, description: "Conversational spoken brief, roughly 40–60 words. Lead with the top priority and first action, then at most two secondary priorities. Explain what matters and what can wait; omit the remaining details. Connected sentences, not a read-out of the dashboard." }),
 	attention: Type.Array(Item, { maxItems: 12 }),
 	preparation: Type.Array(Item, { maxItems: 15 }),
 	extras: Type.Array(Item, { maxItems: 80 }),

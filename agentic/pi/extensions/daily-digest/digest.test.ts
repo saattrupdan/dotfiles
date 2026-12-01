@@ -242,15 +242,17 @@ test("Todoist annotated-text fallback and pagination limits are visible rather t
 			return { threads: Array.from({ length: 50 }, (_, n) => ({ id: (params.pageToken ? "page2-" : "page1-") + n })), nextPageToken: params.pageToken ? undefined : "next" } as T;
 		}
 		if (method === "gmail.users.threads.get") return thread(String(params.id)) as T;
-		if (method === "calendar.calendarList.list") return { items: [] } as T;
+		if (method === "calendar.calendarList.list") return { items: Array.from({ length: 101 }, (_, n) => ({ id: "calendar-" + n })) } as T;
+		if (method === "calendar.events.list") return { items: [] } as T;
 		throw new Error("Unsupported method");
 	};
 	const ctx = { async executeTool(name: string) {
 		return { isError: false, result: { content: [{ type: "text", text: "[toolCallId: collect/1]\n" }, { type: "text", text: name === TODOIST ? JSON.stringify({ tasks: [{ id: "t", content: "Book train", dueDate: "2026-11-30" }] }) : "No relevant memories." }] } };
 	} } as unknown as ExtensionToolContext;
 	const data = await collectSources(gws, ctx, undefined, now);
-	assert.equal(data.sources.filter(s => s.kind === "email").length, 60);
-	assert.ok(data.coverage.some(s => s.includes("Recent Gmail") && s.includes("limit reached")));
+	assert.equal(data.sources.filter(s => s.kind === "email").length, 100);
+	assert.ok(!data.coverage.some(s => s.includes("Gmail") && s.includes("limit reached")));
+	assert.ok(data.coverage.some(s => s.includes("Calendar list") && s.includes("limit reached")));
 	assert.equal(data.sources.find(s => s.kind === "todoist")?.title, "Book train");
 });
 
@@ -313,7 +315,7 @@ test("collection retries and long source pages survive real codemode without tru
 	const pages = [first];
 	while (pages.at(-1)!.nextCursor !== null) pages.push(await read(pages.at(-1)!.nextCursor!));
 	assert.ok(pages.length > 1);
-	assert.equal(new Set(pages.flatMap(page => page.sources.map(item => item.ref))).size, 121);
+	assert.equal(new Set(pages.flatMap(page => page.sources.map(item => item.ref))).size, 201);
 	const remembered = pages.flatMap(page => page.sources).filter(item => item.kind === "memory").sort((a, b) => a.part - b.part).map(item => item.text).join("");
 	assert.equal(remembered, memory);
 });
@@ -341,4 +343,26 @@ test("speech timeout reports failure and server shutdown cancels ongoing speech"
 	const request = fetch(active.origin + "/speak", { method: "POST", headers: active.headers }).catch(() => undefined);
 	await secondReady; await active.close(); await request;
 	assert.equal(aborted, true);
+});
+
+test("Gmail collection follows every recent and starred page without a thread or page cutoff", async () => {
+	const recent = Array.from({ length: 615 }, (_, index) => "recent-" + index);
+	const starred = Array.from({ length: 620 }, (_, index) => "starred-" + index);
+	const gws: Google = async <T>(method: string, params: Record<string, unknown>): Promise<T> => {
+		if (method === "gmail.users.getProfile") return { emailAddress: "dan@example.com" } as T;
+		if (method === "calendar.calendarList.list") return { items: [] } as T;
+		if (method === "gmail.users.threads.list") {
+			const ids = String(params.q).startsWith("is:starred") ? starred : recent;
+			const offset = Number(params.pageToken ?? 0), end = offset + 50;
+			return { threads: ids.slice(offset, end).map(id => ({ id })), ...(end < ids.length ? { nextPageToken: String(end) } : {}) } as T;
+		}
+		if (method === "gmail.users.threads.get") return thread(String(params.id)) as T;
+		throw new Error("Unexpected Google operation");
+	};
+	const ctx = { async executeTool(name: string) {
+		return { result: { content: [{ type: "text", text: name === TODOIST ? JSON.stringify({ tasks: [] }) : "" }] }, isError: false };
+	} } as unknown as ExtensionToolContext;
+	const data = await collectSources(gws, ctx, undefined, now);
+	assert.deepEqual(new Set(data.sources.filter(item => item.kind === "email").map(item => item.thread!.id)), new Set([...recent, ...starred]));
+	assert.ok(!data.coverage.some(line => /Gmail.*(?:incomplete|limit reached|up to 60)/i.test(line)));
 });
