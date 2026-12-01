@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AssistantMessageComponent, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
-import { Container, Text } from "@earendil-works/pi-tui";
+import { AssistantMessageComponent, UserMessageComponent, ExtensionRunner, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { Container, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { installCompactToolSpacing } from "./layout.ts";
 import { Value } from "typebox/value";
 import { Type } from "typebox";
@@ -265,4 +265,117 @@ test("compact signatures track the current callable tools and their argument sch
 	const description = tool!.prepareLoadout!(catalogueLoadout([second], [first, second]))?.descriptions?.codemode ?? "";
 	assert.match(description, /second\(args: \{ currentArgument\?: string;/);
 	assert.doesNotMatch(description, /first\(|oldArgument/);
+});
+
+// Shell zones may start on the question rather than its leading blank; keep style escapes.
+const withoutZones = (lines: string[]) => lines.map((line) => ["A", "B", "C"].reduce(
+	(text, zone) => text.replaceAll(`\x1b]133;${zone}\x07`, ""), line));
+
+for (const answer of ["Keep", "Keep, Replace", "My own answer\non two lines"]) {
+	test(`answered codemode questions use normal conversation styles: ${answer}`, () => {
+		initTheme("dark");
+		const question = "Which changes should I make? " + "Full question context. ".repeat(15);
+		const args = { description: "Choosing changes", code: 'text(await tools.question({ question: "preview", options: ["Keep", "Replace", "Never shown"] }));' };
+		const result = { content: [{ type: "text", text: "unrelated output" }],
+			details: { questionAnswers: [{ question, answer }] }, isError: false };
+		const restored = JSON.parse(JSON.stringify(result));
+		for (const width of [30, 80]) {
+			const row = new ToolExecutionComponent("codemode", "answered", args,
+				{ showImages: false, outputPad: 2 }, toolRenderers("codemode"), { requestRender() {} } as never, "/tmp");
+			row.updateResult(restored);
+			const chat = new Container();
+			installCompactToolSpacing(chat);
+			chat.addChild(completeRow("Before"));
+			chat.addChild(row);
+			chat.addChild(completeRow("After"));
+			const expected = new Container();
+			expected.addChild(completeRow("Before"));
+			expected.addChild(new AssistantMessageComponent({ role: "assistant", content: [{ type: "text", text: question }] } as never, true, undefined, "", 2));
+			expected.addChild(new UserMessageComponent(answer, undefined, 2));
+			expected.addChild(completeRow("After"));
+			assert.deepEqual(withoutZones(chat.render(width)), withoutZones(expected.render(width)));
+			row.invalidate();
+			assert.deepEqual(withoutZones(chat.render(width)), withoutZones(expected.render(width)));
+		}
+		const replay = toolPresentation("codemode", args, restored, "answered", "/tmp");
+		assert.ok(replay.includes(question.trim()));
+		assert.ok(replay.includes(answer));
+		assert.doesNotMatch(replay, /Choosing changes|Never shown|unrelated output|codemode/);
+	});
+}
+
+function questionContext(id: string, answer: string, success = true) {
+	let sequence = 0;
+	return {
+		tools: [catalogueTool("question", Type.Object({ question: Type.String() }))],
+		sessionManager: { getBranch: () => [] },
+		modelRegistry: { getModelsOfType: () => [], getAvailableOfType: () => [] },
+		executeTool: async (name: string, args: { question: string }) => ({
+			toolCall: { id: `${id}/${++sequence}`, name, arguments: args },
+			result: { content: [{ type: "text", text: success ? answer : "User dismissed question. Proceed with a reasonable default." }],
+				details: success ? { question: args.question, answer } : undefined },
+			isError: false,
+		}),
+	};
+}
+
+test("codemode preserves unprinted answers in partial results and history even if the script fails", async () => {
+	const { tool } = registration();
+	const updates: unknown[] = [];
+	const question = "Full question context ".repeat(50);
+	const result = await tool!.execute("question-script", {
+		description: "Choosing changes",
+		code: `await tools.question({ question: ${JSON.stringify(question)} }); await tools.question({ question: "Another choice?" }); throw new Error("Later failure");`,
+	}, undefined, (update) => updates.push(JSON.parse(JSON.stringify(update))), questionContext("question-script", "Keep") as never);
+	assert.equal(result.isError, true);
+	const exchanges = [{ question, answer: "Keep" }, { question: "Another choice?", answer: "Keep" }];
+	assert.deepEqual((result.details as { questionAnswers: unknown }).questionAnswers, exchanges);
+	assert.ok(updates.some((update) => JSON.stringify(update).includes(JSON.stringify(exchanges))));
+	assert.deepEqual((JSON.parse(JSON.stringify(result)).details).questionAnswers, exchanges);
+});
+
+test("dismissed questions are not displayed as user answers and concurrent scripts stay separate", async () => {
+	const { tool } = registration();
+	const run = (id: string, success = true) => tool!.execute(id, {
+		description: "Choosing changes", code: 'await tools.question({ question: "Your choice?" });',
+	}, undefined, undefined, questionContext(id, id, success) as never);
+	const [first, second, dismissed] = await Promise.all([run("First answer"), run("Second answer"), run("Dismissed", false)]);
+	assert.deepEqual((first.details as { questionAnswers: unknown }).questionAnswers, [{ question: "Your choice?", answer: "First answer" }]);
+	assert.deepEqual((second.details as { questionAnswers: unknown }).questionAnswers, [{ question: "Your choice?", answer: "Second answer" }]);
+	assert.equal((dismissed.details as { questionAnswers?: unknown }).questionAnswers, undefined);
+});
+
+test("codemode runs with Pi's native non-enumerable tool context", async () => {
+	const { tool } = registration();
+	const runner = new ExtensionRunner([], createExtensionRuntime(), "/tmp",
+		{ getBranch: () => [] } as never, {} as never);
+	const result = await tool!.execute("native-context", {
+		description: "Checking native context", code: 'text("Native context works");',
+	}, undefined, undefined, runner.createToolContext("native-context", undefined));
+	assert.notEqual(result.isError, true, JSON.stringify(result));
+	assert.match(JSON.stringify(result.content), /Native context works/);
+});
+
+test("mixed question scripts keep image attachments behind expansion without clipping the exchange", () => {
+	initTheme("dark");
+	const capabilities = getCapabilities();
+	setCapabilities({ ...capabilities, images: "iterm2" });
+	const row = new ToolExecutionComponent("codemode", "question-image",
+		{ description: "Choosing an image", code: "image(...)" },
+		{ showImages: true, outputPad: 0 }, toolRenderers("codemode"), { requestRender() {} } as never, "/tmp");
+	try {
+		row.updateResult({ content: [{ type: "image", mimeType: "image/png",
+			data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl1sAAAAASUVORK5CYII=" }],
+			details: { questionAnswers: [{ question: "Which image?", answer: "The second one" }] }, isError: false });
+		const chat = new Container();
+		chat.addChild(row);
+		installCompactToolSpacing(chat);
+		assert.doesNotMatch(chat.render(80).join(""), /1337;File/);
+		assert.match(transcriptLines(chat).join("\n"), /Which image\?[\s\S]*The second one/);
+		row.setExpanded(true);
+		assert.match(chat.render(80).join(""), /1337;File/);
+	} finally {
+		row.setExpanded(false);
+		setCapabilities(capabilities);
+	}
 });

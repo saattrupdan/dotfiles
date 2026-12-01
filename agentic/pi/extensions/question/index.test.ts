@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { askLocally } from "./index.ts";
+import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import registerQuestion, { askLocally } from "./index.ts";
+import { configurePrompts, respondPrompt } from "../_remote_bridge/prompts.ts";
 
 const question = {
 	question: "Which actions should still need your approval? Select all that apply.\nThe agent may otherwise deploy fixes and UX improvements automatically.",
@@ -97,4 +98,20 @@ test("repeated single-choice questions still use the native selector", async () 
 	const item = { ...question, multiSelect: false };
 	assert.deepEqual(await askLocally(ui, [item, item], undefined), { answers: [item.options[0], item.options[0]] });
 	assert.equal(calls, 2);
+});
+
+test("successful question results preserve only the full question and submitted answer for transcript rendering", async () => {
+	let tool: Parameters<ExtensionAPI["registerTool"]>[0] | undefined;
+	registerQuestion({ registerTool: (value) => { tool = value; } } as ExtensionAPI);
+	configurePrompts({
+		publish: (prompt) => { if (prompt.state === "pending") respondPrompt(prompt.id, "My own restriction"); },
+		expire: () => { assert.fail("Question expired"); },
+	});
+	try {
+		const result = await tool!.execute("question", { ...question, multiSelect: false }, undefined, undefined, { hasUI: false } as never);
+		assert.deepEqual(result.content, [{ type: "text", text: "My own restriction" }]);
+		assert.deepEqual(result.details, { question: question.question, answer: "My own restriction" });
+	} finally {
+		configurePrompts();
+	}
 });

@@ -5,6 +5,7 @@ import path from "node:path";
 import { Type } from "typebox";
 import { collapseCodemodeRenderers } from "../_tool-display/renderers.ts";
 import { installCompactCodemodeLayout } from "./layout.ts";
+import { captureQuestionAnswers } from "./questions.ts";
 
 const { toCodemodeIdentifier, schemaToType } = createRequire(path.join(getPackageDir(), "package.json"))("./node_modules/@earendil-works/pi-codemode/dist/declarations.js") as {
 	toCodemodeIdentifier(name: string): string;
@@ -49,7 +50,7 @@ export default function (pi: ExtensionAPI): Promise<void> {
 			// The native runner consumes code; the extra description stays in the call for rendering.
 			const native = tool as unknown as ToolDefinition<typeof parameters>;
 			pi.registerTool({
-				...native,
+				...captureQuestionAnswers(native),
 				description: describeInput(native.description),
 				parameters,
 				constrainedSampling: false,

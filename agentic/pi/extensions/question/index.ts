@@ -318,5 +318,5 @@ function buildResult(item: QuestionItem, out: { answers?: string[]; error?: stri
 			: out.error + " Proceed with a reasonable default." }], details: undefined };
 	}
 	const answer = out.answers?.[0] ?? "";
-	return { content: [{ type: "text", text: answer }], details: undefined };
+	return { content: [{ type: "text", text: answer }], details: { question: item.question, answer } };
 }
