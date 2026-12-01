@@ -18,7 +18,7 @@ const nativeRender = native.AssistantMessageComponent.prototype.render;
 const theme = native.InteractiveMode.prototype.createExtensionUIContext.call({}).theme;
 const background = (line) => theme.bg("customMessageBg", line);
 const backgroundStart = theme.getBgAnsi("customMessageBg");
-assert.equal(installFinalAnswerHighlight(native, background), true);
+assert.equal(installFinalAnswerHighlight(native, background, () => true), true);
 
 function message(content = [{ type: "text", text: "A completed answer." }], stopReason = "stop") {
 	return { role: "assistant", content, stopReason };
@@ -106,27 +106,30 @@ test("reload updates the background without stacking styles on existing answers"
 	const other = (line) => theme.bg("toolErrorBg", line);
 	const otherStart = theme.getBgAnsi("toolErrorBg");
 	try {
-		assert.equal(installFinalAnswerHighlight(native, other), true);
+		assert.equal(installFinalAnswerHighlight(native, other, () => true), true);
 		const after = answer.render(80);
 		assert.deepEqual(after.map((line) => line.replaceAll(otherStart, backgroundStart)), before);
 	} finally {
-		installFinalAnswerHighlight(native, background);
+		installFinalAnswerHighlight(native, background, () => true);
 	}
 });
 
 test("answers remain renderable while the previous extension context is invalidated during reload", async () => {
 	const handlers = new Map();
 	highlightExtension({ on(event, handler) { handlers.set(event, [handler]); } });
+	const session = native.SessionManager.inMemory(root);
+	const value = message();
+	session.appendMessage(value);
 	const runner = new native.ExtensionRunner(
 		[{ path: "final-answer-highlight", handlers }], native.createExtensionRuntime(), root,
-		native.SessionManager.inMemory(root), undefined,
+		session, undefined,
 	);
 	runner.setUIContext({ theme }, "interactive");
 	const errors = [];
 	runner.onError((error) => errors.push(error));
 	await runner.emit({ type: "session_start" });
 	assert.deepEqual(errors, []);
-	const answer = row(message());
+	const answer = row(value);
 	const before = answer.render(80);
 	const amber = backgroundAnsi(rgbColor(59, 46, 22), theme.getColorMode());
 	assert.ok(before.some((line) => line.includes(amber)));
@@ -135,7 +138,7 @@ test("answers remain renderable while the previous extension context is invalida
 	try {
 		assert.deepEqual(answer.render(80), before);
 	} finally {
-		installFinalAnswerHighlight(native, background);
+		installFinalAnswerHighlight(native, background, () => true);
 	}
 });
 
@@ -171,4 +174,205 @@ test("answer backgrounds compose with hidden thinking and grouped tool rows", as
 	assert.ok(expanded.some((line) => line.includes("Private reasoning") && !line.includes(backgroundStart)));
 	assert.ok(expanded.some((line) => line.includes(backgroundStart) && line.includes("Final answer")));
 	assert.deepEqual(value, snapshot);
+});
+
+async function startHighlightSession(session = native.SessionManager.inMemory(root)) {
+	const handlers = new Map();
+	highlightExtension({ on(event, handler) { handlers.set(event, [handler]); } });
+	const runner = new native.ExtensionRunner(
+		[{ path: "final-answer-highlight", handlers }], native.createExtensionRuntime(), root, session, undefined,
+	);
+	runner.setUIContext({ theme }, "interactive");
+	const errors = [];
+	runner.onError((error) => errors.push(error));
+	const emit = async (event) => {
+		await runner.emit(event);
+		assert.deepEqual(errors, []);
+	};
+	await emit({ type: "session_start", reason: "startup" });
+	return { session, emit };
+}
+const amberStart = backgroundAnsi(rgbColor(59, 46, 22), theme.getColorMode());
+const highlighted = (answer) => answer.render(80).some((line) => line.includes(amberStart));
+const userMessage = (content) => ({ role: "user", content, timestamp: Date.now() });
+
+// A replay may use a projected/cloned message; the public constructor receives its persisted entry id.
+function replay(value, id) {
+	return new native.AssistantMessageComponent(JSON.parse(JSON.stringify(value)), true, native.getMarkdownTheme(), "", 1, [], id);
+}
+
+test("only the latest answer is highlighted; input clears it immediately and completion moves it", async () => {
+	const session = native.SessionManager.inMemory(root);
+	session.appendMessage(userMessage("First question"));
+	const first = message([{ type: "text", text: "First answer" }]);
+	const firstId = session.appendMessage(first);
+	session.appendMessage(userMessage("Second question"));
+	const second = message([{ type: "text", text: "Second answer" }]);
+	const secondId = session.appendMessage(second);
+	const h = await startHighlightSession(session);
+	const firstRow = replay(first, firstId);
+	const secondRow = replay(second, secondId);
+	try {
+		assert.equal(highlighted(firstRow), false);
+		assert.equal(highlighted(secondRow), true);
+		await h.emit({ type: "input", text: "Third question", images: [], source: "interactive" });
+		// Clearing is not delayed until persistence, a tool call, or the next model response.
+		assert.equal(highlighted(secondRow), false);
+		assert.deepEqual(secondRow.render(80), nativeRender.call(secondRow, 80));
+		const user = userMessage("Third question");
+		session.appendMessage(user);
+		await h.emit({ type: "agent_start" });
+		await h.emit({ type: "message_start", message: user });
+		const note = message([{ type: "text", text: "Checking the details" }], "toolUse");
+		session.appendMessage(note);
+		assert.equal(highlighted(row(note)), false);
+		const third = message([{ type: "text", text: "Third answer" }]);
+		session.appendMessage(third);
+		const thirdRow = row(third);
+		assert.equal(highlighted(thirdRow), false);
+		await h.emit({ type: "agent_end", messages: [third] });
+		assert.equal(highlighted(thirdRow), false);
+		await h.emit({ type: "agent_settled", aborted: false });
+		assert.equal(highlighted(thirdRow), true);
+		assert.equal(highlighted(firstRow), false);
+		assert.equal(highlighted(secondRow), false);
+		await h.emit({ type: "session_start", reason: "reload" });
+		assert.equal(highlighted(thirdRow), true);
+		assert.equal(highlighted(secondRow), false);
+	} finally {
+		installFinalAnswerHighlight(native, background, () => true);
+	}
+});
+
+test("an unanswered reply or failed run does not restore an older answer's highlight", async () => {
+	const h = await startHighlightSession();
+	const old = message();
+	h.session.appendMessage(old);
+	const oldRow = row(old);
+	try {
+		assert.equal(highlighted(oldRow), true);
+		const user = userMessage("Follow-up question");
+		await h.emit({ type: "message_start", message: user });
+		assert.equal(highlighted(oldRow), false);
+		h.session.appendMessage(user);
+		await h.emit({ type: "session_start", reason: "reload" });
+		assert.equal(highlighted(oldRow), false);
+		for (const reason of ["aborted", "error", "length"]) {
+			await h.emit({ type: "agent_start" });
+			const failure = message([{ type: "text", text: "Partial answer" }], reason);
+			h.session.appendMessage(failure);
+			await h.emit({ type: "agent_end", messages: [failure] });
+			await h.emit({ type: "agent_settled", aborted: reason === "aborted" });
+			assert.equal(highlighted(row(failure)), false);
+			assert.equal(highlighted(oldRow), false);
+		}
+	} finally {
+		installFinalAnswerHighlight(native, background, () => true);
+	}
+});
+
+test("history navigation and switching sessions select only the active conversation tail", async () => {
+	const h = await startHighlightSession();
+	const first = message([{ type: "text", text: "Earlier branch answer" }]);
+	const firstId = h.session.appendMessage(first);
+	const firstRow = replay(first, firstId);
+	h.session.appendMessage(userMessage("Follow-up"));
+	const second = message([{ type: "text", text: "Later branch answer" }]);
+	const secondId = h.session.appendMessage(second);
+	const secondRow = replay(second, secondId);
+	try {
+		assert.equal(highlighted(secondRow), true);
+		assert.equal(highlighted(firstRow), false);
+		h.session.branch(firstId);
+		await h.emit({ type: "session_tree", newLeafId: firstId, oldLeafId: secondId });
+		assert.equal(highlighted(firstRow), true);
+		assert.equal(highlighted(secondRow), false);
+		h.session.branch(secondId);
+		await h.emit({ type: "session_tree", newLeafId: secondId, oldLeafId: firstId });
+		assert.equal(highlighted(secondRow), true);
+		const replacement = await startHighlightSession();
+		assert.equal(highlighted(firstRow), false);
+		assert.equal(highlighted(secondRow), false);
+		const latest = message([{ type: "text", text: "New session answer" }]);
+		replacement.session.appendMessage(latest);
+		assert.equal(highlighted(row(latest)), true);
+		assert.equal(highlighted(secondRow), false);
+	} finally {
+		installFinalAnswerHighlight(native, background, () => true);
+	}
+});
+
+function inputUI(compacting) {
+	let redraws = 0;
+	let text = "Next question";
+	const editor = {
+		setText(value) { text = value; },
+		getText() { return text; },
+		addToHistory() {},
+	};
+	// Use native input routing, acceptance, and queue methods; no provider request is needed.
+	const mode = Object.assign(Object.create(native.InteractiveMode.prototype), {
+		defaultEditor: editor, editor,
+		runtimeHost: { session: { isCompacting: compacting, isStreaming: false, extensionRunner: { getCommand() {} } } },
+		compactionQueuedMessages: [], pendingUserInputs: [],
+		ui: { requestRender() { redraws++; } },
+		updatePendingMessagesDisplay() {}, showStatus() {}, flushPendingBashComponents() {},
+	});
+	mode.setupEditorSubmitHandler();
+	return { mode, redraws: () => redraws };
+}
+
+for (const followUp of [false, true]) {
+	test("a reply queued during compaction clears the background before input hooks; followUp=" + followUp, async () => {
+		const h = await startHighlightSession();
+		const old = message();
+		h.session.appendMessage(old);
+		const oldRow = row(old);
+		const ui = inputUI(true);
+		try {
+			assert.equal(highlighted(oldRow), true);
+			if (followUp) await ui.mode.handleFollowUp();
+			else await ui.mode.defaultEditor.onSubmit("Next question");
+			assert.equal(highlighted(oldRow), false);
+			assert.ok(ui.redraws() > 0);
+			// The previous run may settle before the queued reply reaches input hooks.
+			await h.emit({ type: "agent_settled", aborted: false });
+			assert.equal(highlighted(oldRow), false);
+		} finally {
+			installFinalAnswerHighlight(native, background, () => true);
+		}
+	});
+}
+
+test("accepted normal input clears the background before settlement-deferred processing", async () => {
+	const h = await startHighlightSession();
+	const old = message();
+	h.session.appendMessage(old);
+	const oldRow = row(old);
+	const ui = inputUI(false);
+	try {
+		assert.equal(highlighted(oldRow), true);
+		const accepted = ui.mode.getUserInput();
+		await ui.mode.defaultEditor.onSubmit("");
+		assert.equal(highlighted(oldRow), true);
+		await ui.mode.defaultEditor.onSubmit("Next question");
+		assert.equal(await accepted, "Next question");
+		assert.equal(highlighted(oldRow), false);
+		assert.ok(ui.redraws() > 0);
+		await h.emit({ type: "agent_settled", aborted: false });
+		assert.equal(highlighted(oldRow), false);
+		const user = userMessage("Next question");
+		h.session.appendMessage(user);
+		await h.emit({ type: "agent_start" });
+		await h.emit({ type: "message_start", message: user });
+		const next = message([{ type: "text", text: "New final answer" }]);
+		h.session.appendMessage(next);
+		await h.emit({ type: "agent_end", messages: [next] });
+		assert.equal(highlighted(row(next)), false);
+		await h.emit({ type: "agent_settled", aborted: false });
+		assert.equal(highlighted(row(next)), true);
+		assert.equal(highlighted(oldRow), false);
+	} finally {
+		installFinalAnswerHighlight(native, background, () => true);
+	}
 });
