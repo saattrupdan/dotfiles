@@ -269,6 +269,44 @@ test(
 );
 
 test(
+	"autofill suppression does not block named application fields or allow credentials",
+	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "pi-firefox-autofill-"));
+		const browser = new FirefoxSession(join(root, "profile"));
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<!doctype html><title>Application</title>
+				<input name="project_title" autocomplete="new-password">
+				<textarea name="project_summary" autocomplete="new-password"></textarea>
+				<input name="maximum_gpus" type="number" autocomplete="new-password">
+				<input type="password" autocomplete="new-password">
+				<input name="password" type="text" autocomplete="new-password">
+				<input autocomplete="new-password">
+				<input name="project_code" autocomplete="one-time-code">
+				<label>Passphrase <input name="pwd" autocomplete="new-password"></label>
+				<button onclick="document.title=document.querySelector('textarea').value">Preview</button>`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as AddressInfo;
+		try {
+			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
+			for (const [ref, value] of [["@e1", "Speech project"], ["@e2", "Public radio transcription"], ["@e3", "8"]]) {
+				assert.match(await browser.execute(parseCommand(`fill ${ref} "${value}"`), async () => false), /text was not echoed/);
+			}
+			for (const ref of ["@e4", "@e5", "@e6", "@e7", "@e8"]) {
+				await assert.rejects(browser.execute(parseCommand(`fill ${ref} forbidden`), async () => false), /credential field/);
+			}
+			assert.match(await browser.execute(parseCommand("click @e9"), async () => false), /# Public radio transcription/);
+		} finally {
+			await browser.shutdown();
+			await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
 	"explicit screenshots return current Firefox pixels inline and as private PNG files",
 	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
 	async () => {

@@ -104,9 +104,12 @@ const elements = selected.map(element => {
   const name = labelledText(element).slice(0, 240);
   const identity = [element.getAttribute("name"), element.id, element.getAttribute("aria-label"), name]
     .filter(Boolean).join(" ").toLowerCase();
+  // Some sites use new-password on every application field to suppress autofill.
+  // Keep unidentified new-password fields blocked, alongside credential semantics.
   const sensitive = type === "password" ||
-    /(?:current-password|new-password|one-time-code|cc-csc)/.test(autocomplete) ||
-    /(?:^|[-_\s])(pass(?:word|code)?|passwd|pin|secret|otp|verification[-_\s]?code)(?:$|[-_\s])/.test(identity);
+    /(?:current-password|one-time-code|cc-csc)/.test(autocomplete) ||
+    (/new-password/.test(autocomplete) && !identity) ||
+    /password|passwd|passphrase|(?:^|[-_\s])(pass|passcode|pwd|pin|secret|otp|verification[-_\s]?code)(?:$|[-_\s])/.test(identity);
   return {
     element,
     tag: element.tagName.toLowerCase(),
