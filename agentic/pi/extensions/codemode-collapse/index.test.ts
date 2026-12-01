@@ -71,10 +71,10 @@ test("a compact tool row updates from running to completion without a card or ou
 test("codemode requires a brief single-line description alongside code", () => {
 	const { tool } = registration();
 	assert.ok(tool);
-	for (const description of ["Inspecting rendering", "Checking the API validation now"]) {
+	for (const description of ["Inspecting rendering", "Checking the API validation now", "Check newer pnpm inside and outside clone"]) {
 		assert.ok(Value.Check(tool.parameters, { description, code: "text(42);" }));
 	}
-	for (const description of [undefined, "", " ", "one two three four five six", "Checking\nrendering", "Checking\trendering", "Checking\x1brendering"]) {
+	for (const description of [undefined, "", " ", "Checking\nrendering", "Checking\trendering", "Checking\x1brendering"]) {
 		assert.equal(Value.Check(tool.parameters, { description, code: "text(42);" }), false);
 	}
 	assert.equal(Value.Check(tool.parameters, { description: "Inspecting rendering" }), false);
@@ -211,7 +211,29 @@ function catalogueLoadout(callable: ToolLoadout["callable"], registered = callab
 		getPromptGuidelines: () => [] };
 }
 
-test("codemode lists compact callable signatures without schemas, descriptions or private tools", () => {
+test("codemode exposes enum choices, nested edit fields and timeout units before calls", () => {
+	const { tool } = registration();
+	const search = catalogueTool("search", Type.Object({
+		query: Type.String(), kind: Type.Optional(Type.Union([Type.Literal("def"), Type.Literal("ref"), Type.Literal("any")])),
+	}));
+	const edit = catalogueTool("edit", Type.Object({ path: Type.String(), edits: Type.Array(
+		Type.Object({ oldText: Type.String(), newText: Type.String() })),
+	}));
+	const python = catalogueTool("python", Type.Object({
+		code: Type.String({ description: "Lengthy code guidance must stay out" }),
+		description: Type.String({ description: "Status label guidance must stay out" }),
+		timeout: Type.Optional(Type.Number({ description: "Timeout in seconds, default 120.", maximum: 86400 })),
+	}));
+	const description = tool!.prepareLoadout!(catalogueLoadout([search, edit, python]))?.descriptions?.codemode ?? "";
+	assert.match(description, /kind\?: "def" \| "ref" \| "any"/);
+	assert.match(description, /edits: Array<\{[^}]*newText: string;[^}]*oldText: string;/);
+	assert.match(description, /description: string;/);
+	assert.match(description, /Timeout in seconds/);
+	assert.match(description, /@maximum 86400/);
+	assert.doesNotMatch(description, /Lengthy code guidance|Status label guidance/);
+});
+
+test("codemode lists typed callable inputs without prose or private tools", () => {
 	const { tool } = registration();
 	const read = catalogueTool("read-source", Type.Object({
 		path: Type.String({ description: "Verbose argument description must stay out" }),
@@ -226,11 +248,11 @@ test("codemode lists compact callable signatures without schemas, descriptions o
 	const callable = [read, edit, ping, remote];
 	const result = tool!.prepareLoadout!(catalogueLoadout(callable, [...callable, hidden]));
 	const description = result?.descriptions?.codemode ?? "";
-	assert.ok(description.includes("read_source({path,symbol?,limit?})"));
-	assert.ok(description.includes("edit({path,edits})"));
-	assert.ok(description.includes("ping({})"));
+	assert.match(description, /read_source\(args: \{[^}]*path: string;[^}]*symbol\?: string;/);
+	assert.match(description, /edit\(args: \{[^\n]*edits: Array</);
+	assert.match(description, /ping\(args: \{/);
 	assert.match(description, /fixture_server/);
-	assert.doesNotMatch(description, /Verbose|oldText|newText|private_only|privateArgument|mcp__fixture__operation|secretArgument/);
+	assert.doesNotMatch(description, /Verbose|private_only|privateArgument|mcp__fixture__operation|secretArgument/);
 	assert.ok(result?.hiddenDeclarations?.includes("read-source"));
 	assert.match(description, /describeTool/);
 });
@@ -239,8 +261,8 @@ test("compact signatures track the current callable tools and their argument sch
 	const { tool } = registration();
 	const first = catalogueTool("first", Type.Object({ oldArgument: Type.String() }));
 	const second = catalogueTool("second", Type.Object({ currentArgument: Type.Optional(Type.String()) }));
-	assert.ok(tool!.prepareLoadout!(catalogueLoadout([first]))?.descriptions?.codemode.includes("first({oldArgument})"));
+	assert.match(tool!.prepareLoadout!(catalogueLoadout([first]))?.descriptions?.codemode ?? "", /first\(args: \{ oldArgument: string;/);
 	const description = tool!.prepareLoadout!(catalogueLoadout([second], [first, second]))?.descriptions?.codemode ?? "";
-	assert.ok(description.includes("second({currentArgument?})"));
+	assert.match(description, /second\(args: \{ currentArgument\?: string;/);
 	assert.doesNotMatch(description, /first\(|oldArgument/);
 });

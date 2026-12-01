@@ -169,7 +169,7 @@ exec /bin/sh -c "$last"
 	}
 });
 
-test("tool requires a single-line description of one to five words", () => {
+test("tool requires a nonempty single-line description without rejecting useful longer labels", () => {
 	const registered = tool();
 	assert.equal(registered.name, "python");
 	assert.equal(registered.label, "python");
@@ -178,9 +178,9 @@ test("tool requires a single-line description of one to five words", () => {
 	const description = schema.properties.description;
 	assert.equal(description.type, "string");
 	const pattern = new RegExp(description.pattern);
-	for (const value of ["Checking", "Checking the API validation", "One two three four five", "Tjekker æøå 🐍"])
+	for (const value of ["Checking", "Checking the API validation", "One two three four five", "Tjekker æøå 🐍", "Read candidate issue and PR details"])
 		assert.ok(pattern.test(value), value);
-	for (const value of ["", " ", "One two three four five six", "Checking\nthe API", "Checking\rthe API", "Checking\tthe API", "Checking\x1bthe API"])
+	for (const value of ["", " ", "Checking\nthe API", "Checking\rthe API", "Checking\tthe API", "Checking\x1bthe API"])
 		assert.ok(!pattern.test(value), JSON.stringify(value));
 });
 

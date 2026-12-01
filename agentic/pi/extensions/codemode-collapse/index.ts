@@ -6,31 +6,32 @@ import { Type } from "typebox";
 import { collapseCodemodeRenderers } from "../_tool-display/renderers.ts";
 import { installCompactCodemodeLayout } from "./layout.ts";
 
-const { toCodemodeIdentifier } = createRequire(path.join(getPackageDir(), "package.json"))("./node_modules/@earendil-works/pi-codemode/dist/declarations.js") as {
+const { toCodemodeIdentifier, schemaToType } = createRequire(path.join(getPackageDir(), "package.json"))("./node_modules/@earendil-works/pi-codemode/dist/declarations.js") as {
 	toCodemodeIdentifier(name: string): string;
+	schemaToType(schema: object, options?: { maxChars?: number }): string;
 };
 
 function compactSignatures(loadout: ToolLoadout): string {
 	return loadout.callable
 		.filter((tool) => tool.name !== "codemode" && !loadout.getNamespace(tool.name))
 		.map((tool) => {
-			const schema = tool.parameters as { properties?: Record<string, unknown>; required?: string[] };
-			const properties = schema.properties;
-			if (!properties || typeof properties !== "object" || Array.isArray(properties))
-				return `${toCodemodeIdentifier(tool.name)}(...)`;
-			const required = new Set<string>(Array.isArray(schema.required) ? schema.required : []);
-			const args = Object.keys(properties).map((key) => {
-				const name = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key) ? key : JSON.stringify(key);
-				return name + (required.has(key) ? "" : "?");
-			});
-			return `${toCodemodeIdentifier(tool.name)}({${args.join(",")}})`;
+			// Keep validation-relevant structure without repeating long parameter prose.
+			const schema = JSON.parse(JSON.stringify(tool.parameters, (key, value) =>
+				key === "description" && typeof value === "string" ? undefined : value)) as { properties?: Record<string, { description?: string }> };
+			// Units are not expressible in TypeScript: seconds and milliseconds are not interchangeable.
+			for (const name of ["timeout", "timeout_ms"]) {
+				const description = (tool.parameters as typeof schema).properties?.[name]?.description;
+				if (schema.properties?.[name] && typeof description === "string")
+					schema.properties[name].description = description;
+			}
+			return `${toCodemodeIdentifier(tool.name)}(args: ${schemaToType(schema, { maxChars: 2400 })})`;
 		}).join("\n");
 }
 
 function describeInput(description: string): string {
 	return description.replace(
 		"The input is raw JavaScript (not JSON, no code fence), run as",
-		"Pass a JSON object with required `description` (1–5 words describing the action) and `code` (JavaScript source, no code fence). Code runs as",
+		"Pass a JSON object with required `description` (brief single-line action label; aim for 1–5 words) and `code` (JavaScript source, no code fence). Code runs as",
 	);
 }
 
@@ -40,8 +41,8 @@ export default function (pi: ExtensionAPI): Promise<void> {
 		registerTool(tool) {
 			const parameters = Type.Object({
 				description: Type.String({
-					description: "Very brief description of what the code does (1–5 words), for example Checking the API validation.",
-					pattern: "^(?![\\s\\S]*[\\x00-\\x1F\\x7F-\\x9F])\\S+(?: \\S+){0,4}$",
+					description: "Brief single-line description of the action; aim for 1–5 words, for example Checking the API validation.",
+					pattern: "^(?![\\s\\S]*[\\x00-\\x1F\\x7F-\\x9F])\\S+(?: \\S+)*$",
 				}),
 				code: Type.String({ description: "JavaScript source, including literal newlines. An optional // @options: line must be the first line of code." }),
 			});
@@ -58,8 +59,8 @@ export default function (pi: ExtensionAPI): Promise<void> {
 					const signatures = compactSignatures(loadout);
 					if (signatures) {
 						description = description.includes("Nested tools:")
-							? description.replace("Nested tools:", `Nested tools:\n${signatures}`)
-							: `${description}\n\nNested tools:\n${signatures}`;
+							? description.replace("Nested tools:", `Nested tools:\nCompact input declarations; use describeTool(name) for semantics, units and return shape before unfamiliar calls.\n${signatures}`)
+							: `${description}\n\nNested tools:\nCompact input declarations; use describeTool(name) for semantics, units and return shape before unfamiliar calls.\n${signatures}`;
 					}
 					return {
 						...changes,
