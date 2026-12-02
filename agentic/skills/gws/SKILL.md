@@ -1,5 +1,7 @@
 ---
 name: gws
+autoload:
+  commands: [gws]
 description: >-
   Google Workspace through the gws CLI. Use to read, send, or manage Gmail messages
   and drafts, or to view and manage Google Calendar events, invitations, and

@@ -1,5 +1,7 @@
 ---
 name: jotta-cli
+autoload:
+  commands: [jotta-cli, jottad]
 description: >
   Procedural skill for the Jottacloud CLI (`jotta-cli`). Use when managing Jotta Cloud
   backups, Archive uploads, Sync folders, downloads, remote file browsing, shares,

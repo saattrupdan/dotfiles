@@ -1,5 +1,7 @@
 ---
 name: tmux
+autoload:
+  commands: [tmux]
 description: >-
   Use when creating, running, attaching to, inspecting, or cleaning up local tmux
   sessions for agent-run commands and long-running jobs.
