@@ -4,6 +4,7 @@ description: Maintains the private OKF knowledge bundle in ~/memory.
 subagent: false
 model:
   - openai-codex/gpt-6-luna
+thinkingLevel: medium
 tools:
   - search_concepts
   - read_concept
