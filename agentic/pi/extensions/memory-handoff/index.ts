@@ -5,6 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 import { Type } from "typebox";
 
+import { isIncognito } from "../_incognito_state/state.js";
 import { counts, enqueue, wake } from "./queue.mjs";
 import { runLibrarian } from "./runner.ts";
 
@@ -25,7 +26,8 @@ export default function (pi: ExtensionAPI): void {
 			"Failed requests remain in ~/memory/requests/failed for inspection and retry.",
 		parameters: Params,
 		...storeMemoryRenderers,
-		async execute(_id, { text }) {
+		async execute(_id, { text }, _signal, _update, ctx) {
+			if (isIncognito(ctx.sessionManager)) throw new Error("store_memory is disabled in incognito mode.");
 			const id = enqueue(text);
 			try { wake(); } catch (error) { console.error(`[pi-memory] queued ${id}, worker launch failed: ${String(error)}`); }
 			const state = counts();

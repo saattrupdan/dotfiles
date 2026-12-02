@@ -8,6 +8,31 @@ import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-age
 import { isIncognito, setIncognito, syncIncognito } from "../_incognito_state/state.js";
 import incognito from "./index.ts";
 
+test("incognito hides and blocks memory writes while leaving recall available", async () => {
+	const sessionManager = SessionManager.inMemory("/tmp");
+	const hooks = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	let activeTools = ["read", "store_memory", "recall_memory", "memory_add", "memory_update"];
+	incognito({
+		registerCommand: () => {},
+		on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => { hooks.set(name, handler); },
+		getActiveTools: () => activeTools,
+		setActiveTools: (names: string[]) => { activeTools = names; },
+	} as unknown as ExtensionAPI);
+	const ctx = { sessionManager, ui: { setStatus: () => {} } };
+	try {
+		setIncognito(true);
+		syncIncognito("new", sessionManager);
+		assert.equal(isIncognito(sessionManager), true);
+		const blocked = await hooks.get("tool_call")!({ toolName: "store_memory" }, ctx) as { block?: boolean } | undefined;
+		assert.equal(blocked?.block, true);
+		await hooks.get("agent_start")!({}, ctx);
+		assert.deepEqual(activeTools, ["read", "recall_memory"]);
+		assert.equal(await hooks.get("tool_call")!({ toolName: "recall_memory" }, ctx), undefined);
+		setIncognito(false);
+		assert.equal(await hooks.get("tool_call")!({ toolName: "store_memory" }, ctx), undefined);
+	} finally { setIncognito(false); }
+});
+
 test("/incognito <prompt> uses a fresh unsaved session and /incognito off starts a fresh saved one", async () => {
 	setIncognito(false);
 	const sessionDir = mkdtempSync(path.join(tmpdir(), "pi-incognito-test-"));

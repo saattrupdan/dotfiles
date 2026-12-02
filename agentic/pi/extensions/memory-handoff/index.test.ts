@@ -4,6 +4,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
 
+import { SessionManager, type ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { isIncognito, setIncognito, syncIncognito } from "../_incognito_state/state.js";
 import register from "./index.ts";
 import { runLibrarian } from "./runner.ts";
 
@@ -21,6 +23,43 @@ test("main registers only two handoff tools; delegated children register none", 
 	} finally {
 		if (previous === undefined) delete process.env.PI_SUBAGENT_CHILD;
 		else process.env.PI_SUBAGENT_CHILD = previous;
+	}
+});
+
+test("store_memory refuses direct execution in incognito without queuing private text", async () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "pi-incognito-memory-test-"));
+	const previousHome = process.env.HOME;
+	const tools = new Map<string, ToolDefinition>();
+	register({ on: () => {}, registerTool: (tool: ToolDefinition) => tools.set(tool.name, tool) } as never);
+	const queue = path.join(home, "memory", "requests");
+	fs.mkdirSync(queue, { recursive: true });
+	// Never launch a librarian, even when reproducing the missing guard.
+	fs.writeFileSync(path.join(queue, "paused"), "");
+	try {
+		process.env.HOME = home;
+		assert.equal(os.homedir(), home);
+		const sessionManager = SessionManager.inMemory("/tmp");
+		setIncognito(true);
+		syncIncognito("new", sessionManager);
+		assert.equal(isIncognito(sessionManager), true);
+		const store = tools.get("store_memory")!;
+		await assert.rejects(() => store.execute("private", { text: "private test fact" },
+			undefined, undefined, { sessionManager } as never), /disabled in incognito mode/i);
+		assert.deepEqual(fs.readdirSync(queue), ["paused"]);
+
+		setIncognito(false);
+		const saved = SessionManager.create("/tmp", path.join(home, "sessions"));
+		const result = await store.execute("saved", { text: "saved test fact" },
+			undefined, undefined, { sessionManager: saved } as never);
+		assert.notEqual(result.isError, true);
+		const pending = fs.readdirSync(path.join(queue, "pending"));
+		assert.equal(pending.length, 1);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(queue, "pending", pending[0]), "utf8")).text, "saved test fact");
+	} finally {
+		setIncognito(false);
+		if (previousHome === undefined) delete process.env.HOME;
+		else process.env.HOME = previousHome;
+		fs.rmSync(home, { recursive: true, force: true });
 	}
 });
 

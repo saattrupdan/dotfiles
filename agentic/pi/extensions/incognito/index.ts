@@ -5,7 +5,7 @@ import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-age
 import { isIncognito, savedSessionDir, setIncognito, syncIncognito } from "../_incognito_state/state.js";
 
 const STATUS_KEY = "incognito";
-const WRITE_TOOLS = new Set(["memory_add", "memory_update"]);
+const WRITE_TOOLS = new Set(["store_memory", "memory_add", "memory_update"]);
 
 function showStatus(ctx: { ui: { setStatus(key: string, text: string | undefined): void }; sessionManager: Parameters<typeof isIncognito>[0] }): void {
 	ctx.ui.setStatus(STATUS_KEY, isIncognito(ctx.sessionManager) ? "👻" : undefined);
