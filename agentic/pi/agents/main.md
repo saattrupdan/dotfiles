@@ -12,6 +12,7 @@ tools:
   - collect_daily_digest
   - publish_daily_digest
   - edit
+  - generate_audio
   - generate_image
   - generate_video
   - isolated_new_branch
@@ -88,6 +89,7 @@ extensions:
   - fast
   - file-protection
   - final-answer-highlight
+  - generate-audio
   - generate-image
   - generate-video
   - git-worktree-isolation
