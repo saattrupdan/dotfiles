@@ -1,5 +1,7 @@
 ---
 name: discord-context
+autoload:
+  commands: [dctx]
 description: >
   Search the company's Discord history for project and customer context using the
   `dctx` CLI (a read-only local index of the syv.ai workspace). Use when the agent needs

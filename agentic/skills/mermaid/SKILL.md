@@ -1,5 +1,7 @@
 ---
 name: mermaid
+autoload:
+  commands: [mmdc]
 description: Create and render mermaid diagrams. Generates .mmd source files and optionally exports to SVG or PNG. Use when the user asks to create, draw, or visualize a diagram, flowchart, mindmap, sequence, Gantt chart, pie chart, class diagram, state diagram, entity relationship, git graph, or any mermaid-supported diagram type.
 tagline: Create and render mermaid diagrams to .mmd, SVG, or PNG
 last-updated: 2026-05-28
