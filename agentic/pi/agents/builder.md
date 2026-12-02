@@ -4,6 +4,7 @@ subagent: true
 description: Implements a concrete, scoped code change. Has full read/write/bash permissions. Always runs in an isolated git worktree that is merged back on completion.
 model:
   - openai-codex/gpt-6-luna
+thinkingLevel: medium
 tools:
   - search
   - read

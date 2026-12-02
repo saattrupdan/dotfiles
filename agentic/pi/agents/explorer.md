@@ -4,6 +4,7 @@ subagent: true
 description: Read-only locator for code and the web. Returns paths, line ranges, and tight summaries. Cannot edit or implement.
 model:
   - openai-codex/gpt-6-luna
+thinkingLevel: low
 tools:
   - code_tree
   - search
