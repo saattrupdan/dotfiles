@@ -217,6 +217,7 @@ export function buildProfileArgs(profile, agentDir, args, cwd = process.cwd(), s
 			...(profile.tools.length ? [profile.tools.join(",")] : []),
 		);
 	if (profile.model?.length) flags.push("--model", profile.model[0]);
+	if (profile.thinkingLevel !== undefined) flags.push("--thinking", profile.thinkingLevel);
 	return [...flags, ...args];
 }
 

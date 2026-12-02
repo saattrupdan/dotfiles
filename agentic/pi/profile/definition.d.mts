@@ -4,6 +4,7 @@ export interface AgentProfile {
 	subagent: boolean;
 	tools?: string[];
 	model?: string[];
+	thinkingLevel?: "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 	worktree: boolean;
 	skills?: string[];
 	extensions?: string[];

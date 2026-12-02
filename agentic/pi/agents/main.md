@@ -113,6 +113,7 @@ extensions:
   - splash
   - statusline
   - subagent
+  - thinking-default
   - thinking-status
   - usage-tracker
   - voice-input

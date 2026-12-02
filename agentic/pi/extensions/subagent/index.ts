@@ -244,6 +244,7 @@ async function runSingleAgent(
 
 	const modelFallbacks = buildModelFallbacks(requestedModel, agent.model, sessionModel);
 	const baseArgs: string[] = ["--mode", "json", "-p", "--no-session"];
+	if (agent.thinkingLevel !== undefined) baseArgs.push("--thinking", agent.thinkingLevel);
 	if (agent.tools !== undefined) {
 		if (agent.tools.length === 0) baseArgs.push("--no-tools");
 		else baseArgs.push("--tools", agent.tools.join(","));

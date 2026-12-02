@@ -120,6 +120,23 @@ test("validates role, resource lists, and empty allow-lists", () => {
 	);
 });
 
+test("profiles accept optional thinking levels and reject invalid effort", () => {
+	assert.equal(profile("main").thinkingLevel, undefined);
+	for (const thinkingLevel of ["off", "minimal", "low", "medium", "high", "xhigh", "max"]) {
+		assert.equal(profile("builder", { subagent: true, thinkingLevel }).thinkingLevel, thinkingLevel);
+	}
+	for (const thinkingLevel of ["turbo", "", null, 3, ["high"]]) {
+		assert.throws(() => profile("builder", { thinkingLevel }), /thinkingLevel must be/);
+	}
+});
+
+test("profile effort is a launch default that explicit CLI effort can override", () => {
+	const dir = root();
+	assert.ok(!buildProfileArgs(profile("main"), dir, []).includes("--thinking"));
+	const args = buildProfileArgs(profile("main", { thinkingLevel: "low" }), dir, ["--thinking", "high"]);
+	assert.deepEqual(args.filter((arg, index) => args[index - 1] === "--thinking"), ["low", "high"]);
+});
+
 test("selects the requested profile without consuming prompts after --", () => {
 	assert.deepEqual(selectProfile(["--agent", "librarian", "--continue"]), {
 		agent: "librarian",

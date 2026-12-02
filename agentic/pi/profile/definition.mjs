@@ -40,6 +40,10 @@ export function parseAgentProfile(frontmatter, body, filePath, source = "user") 
 		}
 	}
 	const model = stringList(frontmatter.model, "model", filePath);
+	const thinkingLevel = frontmatter.thinkingLevel;
+	if (thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh", "max"].includes(thinkingLevel)) {
+		throw new Error(`${filePath}: thinkingLevel must be off, minimal, low, medium, high, xhigh or max`);
+	}
 	const refuse = frontmatter.refuse;
 	if (refuse !== undefined && !Array.isArray(refuse)) {
 		throw new Error(`${filePath}: refuse must be a list`);
@@ -61,6 +65,7 @@ export function parseAgentProfile(frontmatter, body, filePath, source = "user") 
 		subagent: frontmatter.subagent ?? true, // Existing project agents remain delegatable.
 		tools,
 		model: model?.length ? model : undefined,
+		thinkingLevel,
 		worktree: frontmatter.worktree ?? false,
 		skills,
 		extensions,
