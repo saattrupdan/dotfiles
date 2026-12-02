@@ -5,6 +5,7 @@ description: Reviews recent changes for correctness, style, and scope. Read-only
   produces a verdict and a list of issues, never edits.
 model:
   - openai-codex/gpt-6.1-sol
+thinkingLevel: high
 tools:
   - read
   - search

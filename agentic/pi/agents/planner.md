@@ -4,6 +4,7 @@ subagent: true
 description: Uses writing-plans to produce concrete implementation plans. Read-only. Cannot edit files or spawn subagents.
 model:
   - openai-codex/gpt-6.1-sol
+thinkingLevel: high
 tools:
   - read
   - skill
