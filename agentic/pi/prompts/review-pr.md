@@ -9,10 +9,13 @@ If there are no actionable findings, don't add any GitHub comments. Don't submit
 the review yet. Write a summary of what the PR is trying to do to me here in the chat.
 
 If the PR implements anything visual, like updating the frontend or updating an
-application, then you should start up a test application for me to test. When we're
-done with the review, stop and delete any test applications you created during the
-review, including their temporary files and resources. Closing them is not enough.
-Only delete resources you created for this review; preserve pre-existing apps and data.
+application, then you should start up a test application for me to test.
 
 You should write a checklist for me here in the chat of things I need to check, related
-to the PR.
+to the PR. You should check all of the items in the checklist that you're able to check,
+and ask me to check any items that you're not able to check.
+
+When we're done with the review, stop and delete any test applications you created
+during the review, including their temporary files and resources. Closing them is not
+enough. Only delete resources you created for this review; preserve pre-existing apps
+and data.
