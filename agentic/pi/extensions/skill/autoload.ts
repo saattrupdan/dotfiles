@@ -2,6 +2,7 @@ import type { ExtensionAPI, ExtensionContext, Skill } from "@earendil-works/pi-c
 
 import { discoverAutoloadSkills, readSkillContent } from "./discovery.ts";
 import { extractPathFromPartialInput, matchingAutoloadSkills, targetPathForToolCall } from "./matchers.ts";
+import { invokedCommands } from "./shell-commands.ts";
 import { AUTOLOAD_TOOL_NAMES, SKILL_AUTOLOAD_EVENT, type DiscoveredSkill } from "./types.ts";
 
 type InjectedSkill = { skill: DiscoveredSkill; content: string };
@@ -50,16 +51,18 @@ function formatInjectedSkill(skill: DiscoveredSkill, content: string): string {
 function formatAutoloadInjection(
 	skills: InjectedSkill[],
 	toolName: string,
-	rawPath: string,
+	targetLabel: string,
 ): string {
 	const summary = formatInjectedSummary(skills.map(({ skill }) => skill));
 	const injected = skills.map(({ skill, content }) => formatInjectedSkill(skill, content)).join("\n\n");
 
 	return (
 		`${summary}\n\n` +
-		`Relevant skill${skills.length === 1 ? "" : "s"} matched this ${toolName} call for \`${rawPath}\`. ` +
+		`Relevant skill${skills.length === 1 ? "" : "s"} matched this ${toolName} call for \`${targetLabel}\`. ` +
 		"The original tool call was blocked once so the full skill guidance could be injected directly below. " +
-		"Retry the exact original tool call now; no explicit `skill` tool call is needed for this autoload.\n\n" +
+		(toolName === "bash"
+			? "Read the guidance and reconsider the command before retrying; change it or do prerequisite work if needed. No explicit skill call is needed.\n\n"
+			: "Retry the exact original tool call now; no explicit `skill` tool call is needed for this autoload.\n\n") +
 		injected
 	);
 }
@@ -73,14 +76,20 @@ export function registerAutoload(pi: ExtensionAPI): void {
 	});
 
 	function prepareAutoload(ctx: ExtensionContext, toolName: string, input: unknown) {
-		const target = targetPathForToolCall(input, ctx.cwd);
+		const command = (input as { command?: unknown } | null)?.command;
+		const commands = toolName === "bash" && typeof command === "string" ? invokedCommands(command) : undefined;
+		const pathTarget = toolName !== "bash" ? targetPathForToolCall(input, ctx.cwd) : undefined;
+		const target = pathTarget ?? (commands?.size ? { raw: [...commands].join(", ") } : undefined);
 		if (!target) return undefined;
 
 		let matches: DiscoveredSkill[];
 		try {
-			matches = matchingAutoloadSkills(discoverAutoloadSkills(ctx.cwd), toolName, target).filter(
-				(skill) => !alreadyLoadedForSession(ctx, skill),
-			);
+			const skills = discoverAutoloadSkills(ctx.cwd);
+			matches = (pathTarget
+				? matchingAutoloadSkills(skills, toolName, pathTarget)
+				: skills.filter((skill) => !skill.disableModelInvocation && skill.autoload?.tools.includes("bash") &&
+					skill.autoload.commands.some((name) => commands?.has(name)))
+			).filter((skill) => !alreadyLoadedForSession(ctx, skill));
 		} catch {
 			return undefined;
 		}
@@ -153,7 +162,7 @@ export function registerAutoload(pi: ExtensionAPI): void {
 		if (!last || last.type !== "toolCall") return;
 
 		const toolName = (last as { name?: string }).name;
-		if (!toolName || toolName === "read" || !AUTOLOAD_TOOL_NAMES.has(toolName)) return;
+		if (!toolName || toolName === "read" || toolName === "bash" || !AUTOLOAD_TOOL_NAMES.has(toolName)) return;
 
 		// Try to extract path from raw streamed JSON text. Do not trust partial
 		// parsed argument objects here: string fields may still be incomplete.

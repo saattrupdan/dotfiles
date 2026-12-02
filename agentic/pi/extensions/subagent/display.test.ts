@@ -554,3 +554,15 @@ test("combined ANSI recolouring preserves bold, RGB and indexed colour groups", 
 		view.dispose();
 	}
 });
+
+test("bash autoload shows injected skill status and keeps full guidance expandable", () => {
+	const row = new ToolExecutionComponent("bash", "autoload-bash", { command: "gh issue list" },
+		{ showImages: false, outputPad: 1 }, bashToolRenderers, { requestRender() {} } as TUI, process.cwd());
+	row.markExecutionStarted();
+	row.updateResult({ content: [{ type: "text", text: "↪ github skill injected\n\nRead the proposed body before publishing." }],
+		details: undefined, isError: true }, false);
+	assert.match(plain(row), /github skill injected/);
+	assert.doesNotMatch(plain(row), /bash failed|Read the proposed body/);
+	row.setExpanded(true);
+	assert.match(plain(row), /Read the proposed body/);
+});

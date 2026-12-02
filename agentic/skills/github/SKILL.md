@@ -7,6 +7,8 @@ description: >-
   resources. Prefer the official GitHub CLI (gh) over web browsing or raw API
   requests when it supports the task.
 tagline: GitHub workflows, resources, and the official gh CLI
+autoload:
+  commands: [gh]
 triggers:
   - pattern: "(create|make|open|submit|push|get|prepare)\\s+(a|an|the\\s+)?(pr|pull\\s*request|pull-request)"
     description: "PR creation/opening requests"

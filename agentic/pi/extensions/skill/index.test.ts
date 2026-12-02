@@ -18,6 +18,7 @@ async function fixture(readOverrides: ReadExtensionOverrides = {}) {
 		["drift-lens", "Investigate flaky tests and intermittent CI failures.",
 			"autoload:\n  extensions: [.flakytest, .heic]\n", "Investigate nondeterministic failures before changing code."],
 		["sheet-editor", "Edit Excel bid sheets while preserving cell styles.", "", "Preserve existing formulas."],
+		["forge-guide", "Work with a code forge.", "autoload:\n  commands: [gh]\n", "Read the proposed PR body and capture the real UI before publishing."],
 		["manual-investigation", "Investigate flaky tests explicitly.", "disable-model-invocation: true\n", "Manual guidance."],
 	]) {
 		const directory = path.join(skills, name);
@@ -110,7 +111,7 @@ test("compact skill prompt preserves memory, other sections and inventory withou
 		assert.ok(!prompt.text.includes(path.join(f.root, "skills")));
 		assert.match(prompt.text, /Synthetic memory overview/);
 		assert.match(prompt.text, /Other extension guidance/);
-		assert.deepEqual([...prompt.inventory].sort(), ["drift-lens", "manual-investigation", "sheet-editor"]);
+		assert.deepEqual([...prompt.inventory].sort(), ["drift-lens", "forge-guide", "manual-investigation", "sheet-editor"]);
 		const manual = await f.call({ name: "manual-investigation" });
 		assert.ok(manual.content.some((part) => part.type === "text" && part.text.includes("Manual guidance")));
 		assert.deepEqual(f.errors, []);
@@ -219,6 +220,96 @@ test("filtered nested reads deliver guidance at the outer result before releasin
 		const guidance = delivered?.content?.filter((part) => part.type === "text").map((part) => part.text).join("\n") ?? "";
 		assert.equal(guidance.split("Investigate nondeterministic failures before changing code.").length - 1, 1);
 		assert.notEqual((await f.runner.emitToolCall({ ...mutation, toolCallId: "model-retry", parentToolCallId: undefined }))?.block, true);
+		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});
+
+test("bash command triggers inject guidance before execution and only once per session", async () => {
+	const f = await fixture();
+	try {
+		const call = { type: "tool_call" as const, toolCallId: "gh", toolName: "bash",
+			input: { command: "gh issue list" } };
+		const first = await f.runner.emitToolCall(call);
+		assert.equal(first?.block, true);
+		assert.match(first?.reason ?? "", /Read the proposed PR body and capture the real UI/);
+		assert.match(first?.reason ?? "", /forge-guide/);
+		assert.notEqual((await f.runner.emitToolCall({ ...call, toolCallId: "retry" }))?.block, true);
+		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});
+
+test("bash autoload recognises executable positions, not quoted examples or heredoc data", async () => {
+	const cases: Array<[string, boolean]> = [
+		["GH_REPO=owner/repo gh pr list", true],
+		["env GH_REPO=owner/repo gh api user", true],
+		["env GH_TOKEN=$TOKEN gh issue list", true],
+		["env -- GH_REPO=owner/repo gh issue list", true],
+		["env -- -u GH_TOKEN gh", false],
+		["env -u GH_TOKEN --chdir=/tmp GH_REPO=owner/repo gh issue list", true],
+		["command -- gh auth status", true],
+		["printf ready && gh repo view | cat", true],
+		["printf ready\ngh pr create --body 'Example: gh issue list'", true],
+		["/opt/homebrew/bin/gh --version", true],
+		["'gh' issue list", true],
+		['echo "$(gh pr list)"', true],
+		["cat <<'EOF'\ngh pr create\nEOF\ngh pr list", true],
+		['echo "gh pr create"', false],
+		['printf "%s" gh', false],
+		["# gh pr create\nprintf ready", false],
+		["cat <<'EOF'\ngh pr create\nEOF", false],
+		["cat <<< 'gh issue list'", false],
+		["gh-helper list", false],
+		["command -v gh", false],
+		["env --help gh", false],
+		["echo $(", false],
+	];
+	for (const [command, expected] of cases) {
+		const f = await fixture();
+		try {
+			const result = await f.runner.emitToolCall({ type: "tool_call", toolCallId: "shell", toolName: "bash", input: { command } });
+			assert.equal(result?.block === true, expected, command);
+			assert.deepEqual(f.errors, []);
+		} finally { f.close(); }
+	}
+});
+
+test("bash autoload respects selected and manual-only skills and explicit loading", async () => {
+	const f = await fixture();
+	try {
+		const call = { type: "tool_call" as const, toolCallId: "shell", toolName: "bash", input: { command: "gh pr list" } };
+		process.argv = ["node", "pi", "--no-skills", "--skill", path.join(f.root, "skills", "sheet-editor")];
+		assert.notEqual((await f.runner.emitToolCall(call))?.block, true);
+		process.argv = ["node", "pi", "--no-skills", "--skill", path.join(f.root, "skills")];
+		const skillPath = path.join(f.root, "skills", "forge-guide", "SKILL.md");
+		const original = fs.readFileSync(skillPath, "utf8");
+		fs.writeFileSync(skillPath, original.replace("autoload:", "disable-model-invocation: true\nautoload:"));
+		assert.notEqual((await f.runner.emitToolCall(call))?.block, true);
+		fs.writeFileSync(skillPath, original);
+		const loaded = await f.call({ name: "forge-guide" });
+		assert.ok(loaded.content.some((part) => part.type === "text" && part.text.includes("Read the proposed PR body")));
+		assert.notEqual((await f.runner.emitToolCall(call))?.block, true);
+		await f.runner.emit({ type: "session_start", reason: "new" });
+		assert.equal((await f.runner.emitToolCall(call))?.block, true);
+		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});
+
+test("nested bash calls wait until guidance reaches the outermost result", async () => {
+	const f = await fixture();
+	try {
+		const call = { type: "tool_call" as const, toolCallId: "gh", parentToolCallId: "inner",
+			toolName: "bash", input: { command: "gh pr create --fill" } };
+		assert.equal((await f.runner.emitToolCall(call))?.block, true);
+		assert.equal((await f.runner.emitToolCall({ ...call, toolCallId: "early-retry" }))?.block, true);
+		assert.equal(await f.runner.emitToolResult({ type: "tool_result", toolCallId: "inner", parentToolCallId: "outer",
+			toolName: "codemode", input: {}, content: [], details: undefined, isError: false }), undefined);
+		assert.equal((await f.runner.emitToolCall({ ...call, toolCallId: "still-early" }))?.block, true);
+		const result = await f.runner.emitToolResult({ type: "tool_result", toolCallId: "outer", toolName: "codemode",
+			input: {}, content: [{ type: "text", text: "Script stopped before publishing." }], details: undefined, isError: true });
+		assert.equal(result?.isError, true);
+		const guidance = result?.content?.filter((part) => part.type === "text").map((part) => part.text).join("") ?? "";
+		assert.equal(guidance.split("Read the proposed PR body").length - 1, 1);
+		assert.notEqual((await f.runner.emitToolCall({ ...call, toolCallId: "model-retry", parentToolCallId: undefined }))?.block, true);
 		assert.deepEqual(f.errors, []);
 	} finally { f.close(); }
 });

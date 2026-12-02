@@ -8,6 +8,7 @@ import type {
 import type { DisplayArgs, DisplayRenderers } from "./types.ts";
 import { Container, Text, TruncatedText, type Component } from "@earendil-works/pi-tui";
 import { stopNativeTimer } from "./native.ts";
+import { autoloadSummaryLine } from "../skill/types.ts";
 import { answeredQuestions, questionTranscript } from "./question-transcript.ts";
 import { renderExpandedCall } from "./expanded-call.ts";
 import { safeCommandPreview } from "../web-browse/command.ts";
@@ -377,6 +378,8 @@ export function createBashResultRenderer(
 	return (result, options, theme, context) => {
 		if (!options.expanded) {
 			stopNativeTimer(context.state);
+			const injected = context.isError ? autoloadSummaryLine(resultText(result)) : undefined;
+			if (injected) return new Text(theme.fg("accent", injected), 0, 0);
 			if (context.isError) return new Text(theme.fg("error", "✗ bash failed"), 0, 0);
 			return new Text(options.isPartial
 				? theme.fg("warning", "⋯ bash running")

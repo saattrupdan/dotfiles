@@ -4,7 +4,7 @@ import type { Skill } from "@earendil-works/pi-coding-agent";
 export const SKILL_AUTOLOAD_EVENT = "pi:skill-autoloaded";
 
 export const AUTOLOAD_DEFAULT_TOOLS = ["read", "write", "edit"] as const;
-export const AUTOLOAD_TOOL_NAMES = new Set<string>(AUTOLOAD_DEFAULT_TOOLS);
+export const AUTOLOAD_TOOL_NAMES = new Set<string>([...AUTOLOAD_DEFAULT_TOOLS, "bash"]);
 
 export type AutoloadTool = (typeof AUTOLOAD_DEFAULT_TOOLS)[number];
 
@@ -13,6 +13,7 @@ export interface SkillAutoloadConfig {
 	extensions: string[];
 	files: string[];
 	paths: string[];
+	commands: string[];
 }
 
 export interface DiscoveredSkill extends Skill {

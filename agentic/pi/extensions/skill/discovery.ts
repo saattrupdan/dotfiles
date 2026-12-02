@@ -7,7 +7,7 @@ import { getAgentDir, loadSkills, type Skill } from "@earendil-works/pi-coding-a
 import { AUTOLOAD_DEFAULT_TOOLS, type DiscoveredSkill, type SkillAutoloadConfig } from "./types.ts";
 
 const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
-const AUTOLOAD_KEYS = new Set(["tools", "extensions", "files", "paths"]);
+const AUTOLOAD_KEYS = new Set(["tools", "extensions", "files", "paths", "commands"]);
 
 function toStringArray(value: unknown): string[] {
 	if (Array.isArray(value)) {
@@ -82,16 +82,18 @@ export function parseSkillAutoloadFrontmatter(markdown: string): SkillAutoloadCo
 	const extensions = toStringArray(values.extensions);
 	const files = toStringArray(values.files);
 	const paths = toStringArray(values.paths);
-	if (extensions.length === 0 && files.length === 0 && paths.length === 0) {
+	const commands = toStringArray(values.commands);
+	if (extensions.length === 0 && files.length === 0 && paths.length === 0 && commands.length === 0) {
 		return undefined;
 	}
 
 	const tools = toStringArray(values.tools);
 	return {
-		tools: tools.length > 0 ? tools : [...AUTOLOAD_DEFAULT_TOOLS],
+		tools: tools.length > 0 ? tools : [...AUTOLOAD_DEFAULT_TOOLS, ...(commands.length ? ["bash"] : [])],
 		extensions,
 		files,
 		paths,
+		commands,
 	};
 }
 
