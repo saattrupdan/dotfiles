@@ -9,7 +9,9 @@ If there are no actionable findings, don't add any GitHub comments. Don't submit
 the review yet. Write a summary of what the PR is trying to do to me here in the chat.
 
 If the PR implements anything visual, like updating the frontend or updating an
-application, then you should start up a test application for me to test.
+application, then you should start up a test application for me to test. If you open a
+test application then make sure that it's clearly marked which PR it belongs to, visible
+when cmd+tabbing.
 
 You should write a checklist for me here in the chat of things I need to check, related
 to the PR. You should check all of the items in the checklist that you're able to check,
