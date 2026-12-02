@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
-import { request as httpRequest } from "node:http";
+import { request as httpRequest, createServer } from "node:http";
 import { createCodemodeExtension, DefaultResourceLoader, ExtensionRunner, ModelRegistry, ModelRuntime, SessionManager, type ExtensionToolContext, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { collectSources, TODOIST } from "./sources.ts";
 import { localDate, type Bundle, type Digest, type Source, type CollectionPage } from "./digest.ts";
@@ -10,11 +10,13 @@ import { createReply } from "./draft.ts";
 import { startDigestServer, type DraftLedger } from "./server.ts";
 import type { Google, Thread } from "./google.ts";
 import dailyDigest from "./index.ts";
+import { synthesizeBriefing } from "./speech.ts";
 import annotateOutputs from "../copy-paste/index.ts";
 
 let annotateResult: (event: Record<string, unknown>) => Promise<Record<string, unknown>>;
 annotateOutputs({ on(name: string, handler: typeof annotateResult) { if (name === "tool_result") annotateResult = handler; } } as unknown as ExtensionAPI);
 
+const audioFixture = Buffer.from("UklGRigAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQQAAADIAMgA", "base64");
 const now = new Date(2026, 10, 30, 10, 0);
 function thread(id = "a", extra: Partial<Thread> = {}): Thread {
 	return { id, messages: [{ id: id + "-m1", internalDate: "1796032800000", labelIds: ["INBOX"], payload: { mimeType: "text/plain", headers: [{ name: "From", value: "Pat <pat@example.com>" }, { name: "Subject", value: "Planning next week" }, { name: "Message-ID", value: "<original@example.com>" }], body: { data: Buffer.from("Could you review the agenda?").toString("base64url") } } }], ...extra };
@@ -41,10 +43,10 @@ function googleFixture() {
 	};
 	return { gws, saved, change(value: Thread) { current = structuredClone(value); }, loseWriteResponse() { failWrite = true; } };
 }
-async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date; speak?: (text: string, signal: AbortSignal) => Promise<void>; speechTimeoutMs?: number } = {}) {
+async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date; synthesize?: (text: string, signal: AbortSignal) => Promise<Buffer>; speechTimeoutMs?: number } = {}) {
 	const google = googleFixture(); let generations = 0;
 	const action = options.action ?? ((s, step, signal) => createReply(s, step, google.gws, async () => { generations++; return "Thanks, Pat. I’ll review the agenda."; }, signal));
-	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs, speak: options.speak, speechTimeoutMs: options.speechTimeoutMs });
+	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs, synthesize: options.synthesize ?? (async () => audioFixture), speechTimeoutMs: options.speechTimeoutMs });
 	const url = new URL(server.url); const key = url.searchParams.get("key")!;
 	const response = await fetch(url); const html = await response.text();
 	const actionId = html.match(/data-action="([^"]+)"/)?.[1];
@@ -311,16 +313,32 @@ test("Todoist annotated-text fallback and pagination limits are visible rather t
 	assert.equal(data.sources.find(s => s.kind === "todoist")?.title, "Book train");
 });
 
-test("speaker reads only the server-owned hidden briefing and rejects client text", async () => {
+test("briefing includes generated audio before it is opened", async () => {
+	const generated: string[] = [];
+	const f = await pageFixture({ synthesize: async text => { generated.push(text); return audioFixture; } });
+	try {
+		assert.equal(generated.length, 1);
+		const audio = f.html.match(/<audio[^>]+src="data:audio\/wav;base64,([A-Za-z0-9+/=]+)"/);
+		assert.ok(audio); assert.deepEqual(Buffer.from(audio[1], "base64"), audioFixture);
+		assert.doesNotMatch(audio[0], /autoplay/);
+		assert.equal(fs.readFileSync(new URL(f.server.fileUrl), "utf8"), f.html);
+		assert.equal(fs.statSync(new URL(f.server.fileUrl)).mode & 0o777, 0o600);
+		assert.equal(fs.statSync(f.server.directory).mode & 0o777, 0o700);
+		await fetch(f.server.url); assert.equal(generated.length, 1);
+		const response = await fetch(f.server.url); assert.match(response.headers.get("content-security-policy")!, /media-src data:/);
+	} finally { await f.close(); }
+});
+
+test("embedded speech uses the saved briefing once and rejects client-supplied speech", async () => {
 	const spoken: string[] = [];
 	const view = digest();
 	view.summary = "Good morning. Start with the email from Pat about reviewing the planning agenda before the afternoon meeting. Then book the train for next week’s workshop so the travel is settled. There is also an email from your pension provider about checking your contribution details; that review can wait until tomorrow because nothing is due today. Later, leave a little time to prepare your discussion notes and put the laundry on. Those are the useful things to focus on; the remaining background material is there if you need it, but it does not need to compete for your attention this morning. The dashboard has the links whenever you are ready to take the next step.";
 	assert.ok(view.summary.length > 600);
-	const f = await pageFixture({ view, speak: async (text) => { spoken.push(text); await delay(25); } });
+	const f = await pageFixture({ view, synthesize: async (text) => { spoken.push(text); return audioFixture; } });
 	try {
 		const request = () => fetch(f.origin + "/speak", { method: "POST", headers: f.headers });
 		const responses = await Promise.all([request(), request()]);
-		assert.ok(responses.every((response) => response.status === 200));
+		assert.ok(responses.every((response) => response.status === 404));
 		assert.deepEqual(spoken, ["Good morning. Here’s your briefing for Monday, 30 November 2026.\n\n" + view.summary]);
 		assert.match(f.html, /<h1>Monday, 30 November 2026<\/h1>/);
 		assert.ok(!f.html.includes(view.summary));
@@ -379,29 +397,34 @@ test("collection retries and long source pages survive real codemode without tru
 	assert.equal(remembered, memory);
 });
 
-test("speech timeout reports failure and server shutdown cancels ongoing speech", async () => {
-	let started!: () => void;
+test("speech generation timeout preserves the briefing and cancelled publication aborts synthesis", async () => {
+	let started = () => {};
 	let aborted = false;
-	const ready = new Promise<void>((resolve) => { started = resolve; });
-	const speak = (_text: string, signal: AbortSignal) => new Promise<void>((_resolve, reject) => {
-		started();
-		const cancel = () => { aborted = true; reject(new Error("Speech cancelled")); };
-		if (signal.aborted) cancel(); else signal.addEventListener("abort", cancel, { once: true });
-	});
-	const timed = await pageFixture({ speak, speechTimeoutMs: 20 });
+	// A hanging real HTTP request keeps the process alive just like Kokoro does;
+	// a promise waiting only on AbortSignal.timeout would have no referenced IO.
+	const kokoro = createServer(() => { started(); });
+	await new Promise<void>(resolve => kokoro.listen(0, "127.0.0.1", resolve));
+	const endpoint = "http://127.0.0.1:" + (kokoro.address() as { port: number }).port;
+	const synthesize = (text: string, signal: AbortSignal) => {
+		signal.addEventListener("abort", () => { aborted = true; }, { once: true });
+		return synthesizeBriefing(text, signal, { endpoint });
+	};
 	try {
-		const result = await (await fetch(timed.origin + "/speak", { method: "POST", headers: timed.headers })).json();
-		assert.equal(result.spoken, false); assert.ok(result.error); assert.equal(aborted, true);
-	} finally { await timed.close(); }
-	aborted = false;
-	let secondStart!: () => void;
-	const secondReady = new Promise<void>((resolve) => { secondStart = resolve; });
-	await ready;
-	started = secondStart;
-	const active = await pageFixture({ speak });
-	const request = fetch(active.origin + "/speak", { method: "POST", headers: active.headers }).catch(() => undefined);
-	await secondReady; await active.close(); await request;
-	assert.equal(aborted, true);
+		const timed = await pageFixture({ synthesize, speechTimeoutMs: 20 });
+		try {
+			assert.equal(aborted, true);
+			assert.match(timed.html, /Audio unavailable for this briefing/);
+			assert.match(timed.html, /<button id="speak"[^>]+disabled/);
+			assert.doesNotMatch(timed.html, /<audio/);
+			assert.match(timed.html, /Reply about the agenda/);
+		} finally { await timed.close(); }
+		aborted = false;
+		const ready = new Promise<void>(resolve => { started = resolve; });
+		const controller = new AbortController();
+		const pending = startDigestServer(bundle(), digest(), async () => { throw new Error("No draft expected"); }, undefined, { synthesize, signal: controller.signal });
+		await ready; controller.abort(); await assert.rejects(pending);
+		assert.equal(aborted, true);
+	} finally { kokoro.closeAllConnections(); await new Promise<void>(resolve => kokoro.close(() => resolve())); }
 });
 
 test("Gmail collection follows every recent and starred page without a thread or page cutoff", async () => {

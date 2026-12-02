@@ -1,19 +1,7 @@
-/** Localhost Kokoro client: one synthesis per topic, silent gaps, one private playback. */
-import * as fs from "node:fs/promises";
-import * as os from "node:os";
-import path from "node:path";
-import { runProcess } from "./google.ts";
+/** Localhost Kokoro client: one synthesis per topic, joined WAV with silent gaps. */
+interface SynthesisOptions { endpoint?: string }
 
-interface PlaybackOptions {
-	endpoint?: string;
-	play?: (file: string, signal: AbortSignal) => Promise<void>;
-}
-
-export async function speakBriefing(text: string, signal: AbortSignal, options: PlaybackOptions = {}): Promise<void> {
-	const play = options.play ?? (async (file: string, playbackSignal: AbortSignal) => {
-		if (process.platform !== "darwin") throw new Error("Speech playback requires macOS");
-		await runProcess("/usr/bin/afplay", [file], { signal: playbackSignal, timeout: 120_000, maxOutput: 1_000 });
-	});
+export async function synthesizeBriefing(text: string, signal: AbortSignal, options: SynthesisOptions = {}): Promise<Buffer> {
 	const paragraphs = text.split(/\n\s*\n/u).map(part => part.trim()).filter(Boolean);
 	if (!paragraphs.length || paragraphs.length > 8) throw new Error("Invalid briefing paragraphs");
 	const pieces: Buffer[] = []; let format: Buffer | undefined, size = 0;
@@ -54,11 +42,5 @@ export async function speakBriefing(text: string, signal: AbortSignal, options: 
 	header.write("RIFF"); header.writeUInt32LE(pcm.length + 36, 4); header.write("WAVEfmt ", 8);
 	header.writeUInt32LE(16, 16); format!.copy(header, 20); header.write("data", 36); header.writeUInt32LE(pcm.length, 40);
 	signal.throwIfAborted();
-	const directory = await fs.mkdtemp(path.join(os.tmpdir(), "pi-digest-voice-"));
-	try {
-		await fs.chmod(directory, 0o700);
-		const file = path.join(directory, "briefing.wav");
-		await fs.writeFile(file, Buffer.concat([header, pcm]), { mode: 0o600 });
-		await play(file, signal);
-	} finally { await fs.rm(directory, { recursive: true, force: true }); }
+	return Buffer.concat([header, pcm]);
 }

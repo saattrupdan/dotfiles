@@ -7,7 +7,7 @@ import { pathToFileURL } from "node:url";
 import { localDate, spokenBrief, validateDigest, type Bundle, type Digest, type Source } from "./digest.ts";
 import { renderPage } from "./page.ts";
 import { UncertainDraftError, type DraftResult } from "./draft.ts";
-import { speakBriefing } from "./speech.ts";
+import { synthesizeBriefing } from "./speech.ts";
 import type { TaskOutcome } from "./todoist.ts";
 
 type ActionResult = DraftResult | { error: string };
@@ -15,11 +15,17 @@ export type DraftLedger = Map<string, Promise<ActionResult>>;
 export type DraftAction = (source: Source, nextStep: string, signal: AbortSignal) => Promise<DraftResult>;
 export interface DigestServer { url: string; fileUrl: string; directory: string; closed: Promise<void>; close(): Promise<void> }
 
-export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date; speak?: (text: string, signal: AbortSignal) => Promise<void>; speechTimeoutMs?: number; tasks?: TaskOutcome[] } = {}): Promise<DigestServer> {
+export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date; synthesize?: typeof synthesizeBriefing; signal?: AbortSignal; speechTimeoutMs?: number; tasks?: TaskOutcome[] } = {}): Promise<DigestServer> {
 	validateDigest(bundle, digest);
-	const directory = fs.mkdtempSync("/tmp/pi-daily-digest-"); fs.chmodSync(directory, 0o700);
 	const token = randomBytes(32).toString("hex"), nonce = randomBytes(24).toString("base64");
 	const controller = new AbortController();
+	let audio: Buffer | undefined;
+	try {
+		const signal = AbortSignal.any([controller.signal, ...(options.signal ? [options.signal] : []), AbortSignal.timeout(options.speechTimeoutMs ?? 120_000)]);
+		audio = await (options.synthesize ?? synthesizeBriefing)(spokenBrief(bundle, digest), signal);
+	} catch { options.signal?.throwIfAborted(); /* Audio failure must not hide the briefing. */ }
+	options.signal?.throwIfAborted();
+	const directory = fs.mkdtempSync("/tmp/pi-daily-digest-"); fs.chmodSync(directory, 0o700);
 	const actions = new Map<string, { source: Source; nextStep: string }>();
 	const actionRefs = new Map<string, string>();
 	for (const item of [...digest.attention, ...digest.preparation, ...digest.extras]) {
@@ -28,18 +34,16 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 		const id = randomUUID(); actionRefs.set(item.draftRef, id);
 		actions.set(id, { source, nextStep: item.title + ": " + item.reason });
 	}
-	const html = renderPage(bundle, digest, actionRefs, nonce, options.tasks);
+	const html = renderPage(bundle, digest, actionRefs, nonce, options.tasks, audio);
 	const file = path.join(directory, "digest.html"); fs.writeFileSync(file, html, { mode: 0o600 });
 	let origin = "", closed = false, active = false;
 	let lastInteraction = Date.now(); const started = Date.now();
 	const idleMs = options.idleMs ?? 60 * 60_000, lifetimeMs = options.lifetimeMs ?? 4 * 60 * 60_000;
 	const now = options.now ?? (() => new Date());
-	const speak = options.speak ?? speakBriefing;
-	let speaking: Promise<{ spoken: boolean; error?: string }> | undefined;
 	const server = createServer(async (req, res) => {
 		res.setHeader("Cache-Control", "no-store"); res.setHeader("Referrer-Policy", "no-referrer");
 		res.setHeader("X-Content-Type-Options", "nosniff");
-		res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+		res.setHeader("Content-Security-Policy", "default-src 'none'; script-src 'nonce-" + nonce + "'; style-src 'nonce-" + nonce + "'; connect-src 'self'; media-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
 		const respond = (status: number, data: unknown) => { res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(data)); };
 		try {
 			const url = new URL(req.url ?? "/", origin);
@@ -57,17 +61,6 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 			for await (const part of req) { body += String(part); if (body.length > 2) { respond(400, { error: "Actions do not accept parameters" }); return; } }
 			if (body !== "" && body !== "{}") { respond(400, { error: "Actions do not accept parameters" }); return; }
 			if (url.pathname === "/close") { respond(200, { closed: true }); void close(); return; }
-			if (url.pathname === "/speak") {
-				if (!speaking) {
-					lastInteraction = Date.now();
-					const speechSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(options.speechTimeoutMs ?? 120_000)]);
-					speaking = Promise.resolve().then(() => speak(spokenBrief(bundle, digest), speechSignal))
-						.then(() => ({ spoken: true }))
-						.catch(() => ({ spoken: false, error: "Could not read the briefing aloud. Start Kokoro with make kokoro in ~/local-models and check audio output, then try again." }))
-						.finally(() => { speaking = undefined; lastInteraction = Date.now(); });
-				}
-				respond(200, await speaking); return;
-			}
 			const action = actions.get(url.pathname.startsWith("/actions/") ? url.pathname.slice(9) : "");
 			if (!action) { respond(404, { error: "Unknown action" }); return; }
 			if (localDate(now(), bundle.timezone) !== bundle.date) { respond(409, { error: "Briefing is from another day; regenerate it" }); return; }

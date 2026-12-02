@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as fs from "node:fs/promises";
 import { createServer } from "node:http";
-import { speakBriefing } from "./speech.ts";
+import { synthesizeBriefing } from "./speech.ts";
 import { digestDateLabel, localDate } from "./digest.ts";
 
 function wav(value: number): Buffer {
@@ -13,7 +12,7 @@ function wav(value: number): Buffer {
 }
 
 test("speech inserts one second after greeting and between topics, not between sentences", async () => {
-	const inputs: string[] = []; let played = "";
+	const inputs: string[] = [];
 	const server = createServer(async (req, res) => {
 		let body = ""; for await (const part of req) body += part;
 		const request = JSON.parse(body); inputs.push(request.input); assert.equal(request.voice, "bf_lily");
@@ -22,31 +21,23 @@ test("speech inserts one second after greeting and between topics, not between s
 	await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 	const address = server.address() as { port: number };
 	try {
-		await speakBriefing("Good morning. Tuesday, 1 December 2026.\n\nPat emailed about the agenda. Send your feedback today.\n\nPut the laundry on later.", new AbortController().signal, {
-			endpoint: "http://127.0.0.1:" + address.port,
-			async play(file) {
-				played = file; const audio = await fs.readFile(file);
-				assert.equal((await fs.stat(file)).mode & 0o777, 0o600);
-				assert.equal(audio.readUInt32LE(40), 12 + 96_000);
-				assert.equal(audio.readInt16LE(44), 100);
-				assert.ok(audio.subarray(48, 48 + 48_000).equals(Buffer.alloc(48_000)));
-				assert.equal(audio.readInt16LE(48 + 48_000), 200);
-				assert.ok(audio.subarray(52 + 48_000, 52 + 96_000).equals(Buffer.alloc(48_000)));
-				assert.equal(audio.readInt16LE(52 + 96_000), 300);
-			},
-		});
+		const audio = await synthesizeBriefing("Good morning. Tuesday, 1 December 2026.\n\nPat emailed about the agenda. Send your feedback today.\n\nPut the laundry on later.", new AbortController().signal, { endpoint: "http://127.0.0.1:" + address.port });
+		assert.equal(audio.readUInt32LE(40), 12 + 96_000);
+		assert.equal(audio.readInt16LE(44), 100);
+		assert.ok(audio.subarray(48, 48 + 48_000).equals(Buffer.alloc(48_000)));
+		assert.equal(audio.readInt16LE(48 + 48_000), 200);
+		assert.ok(audio.subarray(52 + 48_000, 52 + 96_000).equals(Buffer.alloc(48_000)));
+		assert.equal(audio.readInt16LE(52 + 96_000), 300);
 		assert.deepEqual(inputs, ["Good morning. Tuesday, 1 December 2026.", "Pat emailed about the agenda. Send your feedback today.", "Put the laundry on later."]);
-		await assert.rejects(fs.access(played));
 	} finally { await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 
-test("incomplete synthesis never plays a partial briefing", async () => {
-	let count = 0, played = false;
+test("incomplete synthesis never returns a partial briefing", async () => {
+	let count = 0;
 	const server = createServer((_req, res) => { res.writeHead(++count === 1 ? 200 : 503, { "Content-Type": "audio/wav" }); res.end(wav(200)); });
 	await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
 	try {
-		await assert.rejects(speakBriefing("Greeting\n\nOne item", new AbortController().signal, { endpoint: "http://127.0.0.1:" + (server.address() as { port: number }).port, play: async () => { played = true; } }));
-		assert.equal(played, false);
+		await assert.rejects(synthesizeBriefing("Greeting\n\nOne item", new AbortController().signal, { endpoint: "http://127.0.0.1:" + (server.address() as { port: number }).port }));
 	} finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())); }
 });
 

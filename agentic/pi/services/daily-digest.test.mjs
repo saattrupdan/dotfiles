@@ -45,7 +45,7 @@ export default function(pi) {
   if(method==='gmail.users.threads.get') return {id:'fixture-email',messages:[{id:'fixture-message',internalDate:stamp,labelIds:['INBOX'],payload:{mimeType:'text/plain',headers:[{name:'From',value:'Pat <pat@example.test>'},{name:'Subject',value:'Planning agenda'}],body:{data:Buffer.from('Please send agenda feedback today.').toString('base64url')}}}]};
   if(method==='calendar.calendarList.list') return {items:[]};
   throw Error('Unexpected Google request');
- });
+ }, async()=>Buffer.from('UklGRigAAABXQVZFZm10IBAAAAABAAEAwF0AAIC7AAACABAAZGF0YQQAAADIAMgA','base64'));
  createCodemodeExtension({models:false})(pi);
  for(const name of ['mcp__todoist__find_tasks_by_date','recall_memory']) pi.registerTool({name,label:name,description:'Account-free fixture',parameters:Type.Object({}),execute:async()=>({content:[{type:'text',text:name==='recall_memory'?'':JSON.stringify({tasks:[]})}],details:{}})});
  for(const name of ['user_info','find_tasks','find_completed_tasks','add_tasks']) pi.registerTool({name:'mcp__todoist__'+name,label:name,description:'Account-free Todoist fixture',parameters:name==='add_tasks'?Type.Object({tasks:Type.Array(Type.Object({content:Type.String(),description:Type.Optional(Type.String()),dueString:Type.String(),projectId:Type.String()}))}):Type.Object({}),execute:async(_id,args)=>{let data;if(name==='user_info') data={userId:'fixture-user'};else if(name==='add_tasks'){const task={...args.tasks[0],id:'created-task',dueDate:args.tasks[0].dueString};created.push(task);fs.writeFileSync(${JSON.stringify(path.join(root, 'tasks.json'))},JSON.stringify(created));data={tasks:[task],successCount:1,failureCount:0,totalRequested:1,failures:[]};}else data={tasks:[],hasMore:false};return {content:[{type:'text',text:JSON.stringify(data)}],structuredContent:data,details:{}};}});
@@ -75,7 +75,7 @@ export default function(pi) {
 		const [url] = JSON.parse(fs.readFileSync(opened, "utf8")); dashboardUrl = new URL(url);
 		const saved = JSON.parse(fs.readFileSync(path.join(root, "tasks.json"), "utf8"));
 		assert.equal(saved.length, 1); assert.equal(saved[0].content, "Send Pat agenda feedback");
-		const html = await (await fetch(url)).text(); assert.match(html, /Added to Todoist/); assert.match(html, /<h1>\w+, \d+ \w+ \d{4}<\/h1>/);
+		const html = await (await fetch(url)).text(); assert.match(html, /<audio[^>]+src="data:audio\/wav;base64,/); assert.match(html, /Added to Todoist/); assert.match(html, /<h1>\w+, \d+ \w+ \d{4}<\/h1>/);
 		await delay(200); // The model has stopped; HTTP must remain available, with no voice request.
 		assert.equal((await fetch(url)).status, 200);
 		assert.deepEqual(await runDailyDigest({ directory }), { state: "already-running" });
