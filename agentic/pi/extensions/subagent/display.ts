@@ -127,18 +127,21 @@ export function isRetryableModelAttemptFailure(result: SingleResult): boolean {
 	) {
 		return false;
 	}
-	return isModelAttemptFailure(result);
+	const error = result.errorMessage || result.stderr;
+	if (/policy|safety systems|unauthori[sz]ed|authentication|not supported|invalid|permission denied/i.test(error)) return false;
+	return isModelAttemptFailure(result) && /websocket error|websocket closed (?:1000|1006|1012)|overloaded|rate.limit|\b429\b|ECONNRESET|ETIMEDOUT|EHOSTUNREACH|UND_ERR_SOCKET|fetch failed/i.test(error);
 }
 
 export function getResultOutput(result: SingleResult): string {
 	if (isFailedResult(result)) {
-		return (
+		const error = (
 			result.errorMessage ||
 			result.stderr ||
 			result.finalOutput ||
 			getFinalOutput(result.messages) ||
 			"(no output)"
 		);
+		return result.worktreeCleanup?.recovery ? error + "\n" + result.worktreeCleanup.message : error;
 	}
 	return result.finalOutput || getFinalOutput(result.messages) || "(no output)";
 }

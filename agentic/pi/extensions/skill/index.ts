@@ -9,9 +9,9 @@ import { formatSkillCatalogue, searchSkillMetadata } from "./catalogue.ts";
 import { registerAutoloadRenderOverrides } from "./render-overrides.ts";
 
 const Params = Type.Object({
-	name: Type.Optional(Type.String({ minLength: 1, description: "Skill name to load in full." })),
-	query: Type.Optional(Type.String({ minLength: 1, description: "Task or keywords to search skill names and descriptions." })),
-});
+	name: Type.Optional(Type.String({ minLength: 1, pattern: "\\S", description: "Skill name to load in full." })),
+	query: Type.Optional(Type.String({ minLength: 1, pattern: "\\S", description: "Task or keywords to search skill names and descriptions." })),
+}, { additionalProperties: false, oneOf: [{ required: ["name"] }, { required: ["query"] }] });
 
 function registerSkillTool(pi: ExtensionAPI): void {
 	pi.registerTool({

@@ -25,7 +25,8 @@ function compactSignatures(loadout: ToolLoadout): string {
 				if (schema.properties?.[name] && typeof description === "string")
 					schema.properties[name].description = description;
 			}
-			return `${toCodemodeIdentifier(tool.name)}(args: ${schemaToType(schema, { maxChars: 2400 })})`;
+			const result = tool.outputSchema ? schemaToType(tool.outputSchema, { maxChars: 1600 }) : "string";
+			return toCodemodeIdentifier(tool.name) + "(args: " + schemaToType(schema, { maxChars: 2400 }) + "): Promise<" + result + ">";
 		}).join("\n");
 }
 

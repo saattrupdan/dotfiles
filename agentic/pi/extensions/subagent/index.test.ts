@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -10,6 +10,15 @@ import registerSubagent from "./index.ts";
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
 
 for (const [agent, task, expected] of [
+	["builder", "Run git push -u origin HEAD.", "refused"],
+	["builder", "Git push -f origin HEAD.", "refused"],
+	["builder", "Git push customremote HEAD. Then report.", "refused"],
+	["builder", "Git push customremote feature/repair.", "refused"],
+	["builder", "Git push customremote.", "refused"],
+	["reviewer", "Read the full diff origin/main...HEAD and report findings.", "aborted"],
+	["planner", "Read the issue full body and plan the repair.", "aborted"],
+	["explorer", "Read-only investigation. Do not patch any files. Assess the previous refactor.", "aborted"],
+	["builder", "Trace a sync defect. Git push catches count errors as zero. Do not push.", "aborted"],
 	["reviewer", "Review issue 627. Evidence contains 12 recent main push runs and prior fixes. Do not push or amend anything.", "aborted"],
 	["reviewer", 'Review the documented "git push" command. Do not fix any issues.', "aborted"],
 	["reviewer", "Review origin.push() usage and the git.rebase() helper; do not mutate anything.", "aborted"],
@@ -88,3 +97,92 @@ Report options.
 		}
 	});
 }
+
+for (const [failure, usedTool, expectedAttempts] of [
+	["WebSocket error: connection reset", false, 2],
+	["Your request was flagged by safety systems", false, 1],
+	["Unknown provider/model", false, 1],
+	["WebSocket error: connection reset", true, 1],
+] as const) {
+	test("subagent retries only transient pre-tool failures: " + failure + ", tool=" + usedTool, async () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "pi-subagent-retry-"));
+		const previous = process.env.PI_CODING_AGENT_DIR, script = process.argv[1];
+		process.env.PI_CODING_AGENT_DIR = root;
+		try {
+			mkdirSync(path.join(root, "agents"));
+			writeFileSync(path.join(root, "agents", "fixture.md"),
+				"---\nname: fixture\ndescription: Report outcome\nsubagent: true\nmodel: [local/first, local/second]\ntools: []\nskills: []\nextensions: []\n---\nReport outcome.\n");
+			const cli = path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+			mkdirSync(path.dirname(cli), { recursive: true });
+			const failed = { type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: failure } };
+			const succeeded = { type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Recovered" }], stopReason: "stop" } };
+			const toolResult = { type: "message_end", message: { role: "toolResult", toolName: "write", toolCallId: "effect", content: [{ type: "text", text: "Written" }] } };
+			writeFileSync(cli, "if (" + usedTool + ") console.log(" + JSON.stringify(JSON.stringify(toolResult)) + ");\n" +
+				"console.log(process.argv.includes('local/first') ? " + JSON.stringify(JSON.stringify(failed)) + " : " + JSON.stringify(JSON.stringify(succeeded)) + ");");
+			process.argv[1] = cli;
+			let tool!: Tool;
+			registerSubagent({ registerTool: (value: Tool) => { tool = value; }, on: () => () => {} } as unknown as ExtensionAPI);
+			const result = await tool.execute("retry", { agent: "fixture", task: "Report outcome.", taskName: "Check retry policy" }, undefined, undefined, {
+				cwd: root, hasUI: false, sessionManager: { getSessionFile: () => undefined },
+			} as never);
+			assert.equal((result.details as { modelAttempts: unknown[] }).modelAttempts.length, expectedAttempts);
+			assert.equal(!!result.isError, expectedAttempts === 1);
+		} finally {
+			process.argv[1] = script;
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
+test("subagent cancellation escalates when a child ignores SIGTERM", { timeout: 15000 }, async () => {
+	const root = mkdtempSync(path.join(os.tmpdir(), "pi-subagent-cancel-"));
+	const previous = process.env.PI_CODING_AGENT_DIR, script = process.argv[1];
+	const controller = new AbortController(); let pid: number | undefined;
+	process.env.PI_CODING_AGENT_DIR = root;
+	try {
+		mkdirSync(path.join(root, "agents"));
+		writeFileSync(path.join(root, "agents", "fixture.md"),
+			"---\nname: fixture\ndescription: Report readiness\nsubagent: true\nmodel: local/fixture\ntools: []\nskills: []\nextensions: []\n---\nReport readiness.\n");
+		const cli = path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+		mkdirSync(path.dirname(cli), { recursive: true });
+		writeFileSync(cli, "process.on('SIGTERM', () => {});\nrequire('node:fs').writeFileSync(" + JSON.stringify(path.join(root, "pid")) + ", String(process.pid));\n" +
+			"console.log(JSON.stringify({ type: 'message_end', message: { role: 'assistant', content: [{ type: 'text', text: 'Ready' }], stopReason: 'stop' } }));\nsetInterval(() => {}, 1000);");
+		process.argv[1] = cli;
+		let tool!: Tool;
+		registerSubagent({ registerTool: (value: Tool) => { tool = value; }, on: () => () => {} } as unknown as ExtensionAPI);
+		const result = await tool.execute("cancel", { agent: "fixture", task: "Report readiness.", taskName: "Check cancellation" }, controller.signal,
+			(update) => { if ((update.details as { messages?: unknown[] }).messages?.length) controller.abort(); }, {
+				cwd: root, hasUI: false, sessionManager: { getSessionFile: () => undefined },
+			} as never);
+		pid = Number(readFileSync(path.join(root, "pid"), "utf8"));
+		assert.equal((result.details as { stopReason: string }).stopReason, "aborted");
+		assert.throws(() => process.kill(pid!, 0), /ESRCH/);
+	} finally {
+		controller.abort();
+		if (pid) { try { process.kill(pid, "SIGKILL"); } catch { /* Already gone. */ } }
+		process.argv[1] = script;
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("unknown configured models and literal NULs fail before a child/worktree is created", async () => {
+	const root = mkdtempSync(path.join(os.tmpdir(), "pi-subagent-validation-"));
+	const previous = process.env.PI_CODING_AGENT_DIR; process.env.PI_CODING_AGENT_DIR = root;
+	try {
+		mkdirSync(path.join(root, "agents"));
+		copyFileSync(fileURLToPath(new URL("../../agents/builder.md", import.meta.url)), path.join(root, "agents", "builder.md"));
+		let tool!: Tool;
+		registerSubagent({ registerTool: (value: Tool) => { tool = value; }, on: () => () => {} } as unknown as ExtensionAPI);
+		const ctx = { cwd: root, hasUI: false, sessionManager: { getSessionFile: () => undefined }, modelRegistry: { find: () => undefined, hasConfiguredAuth: () => false } };
+		const result = await tool.execute("validation", { agent: "builder", task: "Implement the repair.", taskName: "Check model preflight" }, undefined, undefined, ctx as never);
+		assert.equal(result.isError, true); assert.equal((result.details as { stopReason: string }).stopReason, "validation");
+		assert.match(JSON.stringify(result.content), /not configured/);
+		const invalid = await tool.execute("nul", { agent: "builder", task: "Implement the repair.\0", taskName: "Check NUL validation" }, undefined, undefined, ctx as never);
+		assert.equal(invalid.isError, true); assert.match(JSON.stringify(invalid.content), /Invalid task.*NUL/);
+	} finally {
+		if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+		rmSync(root, { recursive: true, force: true });
+	}
+});

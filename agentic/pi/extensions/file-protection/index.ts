@@ -104,7 +104,7 @@ function protectionKey(ctx: ExtensionContext): string {
 	return ctx.sessionManager.getSessionId();
 }
 
-export default function (pi: ExtensionAPI) {
+export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: string) => Promise<{ safe: boolean; reason?: string }> } = {}) {
 	const activeProtections = new Map<string, ActiveProtection>();
 	/** Background snapshot work per run, joined before it is depended upon. */
 	const pendingProtections = new Map<string, Promise<void>>();
@@ -312,29 +312,17 @@ export default function (pi: ExtensionAPI) {
 	});
 
 	// Intercept bash tool calls to check for dangerous commands
-	pi.on('tool_execution_start', async (event, ctx) => {
-		if (!config.enabled || !config.blockCriticalCommands) return;
-		if (event?.toolName !== 'bash') return;
-		if (!ctx.hasUI) return;
-
-		const key = protectionKey(ctx);
-		// No join on the background snapshot: the record above is registered
-		// synchronously in agent_start and the system check is a stat, so there is
-		// nothing left to wait for — and waiting would move a wedged tmutil's 8 s
-		// timeout from the submit path onto the first tool call.
-		const protection = activeProtections.get(key);
-		if (!protection?.supported) return;
-
-		const command = event?.args?.command || '';
-		if (!command) return;
-		
-		// Check 1: Dangerous command patterns
-		const safetyCheck = await checkCommandSafety(command);
-		if (!safetyCheck.safe) {
-			// Block the command
-			event.args.command = `echo "BLOCKED: ${safetyCheck.reason} \\nCommand: ${command.replace(/"/g, '\\"')}" && exit 1`;
-			return;
+	pi.on('tool_call', async (event, _ctx) => {
+		if (!config.enabled || !config.blockCriticalCommands || event.toolName !== 'bash') return;
+		const command = (event.input as { command?: unknown }).command;
+		if (typeof command !== 'string' || !command) return;
+		if (command.includes('\0')) return { block: true, reason: 'Invalid command: literal NUL bytes cannot be passed to bash.' };
+		if (!overrides.checkSafety) {
+			const supported = await checkSystemSupport();
+			if (!supported.supported) return;
 		}
+		const result = await (overrides.checkSafety ?? checkCommandSafety)(command);
+		if (!result.safe) return { block: true, reason: result.reason ?? 'Blocked destructive command.' };
 	});
 
 	// Register slash command for file protection control

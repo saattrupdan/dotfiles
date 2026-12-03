@@ -344,3 +344,18 @@ gh completion -s bash | zsh | fish | powershell
 - Draft PRs show `[WIP]` in listings.
 - **Copilot reviews:** `state: COMMENTED` means _changes requested_, not approval. See
   the "Review cycle" section for the full workflow.
+
+## Bounded CI monitoring
+
+Prefer one-shot status queries, for example:
+
+```sh
+gh pr checks PR_NUMBER --repo OWNER/REPO
+gh run view RUN_ID --repo OWNER/REPO --json status,conclusion,jobs
+```
+
+Pending/queued checks are not failed checks. Keep the run ID and latest head SHA.
+Do not restart an unchanged watch command indefinitely after tool timeouts. If a
+bounded watch is useful, inspect progress before waiting again; report unchanged
+pending gates rather than consuming another full timeout. Never rerun a workflow
+merely because monitoring timed out, or represent pending checks as passing.

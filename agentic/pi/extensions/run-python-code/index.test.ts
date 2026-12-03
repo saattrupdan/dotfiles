@@ -90,7 +90,7 @@ test("caps returned bytes and lines while preserving full output in a private fi
 
 test("rejects invalid aliases, options and timeouts before launching", async () => {
 	for (const input of [
-		{ code: "" }, { ssh_alias: "-oProxyCommand=bad" }, { ssh_alias: "alias;bad" },
+		{ code: "" }, { code: "pass\0" }, { cwd: "bad\0path" }, { python: "py\0thon" }, { ssh_alias: "-oProxyCommand=bad" }, { ssh_alias: "alias;bad" },
 		{ ssh_alias: "alias\nother" }, { python: "-c" }, { timeout: -1 }, { timeout: NaN }, { timeout: 86401 },
 	]) await assert.rejects(run({ code: "pass", ...input }));
 	await assert.rejects(run({ code: "pass" }, os.tmpdir(), AbortSignal.abort()), /cancelled/);

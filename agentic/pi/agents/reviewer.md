@@ -31,7 +31,7 @@ refuse:
       (file|diff|contents|source|code)"
     message: "Don't paste file or diff contents. Tell me the commit range (or `HEAD~N`)
       and I'll run `git diff` and `git show` myself."
-  - pattern: "\\b(read|return|send|give|show|paste|dump|provide|share|fetch|grab|pull|output)\\b[^.!?\\n]{0,40}\\b(full|entire|complete|whole|raw|verbatim)\\s+(file|files|contents|source|code|diff|listing|body)\\b"
+  - pattern: "\\b(return|send|give|show|paste|dump|provide|share|output)\\b[^.!?\\n]{0,40}\\b(full|entire|complete|whole|raw|verbatim)\\s+(file|files|contents|source|code|diff|listing|body)\\b"
     # Note: long regex on purpose — catches "read full file" requests
     message: "Don't ask me to read or return full file/diff contents. Tell me the
       commit range or file paths; I'll inspect with `git diff`, `git show`, and `read`

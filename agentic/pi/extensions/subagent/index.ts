@@ -18,7 +18,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { StringEnum, type Message } from "@earendil-works/pi-ai";
-import { type ExtensionAPI, getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, type ExtensionContext, getAgentDir, withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 
 import { Type } from "typebox";
 
@@ -27,9 +27,8 @@ import {
 	createWorktree,
 	findRepoRoot,
 	mergeAndCleanup,
+	preserveWorktree,
 	sweepOrphanedSubagentArtifacts,
-	type WorktreeCleanupResult,
-	type WorktreeHandle,
 } from "./worktree.ts";
 import {
 	encodeResponse,
@@ -95,65 +94,6 @@ function buildModelFallbacks(
 	return models.length > 0 ? models : [undefined];
 }
 
-interface GitCommandResult {
-	code: number;
-	stdout: string;
-	stderr: string;
-}
-
-function runGitForDiscard(cwd: string, args: string[]): Promise<GitCommandResult> {
-	return new Promise((resolve) => {
-		const proc = spawn("git", args, { cwd, stdio: ["ignore", "pipe", "pipe"] });
-		let stdout = "";
-		let stderr = "";
-		proc.stdout.on("data", (d: Buffer) => {
-			stdout += d.toString();
-		});
-		proc.stderr.on("data", (d: Buffer) => {
-			stderr += d.toString();
-		});
-		proc.on("close", (code) => resolve({ code: code ?? 0, stdout, stderr }));
-		proc.on("error", (err) => resolve({ code: 1, stdout, stderr: stderr + err.message }));
-	});
-}
-
-async function discardWorktreeAttempt(
-	handle: WorktreeHandle,
-	reason: string,
-): Promise<WorktreeCleanupResult> {
-	const messages = [reason];
-	const rmRes = await runGitForDiscard(handle.parentRepoRoot, [
-		"worktree",
-		"remove",
-		"--force",
-		handle.worktreePath,
-	]);
-	if (rmRes.code !== 0) {
-		try {
-			await fs.promises.rm(handle.worktreePath, { recursive: true, force: true });
-		} catch {
-			/* ignore */
-		}
-		const pruneRes = await runGitForDiscard(handle.parentRepoRoot, ["worktree", "prune"]);
-		if (pruneRes.code !== 0) {
-			messages.push(`Failed to prune worktree records: ${pruneRes.stderr.trim() || pruneRes.stdout.trim()}`);
-		}
-	}
-
-	const brRes = await runGitForDiscard(handle.parentRepoRoot, ["branch", "-D", handle.branchName]);
-	if (brRes.code !== 0 && !brRes.stderr.includes("not found")) {
-		messages.push(`Failed to delete branch ${handle.branchName}: ${brRes.stderr.trim() || brRes.stdout.trim()}`);
-	}
-
-	try {
-		await fs.promises.rm(path.dirname(handle.worktreePath), { recursive: true, force: true });
-	} catch {
-		/* ignore */
-	}
-
-	return { merged: false, skipped: true, message: messages.join(" ") };
-}
-
 type OnUpdateCallback = (partial: AgentToolResult<SingleResult>) => void;
 
 /**
@@ -182,6 +122,7 @@ async function runSingleAgent(
 	agentScope?: AgentScope,
 	sessionLabel?: string,
 	privateHistory = false,
+	modelRegistry?: Pick<ExtensionContext["modelRegistry"], "find" | "hasConfiguredAuth">,
 ): Promise<SingleResult> {
 	const agent = agents.find((a) => a.name === agentName && a.subagent);
 
@@ -377,14 +318,28 @@ async function runSingleAgent(
 					return currentResult;
 				}
 
+				// Validate canonical configured model references before creating worktrees.
+				// Availability cannot prove remote account entitlement; provider rejections remain terminal.
+				if (childModel && modelRegistry && /^[^/*?:]+\/[^*?]+$/.test(childModel) && !/:(off|minimal|low|medium|high|xhigh)$/.test(childModel)) {
+					const slash = childModel.indexOf("/");
+					const configured = modelRegistry.find(childModel.slice(0, slash), childModel.slice(slash + 1));
+					const error = !configured ? "Model is not configured: " + childModel :
+						!modelRegistry.hasConfiguredAuth(configured) ? "No configured authentication for model: " + childModel : undefined;
+					if (error) {
+						currentResult.exitCode = 1;
+						currentResult.stopReason = "validation";
+						currentResult.errorMessage = error;
+						return currentResult;
+					}
+				}
 				// If the agent declares worktree: true, spin up a fresh git worktree on a
-				// new branch for this model attempt. Failed attempts are discarded below;
+				// new branch for this model attempt. Failed attempts are retained below;
 				// only a successful child run is merged back into the parent worktree.
 				if (agent.worktree) {
 					const worktreeCwd = cwd ?? defaultCwd;
 					const repoRoot = await findRepoRoot(worktreeCwd);
 					if (!repoRoot) {
-						console.error("subagent: worktree requested but cwd is not a git repo; running in-place.");
+						throw new Error("Subagent requires an isolated worktree, but cwd is not a Git repository; refusing in-place execution.");
 					} else {
 						await sweepOrphanedSubagentArtifacts(repoRoot);
 						try {
@@ -412,6 +367,7 @@ async function runSingleAgent(
 				if (childModel) args.push("--model", childModel);
 				args.push(`Task: ${task}`);
 				let wasAborted = false;
+				let childUsedTools = false;
 				let spawnErrorMessage: string | undefined;
 				let exitTimeout: NodeJS.Timeout | undefined;
 
@@ -425,9 +381,13 @@ async function runSingleAgent(
 
 				const exitCode = await new Promise<number>((resolve) => {
 					let resolved = false;
+					let killTimer: NodeJS.Timeout | undefined;
+					let abortHandler: (() => void) | undefined;
 					const resolveOnce = (code: number) => {
 						if (resolved) return;
 						resolved = true;
+						if (killTimer) clearTimeout(killTimer);
+						if (abortHandler) signal?.removeEventListener("abort", abortHandler);
 						resolve(code);
 					};
 					const invocation = getPiInvocation(args);
@@ -458,17 +418,22 @@ async function runSingleAgent(
 					const proc = spawn(invocation.command, invocation.args, {
 						cwd: effectiveCwd ?? defaultCwd,
 						shell: false,
+						detached: true,
 						stdio: ["ignore", "pipe", "pipe", "pipe"],
 						env: childEnv,
 					});
 
+					const terminate = (signal: NodeJS.Signals) => {
+						try { if (proc.pid) process.kill(-proc.pid, signal); } catch { /* Process group already gone. */ }
+					};
 					// Exit timeout: start after last message, clear on process exit.
 					const startExitTimeout = () => {
 						if (exitTimeout) clearTimeout(exitTimeout);
 						exitTimeout = setTimeout(() => {
-							proc.kill("SIGTERM");
-							setTimeout(() => {
-								if (!proc.killed) proc.kill("SIGKILL");
+							spawnErrorMessage = "Subagent did not exit after its final event.";
+							terminate("SIGTERM");
+							killTimer = setTimeout(() => {
+								terminate("SIGKILL");
 							}, 5000);
 						}, exitTimeoutMs);
 					};
@@ -496,6 +461,7 @@ async function runSingleAgent(
 							startExitTimeout();
 						}
 
+						if (event.type === "tool_execution_start" || event.message?.role === "toolResult") childUsedTools = true;
 						if (event.type === "message_update" && event.message) transcript.stream(event.message as Message);
 
 						if (event.type === "message_end" && event.message) {
@@ -636,7 +602,7 @@ async function runSingleAgent(
 					});
 
 					proc.on("close", (code) => {
-						exitCodeValue = code ?? 0;
+						exitCodeValue = code ?? 1;
 						tryResolve();
 					});
 
@@ -651,11 +617,12 @@ async function runSingleAgent(
 						const killProc = () => {
 							wasAborted = true;
 							clearExitTimeout();
-							proc.kill("SIGTERM");
-							setTimeout(() => {
-								if (!proc.killed) proc.kill("SIGKILL");
+							terminate("SIGTERM");
+							killTimer = setTimeout(() => {
+								terminate("SIGKILL");
 							}, 5000);
 						};
+						abortHandler = killProc;
 						if (signal.aborted) killProc();
 						else signal.addEventListener("abort", killProc, { once: true });
 					}
@@ -670,9 +637,9 @@ async function runSingleAgent(
 				if (worktreeHandle) {
 					try {
 						const cleanup = modelAttemptFailed || parentAborted
-							? await discardWorktreeAttempt(
+							? await preserveWorktree(
 								worktreeHandle,
-								`Discarded worktree ${worktreeHandle.branchName} after failed model attempt.`,
+								`Preserved worktree ${worktreeHandle.branchName} after failed model attempt.`,
 							)
 							: await mergeAndCleanup(worktreeHandle, agentName, taskName);
 						currentResult.worktreeCleanup = cleanup;
@@ -705,13 +672,13 @@ async function runSingleAgent(
 				currentResult.modelAttempts = [...attempts];
 				lastResult = currentResult;
 
-				if (!retryModelAttempt) return currentResult;
+				if (!retryModelAttempt || worktreeHandle || childUsedTools) return currentResult;
 			} catch (err) {
 				if (worktreeHandle) {
 					try {
-						currentResult.worktreeCleanup = await discardWorktreeAttempt(
+						currentResult.worktreeCleanup = await preserveWorktree(
 							worktreeHandle,
-							`Discarded worktree ${worktreeHandle.branchName} after failed model attempt.`,
+							`Preserved worktree ${worktreeHandle.branchName} after failed model attempt.`,
 						);
 					} catch {
 						/* ignore; surface the original failure */
@@ -729,6 +696,7 @@ async function runSingleAgent(
 				attempts.push(attempt);
 				currentResult.modelAttempts = [...attempts];
 				lastResult = currentResult;
+				return currentResult;
 			} finally {
 				transcript.finish();
 			}
@@ -841,6 +809,12 @@ export default function (pi: ExtensionAPI) {
 		parameters: SubagentParams,
 
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
+			for (const [field, value] of Object.entries(params)) {
+				if ((typeof value === "string" && value.includes("\0")) ||
+					(Array.isArray(value) && value.some((entry) => typeof entry === "string" && entry.includes("\0")))) {
+					return { content: [{ type: "text", text: "Invalid " + field + ": literal NUL bytes cannot be passed to a child process." }], details: undefined, isError: true };
+				}
+			}
 			const agentScope = (params.agentScope as AgentScope | undefined) ?? "user";
 			const discovery = discoverAgents(ctx.cwd, agentScope);
 			const agents = delegatableAgents(discovery.agents);
@@ -909,6 +883,7 @@ export default function (pi: ExtensionAPI) {
 				agentScope,
 				sessionLabel,
 				ctx.sessionManager.getSessionFile() === undefined || process.env.PI_SUBAGENT_PRIVATE === "1",
+				ctx.modelRegistry,
 			);
 			// Covers the early-return paths inside runSingleAgent, which build their
 			// own SingleResult before any of them knows about the label.

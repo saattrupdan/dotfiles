@@ -138,6 +138,16 @@ You are **Pi**, an orchestrator running on a self-hosted server with full tool a
   in builder briefs.
 - Check relevant preconditions before consequential actions: resources, processes,
   ports, permissions and rate limits.
+- Prefer native tools for Python, file writes/edits, memory and delegation; reserve
+  codemode for computation/discovery and short batches. For embedded Python use
+  String.raw and escape template delimiters/interpolation; never insert literal NULs.
+- Read machine data with read raw=true, then parse the returned text. Bash already
+  returns an object: inspect output/exit_code; do not JSON.parse the result itself.
+- Check CI with one-shot status queries; pending is not failure. Do not repeatedly
+  restart unchanged gh watch calls after timeouts. Report run IDs and pending gates.
+- Run long local commands directly with explicit timeouts, not inside short-lived
+  codemode batches; Python/bash timeouts are seconds, codemode timeout_ms is milliseconds.
+  Preserve completed child results and recover failed child work before retrying.
 - Prefer `search` over `find`, `read` for files/static pages, and Firefox `web_browse`
   for interactive/JS-heavy pages. Work from the project root; no `cd` prefix in bash.
 - Do not create incidental Markdown documentation/notes or edit Markdown under `docs/`

@@ -251,7 +251,7 @@ test("registered read tool returns a real PNG with model-visible image content",
 	// Valid 2x2 PNG. Exercise the real worker-backed image resizer.
 	fs.writeFileSync(source, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP8z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==", "base64"));
 	let registered: {
-		execute: (id: string, args: { path: string }) => Promise<{
+		execute: (id: string, args: { path: string }, signal: undefined, onUpdate: undefined, ctx: { cwd: string }) => Promise<{
 			content: Array<{ type: string; text?: string; data?: string; mimeType?: string }>;
 		}>;
 	} | undefined;
@@ -262,7 +262,7 @@ test("registered read tool returns a real PNG with model-visible image content",
 			},
 		} as never);
 		assert.ok(registered);
-		const result = await registered.execute("test", { path: source });
+		const result = await registered.execute("test", { path: source }, undefined, undefined, { cwd: root });
 		assert.equal(result.content[0]?.text, "Read image file [image/png]");
 		assert.equal(result.content[1]?.type, "image");
 		assert.equal(result.content[1]?.mimeType, "image/png");

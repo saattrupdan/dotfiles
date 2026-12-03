@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AssistantMessageComponent, UserMessageComponent, ExtensionRunner, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { AssistantMessageComponent, UserMessageComponent, ExtensionRunner, SessionManager, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { installCompactToolSpacing } from "./layout.ts";
 import { Value } from "typebox/value";
@@ -233,6 +233,14 @@ test("codemode exposes enum choices, nested edit fields and timeout units before
 	assert.doesNotMatch(description, /Lengthy code guidance|Status label guidance/);
 });
 
+test("codemode declares structured return objects instead of encouraging double parsing", () => {
+	const { tool } = registration();
+	const bash = { ...catalogueTool("bash", Type.Object({ command: Type.String() })),
+		outputSchema: Type.Object({ output: Type.String(), exit_code: Type.Number() }) };
+	const description = tool!.prepareLoadout!(catalogueLoadout([bash]))?.descriptions?.codemode ?? "";
+	assert.match(description, /bash\(args: .*\): Promise<\{.*exit_code: number;.*output: string;/);
+});
+
 test("codemode lists typed callable inputs without prose or private tools", () => {
 	const { tool } = registration();
 	const read = catalogueTool("read-source", Type.Object({
@@ -313,7 +321,7 @@ function questionContext(id: string, answer: string, success = true) {
 	let sequence = 0;
 	return {
 		tools: [catalogueTool("question", Type.Object({ question: Type.String() }))],
-		sessionManager: { getBranch: () => [] },
+		sessionManager: SessionManager.inMemory("/tmp"),
 		modelRegistry: { getModelsOfType: () => [], getAvailableOfType: () => [] },
 		executeTool: async (name: string, args: { question: string }) => ({
 			toolCall: { id: `${id}/${++sequence}`, name, arguments: args },
@@ -353,7 +361,7 @@ test("dismissed questions are not displayed as user answers and concurrent scrip
 test("codemode runs with Pi's native non-enumerable tool context", async () => {
 	const { tool } = registration();
 	const runner = new ExtensionRunner([], createExtensionRuntime(), "/tmp",
-		{ getBranch: () => [] } as never, {} as never);
+		SessionManager.inMemory("/tmp"), {} as never);
 	const result = await tool!.execute("native-context", {
 		description: "Checking native context", code: 'text("Native context works");',
 	}, undefined, undefined, runner.createToolContext("native-context", undefined));

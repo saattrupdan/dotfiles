@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { Value } from "typebox/value";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -57,7 +58,7 @@ async function fixture(readOverrides: ReadExtensionOverrides = {}) {
 	runner.onError((error) => errors.push(error));
 	const tool = runner.getToolDefinition("skill")!;
 	return {
-		root, runner, loader, errors,
+		root, runner, loader, errors, parameters: tool.parameters,
 		async prompt() {
 			await runner.emitBeforeAgentStart({ messageType: "user", prompt: "Inspect a flaky test" }, {
 				customPrompt: "Fixture prompt", cwd: root, selectedTools: ["read", "skill"],
@@ -311,5 +312,15 @@ test("nested bash calls wait until guidance reaches the outermost result", async
 		assert.equal(guidance.split("Read the proposed PR body").length - 1, 1);
 		assert.notEqual((await f.runner.emitToolCall({ ...call, toolCallId: "model-retry", parentToolCallId: undefined }))?.block, true);
 		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});
+
+test("skill schema accepts exactly one nonblank selector", async () => {
+	const f = await fixture();
+	try {
+		for (const input of [{}, { name: "" }, { query: "  " }, { name: "drift-lens", query: "flaky" }, { name: "drift-lens", extra: true }])
+			assert.equal(Value.Check(f.parameters, input), false);
+		assert.equal(Value.Check(f.parameters, { name: "drift-lens" }), true);
+		assert.equal(Value.Check(f.parameters, { query: "flaky" }), true);
 	} finally { f.close(); }
 });

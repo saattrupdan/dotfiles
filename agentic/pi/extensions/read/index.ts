@@ -1,3 +1,4 @@
+import { readRemote } from "./remote.ts";
 import { readToolRenderers } from "../_tool-display/catalog.ts";
 /**
  * Index-backed `read` tool extension.
@@ -312,28 +313,36 @@ function docCachePath(key: string): string {
 /** Run `docling --to md` on a source (local path or URL) into `outputDir`. */
 function runDocling(outputDir: string, source: string, signal?: AbortSignal): Promise<{ status: number; stderr: string }> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) { reject(new Error("Document conversion cancelled.")); return; }
 		const proc = spawn("docling", ["--to", "md", "--device", "auto", "--output", outputDir, source], {
 			stdio: ["ignore", "ignore", "pipe"],
 		});
 		const err: Buffer[] = [];
 		proc.stderr.on("data", (d: Buffer) => err.push(d));
-		proc.on("close", (code) => resolve({ status: code ?? 1, stderr: Buffer.concat(err).toString() }));
-		proc.on("error", (e) => reject(e));
-		if (signal) signal.addEventListener("abort", () => proc.kill());
+		const abort = () => { proc.kill("SIGKILL"); };
+		const clear = () => signal?.removeEventListener("abort", abort);
+		proc.on("close", (code) => { clear(); resolve({ status: code ?? 1, stderr: Buffer.concat(err).toString() }); });
+		proc.on("error", (e) => { clear(); reject(e); });
+		signal?.addEventListener("abort", abort, { once: true });
+		if (signal?.aborted) abort();
 	});
 }
 
 function runPandoc(outputDir: string, source: string, signal?: AbortSignal): Promise<{ status: number; stderr: string }> {
 	return new Promise((resolve, reject) => {
+		if (signal?.aborted) { reject(new Error("Document conversion cancelled.")); return; }
 		const outputFile = path.join(outputDir, "output.md");
 		const proc = spawn("pandoc", [source, "-t", "markdown", "-o", outputFile], {
 			stdio: ["ignore", "ignore", "pipe"],
 		});
 		const err: Buffer[] = [];
 		proc.stderr.on("data", (d: Buffer) => err.push(d));
-		proc.on("close", (code) => resolve({ status: code ?? 1, stderr: Buffer.concat(err).toString() }));
-		proc.on("error", (e) => reject(e));
-		if (signal) signal.addEventListener("abort", () => proc.kill());
+		const abort = () => { proc.kill("SIGKILL"); };
+		const clear = () => signal?.removeEventListener("abort", abort);
+		proc.on("close", (code) => { clear(); resolve({ status: code ?? 1, stderr: Buffer.concat(err).toString() }); });
+		proc.on("error", (e) => { clear(); reject(e); });
+		signal?.addEventListener("abort", abort, { once: true });
+		if (signal?.aborted) abort();
 	});
 }
 
@@ -437,9 +446,10 @@ function guardResult(result: AgentToolResult<unknown>, filePath: string): AgentT
 /** Return a UTF-8-aligned byte range, with a continuation offset for the next batch. */
 function readBatch(
 	buffer: Buffer, filePath: string, offset: number, limit: number,
-	baseOffset = 0, totalBytes = buffer.length,
+	baseOffset = 0, totalBytes = buffer.length, raw = false,
 ): AgentToolResult<unknown> {
 	if (offset >= totalBytes) {
+		if (raw) return { content: [{ type: "text", text: "" }], details: { nextOffset: totalBytes, eof: true } };
 		return { content: [{ type: "text", text: `# ${filePath}: offset ${offset} is at or beyond EOF (${totalBytes} bytes).` }], details: undefined };
 	}
 	let start = offset - baseOffset;
@@ -455,20 +465,21 @@ function readBatch(
 		}
 	}
 	const next = baseOffset + end;
+	if (raw) return { content: [{ type: "text", text: buffer.subarray(start, end).toString("utf8") }], details: { nextOffset: next, eof: next === totalBytes } };
 	return {
 		content: [{ type: "text", text: `# ${filePath}: bytes ${baseOffset + start}-${next - 1} of ${totalBytes}; next offset=${next}${next === totalBytes ? " (EOF)" : ""}\n${buffer.subarray(start, end).toString("utf-8")}` }],
 		details: undefined,
 	};
 }
 
-function readLocalBatch(filePath: string, offset: number, limit: number): AgentToolResult<unknown> {
+function readLocalBatch(filePath: string, offset: number, limit: number, raw = false): AgentToolResult<unknown> {
 	const size = fs.statSync(filePath).size;
-	if (offset >= size) return readBatch(Buffer.alloc(0), filePath, offset, limit, offset, size);
+	if (offset >= size) return readBatch(Buffer.alloc(0), filePath, offset, limit, offset, size, raw);
 	const fd = fs.openSync(filePath, "r");
 	try {
 		const bytes = Buffer.allocUnsafe(Math.min(limit + 4, size - offset));
 		const read = fs.readSync(fd, bytes, 0, bytes.length, offset);
-		return readBatch(bytes.subarray(0, read), filePath, offset, limit, offset, size);
+		return readBatch(bytes.subarray(0, read), filePath, offset, limit, offset, size, raw);
 	} finally {
 		fs.closeSync(fd);
 	}
@@ -518,6 +529,7 @@ function listDirectory(absolutePath: string): AgentToolResult<unknown> {
 // ---------------------------------------------------------------------------
 
 const Params = Type.Object({
+	raw: Type.Optional(Type.Boolean({ description: "Return exact text without headers/outlines, suitable for JSON.parse. Cannot be combined with symbol; byte ranges remain bounded." })),
 	path: Type.String({ description: "Path to the file to read (relative, absolute, or ~/ for the home directory)." }),
 	symbol: Type.Optional(
 		Type.String({
@@ -583,6 +595,7 @@ function loadDeps(): Promise<ReadDeps> {
 
 export interface ReadExtensionOverrides {
 	convertHeic?: typeof convertHeicToJpeg;
+	convertDocument?: typeof convertToMarkdown;
 	resizeImage?: typeof resizeImage;
 }
 
@@ -596,13 +609,14 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			"Read local files, documents, and web pages; view/open local images; or list directories. Supports image inspection for JPEG, PNG, GIF, WebP, and HEIC/HEIF. The `path` may be a local path or an http(s) URL.\n" +
 			"  • Path is a directory → truncated listing of entries (dirs first, then files).\n" +
 			"  • Image (JPEG, PNG, GIF, WebP, HEIC/HEIF) → returned as image content; HEIC/HEIF is converted to an orientation-corrected JPEG.\n" +
-			"  • Document (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP) or URL → converted to Markdown via docling, then rendered exactly like any Markdown file (outline for large ones; read a section with symbol=\"<heading>\"). Conversions are cached, so re-reading the same document/URL is cheap.\n" +
+			"  • Document (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP) and HTML URL → converted to Markdown via docling, then rendered exactly like any Markdown file (outline for large ones; read a section with symbol=\"<heading>\"). Conversions are cached, so re-reading the same document/URL is cheap.\n" +
+			"  • raw=true → exact text without headers/outlines for parsing JSON or source. Not for images/directories.\n" +
 			"  • No symbol, small file → verbatim contents.\n" +
 			"  • No symbol, moderately large file → outline (module doc, classes/functions with signatures, type hints, and doc-first-line). Use the outline to pick a symbol.\n" +
 			"  • symbol set → body of that symbol only (supports 'Class.method').\n" +
 			"  • symbol=\"__preamble__\" → everything before the first class/function (imports, constants, module setup), subject to the output cap.\n" +
 			"  • Large text file or large result → warning with no contents. For local text files and converted documents/URLs, use offset and limit (byte offsets, up to 32768 bytes) to read bounded batches; follow the reported next offset. Do not combine ranges with symbol.\n" +
-			"Prefer `read` for fetching web pages — it's quicker and converts to Markdown via docling. Only use `web_browse` for interactive/JS-heavy pages that need clicking, typing, or JavaScript execution.",
+			"Plain text/JSON/source/diff URLs are read directly, without document conversion. Prefer `read` for fetching web pages — it's quicker and converts to Markdown via docling. Only use `web_browse` for interactive/JS-heavy pages that need clicking, typing, or JavaScript execution.",
 		parameters: Params,
 		outputSchema: Type.Union([
 			Type.String(),
@@ -610,10 +624,10 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 		]),
 
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
-			const { path: filePath, symbol, offset, limit } = params;
+			const { path: filePath, symbol, offset, limit, raw } = params;
 			const ranged = offset !== undefined || limit !== undefined;
-			if (ranged && symbol) {
-				return { content: [{ type: "text", text: "Choose either symbol or offset/limit, not both." }], details: undefined, isError: true };
+			if ((ranged || raw) && symbol) {
+				return { content: [{ type: "text", text: "Choose either symbol or offset/limit/raw, not both." }], details: undefined, isError: true };
 			}
 			// The final guard covers every branch (including indexed symbols, cached
 			// responses, and converted documents), not just the plain-file path.
@@ -642,7 +656,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				const sha = sha256String(filePath);
 				const key = cacheKey(sha, filePath, symbol);
 				const cached = dedupeCache.get(key);
-				if (!ranged && cached && cached.sha === sha) {
+				if (!raw && !ranged && cached && cached.sha === sha) {
 					return {
 						content: [{ type: "text", text: cached.text }],
 						details: { dedupe: true, callIndex: cached.callIndex },
@@ -650,14 +664,16 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				}
 				let markdown: string;
 				try {
-					markdown = await convertToMarkdown(filePath, sha, signal);
+					const cache = docCachePath(sha);
+					markdown = fs.existsSync(cache) ? fs.readFileSync(cache, "utf8") : await readRemote(filePath, overrides.convertDocument ?? convertToMarkdown, signal);
 				} catch (err) {
-					return { content: [{ type: "text", text: `Could not fetch ${filePath} via docling: ${(err as Error).message}` }], details: undefined, isError: true };
+					return { content: [{ type: "text", text: `Could not fetch ${filePath}: ${(err as Error).message}` }], details: undefined, isError: true };
 				}
+				if (raw) return rawText(Buffer.from(markdown, "utf8"), filePath, offset, limit);
 				if (ranged) return readBatch(Buffer.from(markdown, "utf-8"), filePath, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES);
 				const bytes = Buffer.byteLength(markdown, "utf-8");
 				if (bytes > MAX_SOURCE_BYTES) return sizeWarning(filePath, bytes);
-				const banner = `# ${filePath} — fetched and converted to Markdown via docling`;
+				const banner = `# ${filePath} — fetched URL content`;
 				const rendered = withBanner(renderContent(filePath, "page.md", markdown, symbol, outline, collapsedView, key, sha), banner);
 				const callIdx = ++callIndex.current;
 				if (!rendered.isError) cacheRead(key, { sha, callIndex: callIdx, text: textOf(rendered) });
@@ -669,7 +685,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				: filePath.startsWith("~/")
 					? path.join(os.homedir(), filePath.slice(2))
 					: filePath;
-			const absolutePath = path.resolve(localPath);
+			const absolutePath = path.resolve(ctx.cwd, localPath);
 
 			// 0. Keep the active main prompt preview-only (also through its symlink).
 			const agentDir = process.env.PI_CODING_AGENT_DIR ?? path.join(os.homedir(), ".pi", "agent");
@@ -702,12 +718,21 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 		try {
 			const stat = fs.statSync(absolutePath);
 			if (stat.isDirectory()) {
+				if (raw) return { content: [{ type: "text", text: "raw requires a plain text file, not a directory." }], details: undefined, isError: true };
 				return listDirectory(absolutePath);
 			}
 		} catch {
 			// fall through
 		}
 
+		if (raw) {
+			if (!fs.statSync(absolutePath).isFile() || isLikelyImage(absolutePath) || ALL_DOCUMENT_EXTENSIONS.has(path.extname(absolutePath).toLowerCase()))
+				return { content: [{ type: "text", text: "raw requires a plain text file, not a directory/image/document." }], details: undefined, isError: true };
+			if (ranged) return readLocalBatch(absolutePath, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES, true);
+			if (fs.statSync(absolutePath).size > MAX_RESULT_BYTES)
+				return { content: [{ type: "text", text: "Raw text exceeds 65536 bytes; use bounded offset/limit." }], details: undefined, isError: true };
+			return rawText(fs.readFileSync(absolutePath), filePath);
+		}
 		if (ranged && isLikelyImage(absolutePath)) {
 			return { content: [{ type: "text", text: "Byte ranges are only supported for text files, not images." }], details: undefined, isError: true };
 		}
@@ -768,7 +793,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			const sha = sha256(absolutePath);
 			const key = cacheKey(sha, absolutePath, symbol);
 			const cached = dedupeCache.get(key);
-			if (!ranged && cached && cached.sha === sha) {
+			if (!raw && !ranged && cached && cached.sha === sha) {
 				return {
 					content: [{ type: "text", text: cached.text }],
 					details: { dedupe: true, callIndex: cached.callIndex },
@@ -786,6 +811,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 					const converter = OPENDOCUMENT_EXTENSIONS.has(ext) ? "pandoc" : "docling";
 					return { content: [{ type: "text", text: `Could not convert ${path.basename(absolutePath)} via ${converter}: ${(err as Error).message}` }], details: undefined, isError: true };
 				}
+				if (raw) return rawText(Buffer.from(markdown, "utf8"), filePath, offset, limit);
 				if (ranged) return readBatch(Buffer.from(markdown, "utf-8"), filePath, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES);
 				const bytes = Buffer.byteLength(markdown, "utf-8");
 				if (bytes > MAX_SOURCE_BYTES) return sizeWarning(filePath, bytes);
@@ -973,7 +999,7 @@ function renderContent(
 		}
 		if (!hit) {
 			return {
-				content: [{ type: "text", text: `Symbol "${symbol}" not found in ${displayPath}.` }],
+				content: [{ type: "text", text: `Symbol "${symbol}" not found in ${displayPath}. Read without symbol to inspect the current outline.` }],
 				details: undefined,
 				isError: true,
 			};
@@ -1048,4 +1074,11 @@ function readOutsideRepo(
 	const content = fs.readFileSync(absolutePath, "utf-8");
 
 	return renderContent(absolutePath, absolutePath, content, symbol, outline, collapsedView, key, sha);
+}
+
+function rawText(buffer: Buffer, file: string, offset?: number, limit?: number): AgentToolResult<unknown> {
+	if (buffer.includes(0)) return { content: [{ type: "text", text: "raw requires text without literal NUL bytes." }], details: undefined, isError: true };
+	if (offset !== undefined || limit !== undefined) return readBatch(buffer, file, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES, 0, buffer.length, true);
+	if (buffer.length > MAX_RESULT_BYTES) return { content: [{ type: "text", text: "Raw text exceeds 65536 bytes; use bounded offset/limit." }], details: undefined, isError: true };
+	return { content: [{ type: "text", text: buffer.toString("utf8") }], details: undefined };
 }

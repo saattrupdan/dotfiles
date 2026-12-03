@@ -54,19 +54,6 @@ import Foundation
         print("{\"status\":\"success\",\"deleted\":\(toDelete),\"kept\":\(min(all.count, maxKeep))}")
     }
     
-    /// JSON-escape a string before embedding it in the output object. Quoting `"`
-    /// alone is not enough: a command containing a backslash (`grep -n "a\.b"`, a
-    /// `printf "\n"`) produced invalid JSON, the extension's `JSON.parse` threw, and
-    /// its fail-secure path blocked an ordinary command.
-    static func jsonEscape(_ s: String) -> String {
-        var r = s.replacingOccurrences(of: "\\", with: "\\\\")
-        r = r.replacingOccurrences(of: "\"", with: "\\\"")
-        r = r.replacingOccurrences(of: "\n", with: "\\n")
-        r = r.replacingOccurrences(of: "\r", with: "\\r")
-        r = r.replacingOccurrences(of: "\t", with: "\\t")
-        return r
-    }
-
     static func checkCommand(_ args: [String]) {
         let cmd = args.joined(separator: " ")
         var (c, h, m) = (false, false, false)
@@ -83,6 +70,9 @@ import Foundation
             }
         }
         let block = c || h
-        print("{\"command\":\"\(jsonEscape(cmd))\",\"shouldBlock\":\(block),\"critical\":\(c),\"high\":\(h),\"medium\":\(m)}")
+        let result: [String: Any] = ["command": cmd, "shouldBlock": block, "critical": c, "high": h, "medium": m]
+        if let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+           let json = String(data: data, encoding: .utf8) { print(json) }
+
     }
 }

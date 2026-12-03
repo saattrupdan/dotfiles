@@ -68,11 +68,14 @@ export async function runPythonCode(
 	signal?: AbortSignal,
 ): Promise<PythonResult> {
 	if (typeof input.code !== "string" || !input.code.trim()) throw new Error("Python code must not be empty.");
+	for (const [field, value] of Object.entries({ code: input.code, cwd: input.cwd, python: input.python, ssh_alias: input.ssh_alias, projectCwd: cwd })) {
+		if (typeof value === "string" && value.includes("\0")) throw new Error("Invalid " + field + ": literal NUL bytes cannot be executed or passed to a process.");
+	}
 	if (input.ssh_alias !== undefined && !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(input.ssh_alias))
 		throw new Error("ssh_alias must be an SSH config alias, not options or a command.");
 	const timeout = input.timeout ?? 120;
 	if (!Number.isFinite(timeout) || timeout <= 0 || timeout > 86400)
-		throw new Error("timeout must be between 0 and 86400 seconds (exclusive of 0).");
+		throw new Error("timeout must be between 0 and 86400 seconds (exclusive of 0). Units are seconds, not milliseconds; for two minutes use 120.");
 	const python = input.python ?? "python";
 	if (!python || python.startsWith("-") || python.includes("\0")) throw new Error("python must be an executable name or path.");
 	if (signal?.aborted) throw new Error("Python execution cancelled.");

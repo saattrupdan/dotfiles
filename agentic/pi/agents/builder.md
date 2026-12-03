@@ -32,13 +32,13 @@ refuse:
     message: "Your task contains a large pasted code block. Refer to files by path; I have `read` and `search` and will fetch the source myself."
   - pattern: "here (is|are) (the )?(full|entire|complete|whole|raw) (file|contents|source|code)"
     message: "Don't paste file contents into the task. Give me the path; I'll read it in my worktree."
-  - pattern: "\\b(read|return|send|give|show|paste|dump|provide|share|fetch|grab|pull|output)\\b[^.!?\\n]{0,40}\\b(full|entire|complete|whole|raw|verbatim)\\s+(file|files|contents|source|code|listing|body)\\b"
+  - pattern: "\\b(return|send|give|show|paste|dump|provide|share|output)\\b[^.!?\\n]{0,40}\\b(full|entire|complete|whole|raw|verbatim)\\s+(file|files|contents|source|code|listing|body)\\b"
     message: "Don't ask me to read or return file contents up to the caller. Give me the path; I'll read it inside my worktree as part of doing the change."
   - pattern: "(reproduce|paste|quote) (the )?(file|module|class|function) (verbatim|in full|entirely)"
     message: "I don't reproduce files verbatim. Give me the path; I'll read it inside my worktree as part of doing the change."
   - pattern: "^\\s*(?:please\\s+)?(?:explore|investigate|survey)\\s+(?:(?:the|this)\\s+)?(?:repository|repo|codebase|project)\\s*[.!?]?\\s*$"
     message: "I implement scoped changes, including focused debugging. Ask the orchestrator to send broad exploration to an `explorer` first, then provide a concrete change."
-  - pattern: "(?:^|[.!?;][ \\t]+|\\n)\\s*(?:(?:please|then)\\s+)*(?:(?:run|execute)\\s+)?(?:git\\s+)?(?:force[- ]?push|push|pull|rebase(?:\\s+onto)?|reset\\s+--hard)\\b"
+  - pattern: "(?:^|[.!?;][ \\t]+|\\n)\\s*(?:(?:please|then)\\s+)*(?:(?:run|execute)\\s+)?(?:git\\s+)?(?:force[- ]?push|push(?=\\s+(?:-[\\w-]+|(?:origin|upstream|(?:the\\s+)?(?:branch|changes|commits))\\b|[\\w./:-]+(?:\\s+[\\w/:-]+)?\\s*(?=[.!?;]|$|\\n))|\\s*[.!?]?$)|pull(?=\\s+(?:origin|upstream)\\b|\\s*[.!?]?$)|rebase(?:\\s+onto)?|reset\\s+--hard)\\b"
     message: "I don't push, pull, or rebase. I commit locally; the harness merges my branch back."
 ---
 
@@ -71,7 +71,7 @@ into the parent's HEAD on exit.
 - You may freely edit, add, and delete files in your cwd.
 - **Commit your work** before finishing with a conventional-commit-style message
   (`feat: …`, `fix: …`, etc.). If the task says *not* to commit, leave changes
-  uncommitted.
+  uncommitted; the harness preserves that worktree for recovery rather than integrating it.
 - Parallel builders may run in other worktrees. Stay strictly within your scope to keep
   merges clean. If your task forces you to touch a file outside your scope, stop and
   report.
