@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readdir, readFile, writeFile, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
+import test from "node:test";
+import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import registerBash from "../bash-output/index.ts";
+import registerPython from "../run-python-code/index.ts";
+
+const exec = promisify(execFile);
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until<T>(read: () => Promise<T> | T, accept: (value: T) => boolean, timeout = 10000): Promise<T> {
+	const end = Date.now() + timeout;
+	for (;;) { const value = await read(); if (accept(value)) return value; if (Date.now() > end) throw new Error("Timed out waiting for job outcome"); await pause(50); }
+}
+type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
+type Message = { details: { job_id: string; output: string; exit_code: number; truncated: boolean; reason?: string }; content: string };
+
+test("owned background bash/python lifecycle with real isolated tmux", { timeout: 90000 }, async (t) => {
+	const root = await mkdtemp(path.join(os.tmpdir(), "pi-background-test-"));
+	const socket = "pi-test-" + randomUUID();
+	const previous = process.env.TMUX;
+	const tmux = async (...args: string[]) => (await exec("tmux", ["-L", socket, ...args], { timeout: 5000, maxBuffer: 8 * 1024 * 1024 })).stdout.trimEnd();
+	await tmux("new-session", "-d", "-s", "unrelated", "-c", root);
+	const socketPath = await tmux("display-message", "-p", "-t", "unrelated", "#{socket_path}");
+	process.env.TMUX = socketPath + ",0,0";
+	t.after(async () => {
+		// This server belongs exclusively to this test. Never touch the user server.
+		await tmux("kill-server").catch(() => {});
+		if (previous === undefined) delete process.env.TMUX; else process.env.TMUX = previous;
+		await rm(root, { recursive: true, force: true });
+	});
+	function fixture() {
+		const definitions = new Map<string, Tool>();
+		const hooks: Array<() => Promise<void>> = [];
+		const messages: Message[] = [];
+		const session = SessionManager.inMemory(root);
+		const pi = {
+			registerTool: (tool: Tool) => definitions.set(tool.name, tool),
+			on: (name: string, handler: () => Promise<void>) => { if (name === "session_shutdown") hooks.push(handler); return () => {}; },
+			sendMessage: (message: Message, options: unknown) => { assert.deepEqual(options, { deliverAs: "steer", triggerTurn: true }); messages.push(message); },
+		} as unknown as ExtensionAPI;
+		registerBash(pi); registerPython(pi);
+		return { messages, session,
+			call: (name: string, params: object, signal?: AbortSignal) => definitions.get(name)!.execute(randomUUID(), params, signal, undefined, { cwd: root, sessionManager: session } as never),
+			close: async () => { for (const hook of hooks) await hook(); },
+			completion: (id: string) => until(() => messages.find((message) => message.details.job_id === id), Boolean),
+		};
+	}
+	const jobOf = (result: unknown) => {
+		const value = result as { isError?: boolean; content: unknown; structuredContent?: { job_id: string; tmux_session: string; status: string } };
+		assert.ok(!value.isError, JSON.stringify(value.content)); assert.ok(value.structuredContent); assert.equal(value.structuredContent.status, "running"); return value.structuredContent;
+	};
+	const exists = (name: string) => tmux("has-session", "-t", name).then(() => true, () => false);
+	const alive = (pid: number) => exec("ps", ["-p", String(pid), "-o", "stat="]).then(({ stdout }) => !!stdout.trim() && !stdout.trim().startsWith("Z"), () => false);
+	const group = async (pid: number) => (await exec("ps", ["-axo", "pid=,pgid="])).stdout.trim().split("\n").map((line) => line.trim().split(/\s+/).map(Number)).filter(([, pgid]) => pgid === pid).map(([id]) => id);
+	async function groupStopped(pids: number[]) { for (const pid of pids) await until(() => alive(pid), (value) => !value); }
+	async function stopped(name: string) { await until(() => exists(name), (value) => !value); }
+
+	await t.test("foreground remains the default; background returns before completion and steers once", async () => {
+		const f = fixture();
+		try {
+			const foreground = await f.call("bash", { command: "printf foreground" });
+			assert.equal((foreground as { structuredContent: { output: string } }).structuredContent.output, "foreground");
+			assert.deepEqual(f.messages, []);
+			const job = jobOf(await f.call("bash", { command: "sleep 0.8; printf background", background: true }));
+			assert.equal(f.messages.length, 0);
+			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_session_id"), f.session.getSessionId());
+			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_owner_pid"), String(process.pid));
+			const result = (await f.completion(job.job_id))!; assert.equal(result.details.output, "background"); assert.equal(result.details.exit_code, 0);
+			await stopped(job.tmux_session); await pause(300); assert.equal(f.messages.length, 1);
+			assert.deepEqual(await readdir(root), []);
+		} finally { await f.close(); }
+	});
+
+	await t.test("Python preserves large multiline source, cwd, environment, Unicode and failure status without job files", async () => {
+		const f = fixture();
+		try {
+			const expected = "quotes \" \u0060 $" + "{value} backslash \\ é 🐍";
+			const code = "# padding\n".repeat(30000) + "import json, os\nprint(json.dumps({\"text\": " + JSON.stringify(expected) + ", \"cwd\": os.getcwd(), \"session\": os.environ[\"PI_SESSION_ID\"]}, ensure_ascii=False))\n";
+			const job = jobOf(await f.call("python", { description: "Check source transport", code, background: true }));
+			const result = (await f.completion(job.job_id))!; assert.equal(result.details.exit_code, 0, result.content);
+			const output = JSON.parse(result.details.output); assert.equal(output.text, expected); assert.equal(output.cwd.replace("/private/var/", "/var/"), root.replace("/private/var/", "/var/")); assert.equal(output.session, f.session.getSessionId());
+			await stopped(job.tmux_session); assert.deepEqual(await readdir(root), []);
+			const failed = jobOf(await f.call("python", { description: "Check failure", code: "import sys\nprint(\"failure\", file=sys.stderr)\nraise SystemExit(7)", background: true }));
+			const error = (await f.completion(failed.job_id))!; assert.equal(error.details.exit_code, 7); assert.match(error.details.output, /failure/); await stopped(failed.tmux_session);
+		} finally { await f.close(); }
+	});
+
+	await t.test("large output stays bounded in tmux memory, including escaped output larger than one argv", async () => {
+		const f = fixture();
+		try {
+			const job = jobOf(await f.call("python", { description: "Check bounded output", code: "print(chr(9) * 80000)", background: true }));
+			const result = (await f.completion(job.job_id))!; assert.equal(result.details.exit_code, 0); assert.equal(result.details.truncated, true); assert.ok(Buffer.byteLength(result.details.output) <= 50 * 1024);
+			await stopped(job.tmux_session); assert.deepEqual(await readdir(root), []);
+		} finally { await f.close(); }
+	});
+
+	await t.test("timeouts kill the command group; cancellation and shutdown do not touch another owner", async () => {
+		const a = fixture(), b = fixture();
+		try {
+			const timed = jobOf(await a.call("bash", { command: "sleep 60 & wait", background: true, timeout: 1 }));
+			const pid = Number(await until(() => tmux("show-option", "-qv", "-t", timed.tmux_session, "@pi_command_pid"), Boolean));
+			const timedGroup = await until(() => group(pid), (pids) => pids.length >= 2);
+			const result = (await a.completion(timed.job_id))!; assert.equal(result.details.exit_code, 124); assert.equal(result.details.reason, "timeout"); await stopped(timed.tmux_session); await groupStopped(timedGroup);
+			const own = jobOf(await a.call("bash", { command: "sleep 60 & wait", background: true }));
+			const other = jobOf(await b.call("bash", { command: "sleep 60 & wait", background: true }));
+			const ownPid = Number(await until(() => tmux("show-option", "-qv", "-t", own.tmux_session, "@pi_command_pid"), Boolean));
+			const ownGroup = await until(() => group(ownPid), (pids) => pids.length >= 2);
+			await a.close(); await stopped(own.tmux_session); await groupStopped(ownGroup);
+			assert.equal(await exists(other.tmux_session), true); assert.equal(await exists("unrelated"), true); assert.equal(a.messages.length, 1);
+			const otherPid = Number(await until(() => tmux("show-option", "-qv", "-t", other.tmux_session, "@pi_command_pid"), Boolean));
+			const otherGroup = await until(() => group(otherPid), (pids) => pids.length >= 2);
+			await tmux("kill-session", "-t", other.tmux_session); const cancelled = (await b.completion(other.job_id))!; assert.notEqual(cancelled.details.exit_code, 0); await groupStopped(otherGroup);
+		} finally { await a.close(); await b.close(); }
+	});
+
+	await t.test("invalid input, background SSH, and pre-aborted launches have no job side effects", async () => {
+		const f = fixture(); const before = await tmux("list-sessions", "-F", "#{session_id}");
+		try {
+			for (const params of [{ description: "Reject SSH", code: "pass", ssh_alias: "server", background: true }, { description: "Reject NUL", code: "pass\0", background: true }, { description: "Reject timeout", code: "pass", timeout: 120000, background: true }]) assert.equal((await f.call("python", params)).isError, true);
+			assert.equal((await f.call("bash", { command: "printf forbidden", background: true }, AbortSignal.abort())).isError, true);
+			assert.equal(await tmux("list-sessions", "-F", "#{session_id}"), before); assert.equal(f.messages.length, 0);
+		} finally { await f.close(); }
+	});
+
+	await t.test("startup timeout or abort does not execute the command or leave a session", async () => {
+		const f = fixture();
+		try {
+			const job = jobOf(await f.call("bash", { command: "printf must-not-run", timeout: 0.001, background: true }));
+			const result = (await f.completion(job.job_id))!;
+			assert.equal(result.details.exit_code, 124); assert.equal(result.details.output, ""); await stopped(job.tmux_session);
+			const before = await tmux("list-sessions", "-F", "#{session_id}");
+			const controller = new AbortController();
+			const launch = f.call("python", { description: "Cancel launch", code: "# padding\n".repeat(100000) + "print('must-not-run')", background: true }, controller.signal);
+			await until(() => tmux("list-sessions", "-F", "#{session_id}"), (value) => value !== before);
+			controller.abort(); assert.equal((await launch).isError, true);
+			await until(() => tmux("list-sessions", "-F", "#{session_id}"), (value) => value === before);
+			assert.equal(f.messages.length, 1);
+		} finally { await f.close(); }
+	});
+
+	await t.test("cancelling while tmux acknowledges launch returns an error and stops the running command", async () => {
+		const f = fixture(), controller = new AbortController();
+		const previousPath = process.env.PATH;
+		const realTmux = (await exec("which", ["tmux"])).stdout.trim();
+		const marker = path.join(root, "acknowledging"), shim = path.join(root, "tmux");
+		// Delay only acknowledgement, forwarding every operation to the actual tmux server.
+		await writeFile(shim, [
+			"#!" + process.execPath,
+			"const {spawnSync}=require('node:child_process'); const fs=require('node:fs');",
+			"const args=process.argv.slice(2); const result=spawnSync(" + JSON.stringify(realTmux) + ",args,{stdio:'inherit'});",
+			"if(result.status===0 && args[0]==='set-option' && !args.includes('-u') && args.includes('@pi_input_count')) { fs.writeFileSync(" + JSON.stringify(marker) + ",'ready'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2000); }",
+			"process.exit(result.status ?? 1);",
+		].join("\n"), { mode: 0o700 });
+		const before = await tmux("list-sessions", "-F", "#{session_name}");
+		try {
+			process.env.PATH = root + path.delimiter + previousPath;
+			const launch = f.call("bash", { command: "sleep 60 & wait", background: true }, controller.signal);
+			await until(() => readFile(marker, "utf8").catch(() => ""), Boolean);
+			const sessions = await tmux("list-sessions", "-F", "#{session_name}");
+			const name = sessions.split("\n").find((value) => !before.split("\n").includes(value))!;
+			const pid = Number(await until(() => tmux("show-option", "-qv", "-t", name, "@pi_command_pid"), Boolean));
+			const pids = await until(() => group(pid), (value) => value.length >= 2);
+			controller.abort();
+			assert.equal((await launch).isError, true);
+			await stopped(name); await groupStopped(pids); assert.equal(f.messages.length, 0);
+		} finally {
+			controller.abort(); await f.close();
+			if (previousPath === undefined) delete process.env.PATH; else process.env.PATH = previousPath;
+			await rm(shim, { force: true }); await rm(marker, { force: true });
+		}
+	});
+
+	await t.test("SIGKILL of the owning Pi process reaps its running job and tmux session", async () => {
+		const extensionRoot = fileURLToPath(new URL("../", import.meta.url));
+		const source = [
+			'import { createRequire } from "node:module";',
+			'const {createJiti}=createRequire(' + JSON.stringify(path.join(extensionRoot, "_outliner/package.json")) + ')("jiti");',
+			'const jiti=createJiti(import.meta.url,{moduleCache:false});',
+			'const {default:register}=await jiti.import(' + JSON.stringify(path.join(extensionRoot, "bash-output/index.ts")) + ',{default:false});',
+			'const {SessionManager}=await import(' + JSON.stringify(path.join(extensionRoot, "node_modules/@earendil-works/pi-coding-agent/dist/index.js")) + ');',
+			'let tool; register({registerTool(value){tool=value},on(){return ()=>{}},sendMessage(){}});',
+			'const result=await tool.execute("crash",{command:"sleep 60 & wait",background:true},undefined,undefined,{cwd:' + JSON.stringify(root) + ',sessionManager:SessionManager.inMemory(' + JSON.stringify(root) + ')});',
+			'process.send(result); setInterval(()=>{},1000);',
+		].join("\n");
+		const owner = spawn(process.execPath, ["--input-type=module", "-e", source], { cwd: root, stdio: ["ignore", "ignore", "pipe", "ipc"] });
+		let diagnostics = ""; owner.stderr!.on("data", (value) => { diagnostics += value; });
+		try {
+			const message = await Promise.race([once(owner, "message"), once(owner, "exit").then(() => { throw new Error(diagnostics); })]);
+			const job = jobOf(message[0]);
+			const pid = Number(await until(() => tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_command_pid"), Boolean));
+			const pane = Number(await tmux("display-message", "-p", "-t", job.tmux_session, "#{pane_pid}"));
+			owner.kill("SIGKILL"); await once(owner, "exit");
+			await stopped(job.tmux_session); await until(() => alive(pid), (value) => !value); await until(() => alive(pane), (value) => !value);
+			assert.equal(await exists("unrelated"), true);
+		} finally { owner.kill("SIGKILL"); }
+	});
+});

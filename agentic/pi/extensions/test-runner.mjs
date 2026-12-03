@@ -86,3 +86,4 @@ await jiti.import(path.join(root, "question", "index.test.ts"), { default: false
 await jiti.import(path.join(root, "subagent", "worktree.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "remote.test.ts"), { default: false });
 await jiti.import(path.join(root, "file-protection", "index.test.ts"), { default: false });
+await jiti.import(path.join(root, "_background", "jobs.test.ts"), { default: false });

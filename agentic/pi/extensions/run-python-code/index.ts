@@ -1,15 +1,19 @@
 /** Execute multiline Python directly instead of wrapping it in bash/heredocs. */
+import path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { pythonCodeRenderers } from "../_tool-display/renderers.ts";
-import { runPythonCode } from "./runner.ts";
+import { runPythonCode, validatePythonInput } from "./runner.ts";
+import { BackgroundSchema, startBackground } from "../_background/jobs.ts";
 
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "python",
 		label: "python",
-		description: "Run multiline Python source locally or on an SSH config alias. Prefer this tool over bash Python heredocs, python -c, and shell-quoted Python snippets. Pass code as plain source with normal newlines, indentation, quotes, and Unicode; no shell escaping or heredoc delimiters. Uses uv run with the selected Python interpreter and project environment. Returns stdout/stderr, exit code, and a full-output file; output is limited to the last 2000 lines/50 KiB. Execution is cancelled on abort or timeout (default 120 seconds). SSH uses non-interactive authentication and requires uv on the remote PATH. Code runs with the same permissions as bash; respect the current agent's read-only or write restrictions.",
+		description: "Run multiline Python source locally or on an SSH config alias. Prefer this tool over bash Python heredocs, python -c, and shell-quoted Python snippets. Pass code as plain source with normal newlines, indentation, quotes, and Unicode; no shell escaping or heredoc delimiters. Uses uv run with the selected Python interpreter and project environment. Returns stdout/stderr, exit code, and a full-output file; output is limited to the last 2000 lines/50 KiB. Execution is cancelled on abort or timeout (default 120 seconds). SSH uses non-interactive authentication and requires uv on the remote PATH. Set background=true for a local tmux job that returns immediately and steers completion output/exit status back to Pi. Background SSH is not supported. Background jobs keep only the last 2000 lines/50 KiB in memory, no files, and stop on Pi session shutdown/reload or process crash. Existing timeout limits still apply. Code runs with the same permissions as bash; respect the current agent's read-only or write restrictions.",
+		outputSchema: Type.Union([Type.String(), BackgroundSchema]),
 		parameters: Type.Object({
+			background: Type.Optional(Type.Boolean({ default: false, description: "Run locally in an owned tmux job, returning immediately; completion arrives as a steering message." })),
 			description: Type.String({ description: "Brief single-line description of the action; aim for 1–5 words, for example Checking the API validation.", pattern: "^(?![\\s\\S]*[\\x00-\\x1F\\x7F-\\x9F])\\S+(?: \\S+)*$" }),
 			code: Type.String({ minLength: 1, pattern: "\\S", description: "Python source, including literal newlines and indentation. Do not wrap it in a shell command or heredoc." }),
 			ssh_alias: Type.Optional(Type.String({ description: "SSH config alias, for example sparkie. Omit to run locally." })),
@@ -20,9 +24,17 @@ export default function (pi: ExtensionAPI) {
 		async execute(_id, params, signal, onUpdate, ctx) {
 			onUpdate?.({ content: [], details: undefined });
 			try {
+				if (params.background) {
+					if (params.ssh_alias !== undefined) throw new Error("background=true supports local Python only; omit ssh_alias or use foreground execution.");
+					const { timeout, python } = validatePythonInput(params, ctx.cwd, signal);
+					return await startBackground(pi, {
+						executable: "uv", args: ["run", "--", python, "-u", "-c", "import sys; exec(compile(sys.stdin.read(), '<python>', 'exec'))"],
+						stdin: params.code, cwd: path.resolve(ctx.cwd, params.cwd ?? "."), timeout, label: params.description,
+					}, ctx, signal);
+				}
 				const result = await runPythonCode(params, ctx.cwd, signal);
 				const text = `${result.output || "(no output)"}\n\nExit code: ${result.exitCode ?? "terminated"}${result.truncated ? `\nOutput truncated. Full output: ${result.outputPath}` : ""}`;
-				return { content: [{ type: "text", text }], details: result, isError: result.exitCode !== 0 };
+				return { content: [{ type: "text", text }], details: result, structuredContent: text, isError: result.exitCode !== 0 };
 			} catch (error) {
 				return { content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], details: undefined, isError: true };
 			}
