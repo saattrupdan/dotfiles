@@ -7,7 +7,7 @@
   "hideThinkingBlock": true,
   "quietStartup": true,
   "codemode": {
-    "mode": "on",
+    "mode": "only",
     "inlineBudget": 0
   },
   "defaultProjectTrust": "always",
