@@ -38,10 +38,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { CustomEditor } from "@earendil-works/pi-coding-agent";
+import { CustomEditor, ExtensionInputComponent } from "@earendil-works/pi-coding-agent";
 import {
-	Key,
-	Text,
+	Input,
 	isKeyRelease,
 	isKeyRepeat,
 	isKittyProtocolActive,
@@ -59,6 +58,14 @@ import {
 	transcribeSyv,
 	type VoiceBackend,
 } from "./syv.ts";
+
+type VoiceContext = Pick<ExtensionContext, "hasUI" | "ui">;
+
+interface VoiceTextTarget {
+	getText(): string;
+	setText(text: string): void;
+	handleInput(data: string): void;
+}
 
 const STATUS_KEY = "voice-input";
 
@@ -154,7 +161,7 @@ let streamBackend: ChildProcess | null = null;
 let nudged = false;
 let lastToggleAt = 0;
 let maxDurationTimer: ReturnType<typeof setTimeout> | null = null;
-let liveCtx: ExtensionContext | null = null;
+let liveCtx: VoiceContext | null = null;
 let liveEditor: PttEditor | null = null; // current editor instance for inline updates
 let releasesSeen = false;
 let statusText: string | undefined;
@@ -185,7 +192,7 @@ let spaceRepeatFlushTimer: ReturnType<typeof setTimeout> | null = null;
 let holdWatchdog: ReturnType<typeof setTimeout> | null = null;
 let livePi: ExtensionAPI | null = null;
 
-export function setLiveCtx(pi: ExtensionAPI, ctx: ExtensionContext): void {
+export function setLiveCtx(pi: ExtensionAPI, ctx: VoiceContext): void {
 	livePi = pi;
 	liveCtx = ctx;
 }
@@ -229,14 +236,14 @@ export function releasesAvailable(): boolean {
 	return releasesSeen;
 }
 
-function setStatus(ctx: ExtensionContext, text: string | undefined): void {
+function setStatus(ctx: VoiceContext, text: string | undefined): void {
 	statusText = text;
 	// setStatus() calls requestRender() internally, so any custom surface that
 	// reads getStatusText() (splash's belowEditor widget) refreshes too.
 	if (ctx.hasUI) ctx.ui.setStatus(STATUS_KEY, text);
 }
 
-function notify(ctx: ExtensionContext, msg: string, type: "info" | "error" = "info"): void {
+function notify(ctx: VoiceContext, msg: string, type: "info" | "error" = "info"): void {
 	if (ctx.hasUI) ctx.ui.notify(msg, type);
 }
 
@@ -397,7 +404,7 @@ export function applyStreamEventToText(
 	return null;
 }
 
-function applyStreamEvent(ctx: ExtensionContext, event: StreamEvent): void {
+function applyStreamEvent(ctx: VoiceContext, event: StreamEvent): void {
 	if (!streamSession) return;
 	const editor = liveEditor === recordingEditor ? liveEditor : null;
 	// Still consume final metadata after dismissal, without touching a new editor
@@ -408,7 +415,7 @@ function applyStreamEvent(ctx: ExtensionContext, event: StreamEvent): void {
 	setStatus(ctx, update.status);
 }
 
-function parseStreamLines(ctx: ExtensionContext, text: string): void {
+function parseStreamLines(ctx: VoiceContext, text: string): void {
 	if (!streamSession) return;
 	streamSession.stdoutBuffer += text;
 	for (;;) {
@@ -426,7 +433,7 @@ function parseStreamLines(ctx: ExtensionContext, text: string): void {
 	}
 }
 
-function flushStreamLine(ctx: ExtensionContext): void {
+function flushStreamLine(ctx: VoiceContext): void {
 	if (!streamSession) return;
 	const line = streamSession.stdoutBuffer.trim();
 	streamSession.stdoutBuffer = "";
@@ -454,7 +461,7 @@ async function waitForClose(proc: ChildProcess, timeoutMs: number): Promise<void
 	}
 }
 
-function startStreamingBackend(ctx: ExtensionContext): void {
+function startStreamingBackend(ctx: VoiceContext): void {
 	const streamCmd = activeStreamCmd();
 	if (!streamSession || !streamCmd) return;
 	try {
@@ -502,7 +509,7 @@ function startStreamingBackend(ctx: ExtensionContext): void {
 	});
 }
 
-function startRawRecorder(ctx: ExtensionContext): ChildProcess | null {
+function startRawRecorder(ctx: VoiceContext): ChildProcess | null {
 	try {
 		return spawn(
 			CONFIG.recBin,
@@ -581,7 +588,7 @@ function clearHoldWatchdog(): void {
 }
 
 /** (Re)arm the watchdog that stops recording once the held key stops repeating. */
-function armHoldWatchdog(ctx: ExtensionContext): void {
+function armHoldWatchdog(ctx: VoiceContext): void {
 	clearHoldWatchdog();
 	holdWatchdog = setTimeout(() => {
 		holdWatchdog = null;
@@ -592,7 +599,7 @@ function armHoldWatchdog(ctx: ExtensionContext): void {
 }
 
 /** Start recording. Assumes preconditions were already checked. */
-function startRecording(ctx: ExtensionContext): void {
+function startRecording(ctx: VoiceContext): void {
 	recordingEditor = liveEditor;
 	fs.rmSync(WAV_PATH, { force: true });
 	streamSession = null;
@@ -675,7 +682,7 @@ async function stopRecorder(): Promise<void> {
 	if (recorder === proc) recorder = null;
 }
 
-async function stopStreamingBackend(ctx: ExtensionContext): Promise<string> {
+async function stopStreamingBackend(ctx: VoiceContext): Promise<string> {
 	const session = streamSession;
 	const proc = streamBackend;
 	if (!session) return "";
@@ -701,7 +708,7 @@ async function stopStreamingBackend(ctx: ExtensionContext): Promise<string> {
 	return "";
 }
 
-async function fallbackTranscribeFromStream(ctx: ExtensionContext, reason: string): Promise<string> {
+async function fallbackTranscribeFromStream(ctx: VoiceContext, reason: string): Promise<string> {
 	const chunks = streamSession?.pcmChunks ?? [];
 	if (chunks.length === 0 || Buffer.concat(chunks).length < 1024) return "";
 	writeWavFromPcm(WAV_PATH, chunks);
@@ -714,7 +721,7 @@ async function fallbackTranscribeFromStream(ctx: ExtensionContext, reason: strin
 }
 
 /** Stop recording (finalising audio), then transcribe and paste. */
-async function stopAndTranscribe(ctx: ExtensionContext): Promise<void> {
+async function stopAndTranscribe(ctx: VoiceContext): Promise<void> {
 	const targetEditor = liveEditor;
 	clearHoldWatchdog();
 	if (maxDurationTimer) {
@@ -818,7 +825,7 @@ async function stopAndTranscribe(ctx: ExtensionContext): Promise<void> {
 }
 
 /** Begin recording if idle and the toolchain is ready; otherwise nudge. */
-function beginIfReady(ctx: ExtensionContext): void {
+function beginIfReady(ctx: VoiceContext): void {
 	if (!ctx.hasUI || state !== "idle") return;
 	const problem = checkReady();
 	if (problem) {
@@ -830,7 +837,7 @@ function beginIfReady(ctx: ExtensionContext): void {
 }
 
 /** Tap-to-toggle entry point (legacy terminals with a non-typing key, `/talk`). */
-export function toggle(ctx: ExtensionContext): void {
+export function toggle(ctx: VoiceContext): void {
 	if (!ctx.hasUI || state === "transcribing") return;
 	if (state === "recording") void stopAndTranscribe(ctx);
 	else beginIfReady(ctx);
@@ -874,10 +881,28 @@ export class PttEditor extends CustomEditor {
 	// before handleInput, so key-up (which stops a hold) would never arrive.
 	wantsKeyRelease = true;
 
-	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, readonly onVoiceSubmit?: (text: string) => void) {
+	constructor(
+		tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager,
+		readonly onVoiceSubmit?: (text: string) => void,
+		private readonly textTarget?: VoiceTextTarget,
+	) {
 		super(tui, theme, keybindings, { embedWorkingStatus: true });
 		// eslint-disable-next-line @typescript-eslint/no-this-alias
 		liveEditor = this;
+	}
+
+	override getText(): string {
+		return this.textTarget ? this.textTarget.getText() : super.getText();
+	}
+
+	override setText(text: string): void {
+		if (this.textTarget) this.textTarget.setText(text);
+		else super.setText(text);
+	}
+
+	private typeInput(data: string): void {
+		if (this.textTarget) this.textTarget.handleInput(data);
+		else super.handleInput(data);
 	}
 
 	override handleInput(data: string): void {
@@ -903,7 +928,7 @@ export class PttEditor extends CustomEditor {
 		} catch {
 			// Never let a PTT bug break typing — fall through to normal editing.
 		}
-		super.handleInput(data);
+		this.typeInput(data);
 	}
 
 	private clearSpaceRepeatFlushTimer(): void {
@@ -917,7 +942,7 @@ export class PttEditor extends CustomEditor {
 		this.clearSpaceRepeatFlushTimer();
 		while (bufferedSpaceRepeats > 0) {
 			bufferedSpaceRepeats -= 1;
-			super.handleInput(" ");
+			this.typeInput(" ");
 		}
 	}
 
@@ -941,7 +966,7 @@ export class PttEditor extends CustomEditor {
 		continuationRepeatCount = 0;
 		bufferedSpaceRepeats = 0;
 		textBeforeSpace = this.getText();
-		super.handleInput(data);
+		this.typeInput(data);
 	}
 
 	/** Clear a dialog's pending tap/hold state before restoring its parent editor. */
@@ -961,7 +986,7 @@ export class PttEditor extends CustomEditor {
 	}
 
 	/** Returns true if the key was consumed; false to let it type normally. */
-	private handlePtt(data: string, ctx: ExtensionContext): boolean {
+	private handlePtt(data: string, ctx: VoiceContext): boolean {
 		// Busy ASR must not swallow fresh spaces in this or a restored editor.
 		if (state === "transcribing") return !KEY_IS_TYPING || isKeyRelease(data) || isKeyRepeat(data);
 		if (KEY_IS_TYPING) {
@@ -1006,7 +1031,7 @@ export class PttEditor extends CustomEditor {
 	 *     delay, then short/regular continuation gaps held past CONFIG.holdMs.
 	 *     Human tap runs are reset and typed as spaces rather than recording.
 	 */
-	private handleTypingHold(data: string, ctx: ExtensionContext): boolean {
+	private handleTypingHold(data: string, ctx: VoiceContext): boolean {
 		if (isKeyRelease(data)) {
 			if (holdTimer) {
 				cancelHoldDetection(); // released before threshold → it was a TAP
@@ -1028,7 +1053,7 @@ export class PttEditor extends CustomEditor {
 			if (holdTimer) return true; // repeat within the press window → suppress
 			if (isKeyRepeat(data)) return true; // kitty repeat safety
 			textBeforeSpace = this.getText();
-			super.handleInput(data); // insert the space immediately
+			this.typeInput(data); // insert the space immediately
 			holdTimer = setTimeout(() => {
 				holdTimer = null;
 				// Became a hold: remove the space we optimistically typed, then record.
@@ -1119,6 +1144,10 @@ export async function voiceAnswerInput(
 	if (signal?.aborted) return undefined;
 	return ui.custom<string | undefined>((tui, theme, keys, done) => {
 		const previousEditor = liveEditor;
+		const previousCtx = liveCtx;
+		// Extension imports are isolated by Pi; do not rely on voice-input having
+		// initialized this copy of the recording module.
+		liveCtx = { hasUI: true, ui };
 		let closed = false;
 		const restore = () => {
 			if (closed) return;
@@ -1133,6 +1162,7 @@ export async function voiceAnswerInput(
 				if (liveCtx) setStatus(liveCtx, undefined);
 			}
 			liveEditor = previousEditor;
+			liveCtx = previousCtx;
 		};
 		const finish = (answer: string | undefined) => {
 			if (closed) return;
@@ -1140,6 +1170,9 @@ export async function voiceAnswerInput(
 			done(answer);
 		};
 		const abort = () => finish(undefined);
+		const dialog = new ExtensionInputComponent(title, undefined, finish, abort);
+		const input = dialog.children.find((child): child is Input => child instanceof Input);
+		if (!input) throw new Error("Native question input is unavailable");
 		const editor = new PttEditor(tui, {
 			borderColor: (text) => theme.fg("borderMuted", text),
 			selectList: {
@@ -1149,29 +1182,26 @@ export async function voiceAnswerInput(
 				scrollInfo: (text) => theme.fg("muted", text),
 				noMatch: (text) => theme.fg("muted", text),
 			},
-		}, keys, finish);
+		}, keys, finish, {
+			getText: () => input.getValue(),
+			setText: (text) => input.setValue(text),
+			handleInput: (data) => dialog.handleInput(data),
+		});
 		editor.onSubmit = finish;
 		signal?.addEventListener("abort", abort, { once: true });
 		if (signal?.aborted) abort();
 		return {
-			get focused() { return editor.focused; },
-			set focused(value: boolean) { editor.focused = value; },
+			get focused() { return dialog.focused; },
+			set focused(value: boolean) { dialog.focused = value; },
 			wantsKeyRelease: true,
-			render(width: number) {
-				return [
-					...new Text(title, 1, 1).render(width),
-					...editor.render(width),
-					...new Text(getStatusText() ?? "Hold " + CONFIG.key + ": dictate & submit · Enter: submit · Esc: cancel", 1, 0).render(width),
-				];
-			},
-			invalidate() { editor.invalidate(); },
+			render: (width: number) => dialog.render(width),
+			invalidate() { dialog.invalidate(); },
 			handleInput(data: string) {
 				if (closed) return;
-				if (!isKeyRelease(data) && (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")))) abort();
-				else editor.handleInput(data);
+				editor.handleInput(data);
 				tui.requestRender();
 			},
-			dispose: restore,
+			dispose() { restore(); dialog.dispose(); },
 		};
-	});
+	}, { blocked: { kind: "question", message: title } });
 }

@@ -4,11 +4,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { setKittyProtocolActive } from "@earendil-works/pi-tui";
-import { CONFIG, PttEditor, cleanup, getState, setLiveCtx } from "../_voice-input/ptt.ts";
+import { CONFIG, PttEditor, cleanup, getState } from "../_voice-input/ptt.ts";
 import { test } from "node:test";
-import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import { initTheme, ExtensionInputComponent, type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import registerQuestion, { askLocally } from "./index.ts";
 import { configurePrompts, respondPrompt } from "../_remote_bridge/prompts.ts";
+
+initTheme("dark", false);
 
 const question = {
 	question: "Which actions should still need your approval? Select all that apply.\nThe agent may otherwise deploy fixes and UX improvements automatically.",
@@ -62,6 +64,7 @@ for (const [label, keys, expected] of [
 ] as const) {
 	test(`checkbox dialog handles ${label}`, async () => {
 		const ui = {
+			setStatus() {},
 			custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
 				let answer: unknown;
 				const view = await factory({ requestRender() {} } as never, { fg: (_color: string, text: string) => text } as never, { matches: () => false } as never, (result) => { answer = result; });
@@ -143,11 +146,11 @@ for (const mode of ["free text", "single other", "multiple other", "cancel durin
 		const keys = { matches: () => false } as unknown as ConstructorParameters<typeof PttEditor>[2];
 		const parent = new PttEditor(tui, { borderColor: (text: string) => text } as never, keys);
 		parent.setText("Unsent draft");
-		setLiveCtx({ sendUserMessage() { assert.fail("A voice answer must not send a user message"); } } as never, {
-			hasUI: true, ui: { setStatus() {}, notify() {} },
-		} as never);
+
 		let dialogTask: Promise<void> | undefined;
 		const ui = {
+			setStatus() {},
+			notify() {},
 			select: async (_title: string, choices: string[]) => choices.at(-1),
 			custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
 				let resolve!: (value: unknown) => void;
@@ -158,13 +161,14 @@ for (const mode of ["free text", "single other", "multiple other", "cancel durin
 					view.handleInput?.(" ");
 					view.handleInput?.("\r");
 				} else {
-					assert.match(view.render(80).join(" "), /Hold space/);
 					dialogTask = (async () => {
 						// Kitty key-up establishes release-driven detection before the hold.
 						view.handleInput?.("\x1b[32;1:3u");
 						view.handleInput?.(" ");
 						await delay(60);
 						assert.equal(getState(), "recording");
+						const native = new ExtensionInputComponent("What should we do?", undefined, () => {}, () => {});
+						assert.deepEqual(view.render(80), native.render(80), "Keep the original question input UI");
 						view.handleInput?.("\x1b[32;1:3u");
 						assert.equal(getState(), "transcribing");
 						if (mode === "cancel during ASR") {
