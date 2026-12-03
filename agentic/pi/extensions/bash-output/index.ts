@@ -1,10 +1,12 @@
 /** Main and replayed bash rows share their native rendering and collapsed status. */
 import { createBashToolDefinition, getShellConfig, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { backgroundMessageRenderer } from "../_background/messages.ts";
 import { Type } from "typebox";
 import { BackgroundSchema, startBackground } from "../_background/jobs.ts";
 import { bashToolRenderers } from "../_tool-display/catalog.ts";
 
 export default function (pi: ExtensionAPI) {
+	pi.registerMessageRenderer("background:complete", backgroundMessageRenderer);
 	const native = createBashToolDefinition(process.cwd());
 	pi.registerTool({ ...native, ...bashToolRenderers,
 		description: native.description + " Set background=true to run locally in an owned tmux job and return immediately. Completion (exit code and bounded output) arrives as a steering message. Jobs are killed when this Pi session closes/reloads or its process crashes. No job files or full-output log are retained. timeout remains seconds; omitted means no timeout. Cancel using tmux kill-session -t the returned tmux_session.",
@@ -17,7 +19,7 @@ export default function (pi: ExtensionAPI) {
 			if (params.background) {
 				try {
 					const shell = getShellConfig();
-					return await startBackground(pi, { executable: shell.shell, args: [...shell.args, params.command], cwd: ctx.cwd, timeout: params.timeout, label: "bash" }, ctx, signal);
+					return await startBackground(pi, { executable: shell.shell, args: [...shell.args, params.command], cwd: ctx.cwd, timeout: params.timeout, label: params.command.trim().split("\n", 1)[0].slice(0, 120) || "bash" }, ctx, signal);
 				} catch (error) {
 					return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }], details: undefined, isError: true };
 				}

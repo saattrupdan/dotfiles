@@ -19,7 +19,7 @@ const run = async (input: PythonInput, cwd = os.tmpdir(), signal?: AbortSignal):
 
 function tool(): Tool {
 	let registered!: Tool;
-	registerPython({ registerTool: (value: Tool) => { registered = value; } } as ExtensionAPI);
+	registerPython({ registerMessageRenderer() {}, registerTool: (value: Tool) => { registered = value; } } as ExtensionAPI);
 	return registered;
 }
 

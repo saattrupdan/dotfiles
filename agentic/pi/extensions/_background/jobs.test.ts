@@ -41,6 +41,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		const messages: Message[] = [];
 		const session = SessionManager.inMemory(root);
 		const pi = {
+			registerMessageRenderer() {},
 			registerTool: (tool: Tool) => definitions.set(tool.name, tool),
 			on: (name: string, handler: () => Promise<void>) => { if (name === "session_shutdown") hooks.push(handler); return () => {}; },
 			sendMessage: (message: Message, options: unknown) => { assert.deepEqual(options, { deliverAs: "steer", triggerTurn: true }); messages.push(message); },
@@ -185,7 +186,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			'const jiti=createJiti(import.meta.url,{moduleCache:false});',
 			'const {default:register}=await jiti.import(' + JSON.stringify(path.join(extensionRoot, "bash-output/index.ts")) + ',{default:false});',
 			'const {SessionManager}=await import(' + JSON.stringify(path.join(extensionRoot, "node_modules/@earendil-works/pi-coding-agent/dist/index.js")) + ');',
-			'let tool; register({registerTool(value){tool=value},on(){return ()=>{}},sendMessage(){}});',
+			'let tool; register({registerMessageRenderer(){},registerTool(value){tool=value},on(){return ()=>{}},sendMessage(){}});',
 			'const result=await tool.execute("crash",{command:"sleep 60 & wait",background:true},undefined,undefined,{cwd:' + JSON.stringify(root) + ',sessionManager:SessionManager.inMemory(' + JSON.stringify(root) + ')});',
 			'process.send(result); setInterval(()=>{},1000);',
 		].join("\n");

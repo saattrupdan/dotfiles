@@ -22,7 +22,7 @@ test("destructive input is blocked before execution in UI and headless modes, ne
 
 test("bash rejects literal NULs before execution and retains its native structured result", async () => {
 	let tool!: Parameters<ExtensionAPI["registerTool"]>[0];
-	registerBash({ registerTool: (value: typeof tool) => { tool = value; } } as never);
+	registerBash({ registerMessageRenderer() {}, registerTool: (value: typeof tool) => { tool = value; } } as never);
 	const invalid = await tool.execute("nul", { command: "printf invalid\0" }, undefined, undefined, { cwd: process.cwd(), sessionManager: SessionManager.inMemory(process.cwd()) } as never);
 	assert.equal(invalid.isError, true); assert.match(JSON.stringify(invalid.content), /literal NUL/);
 	const result = await tool.execute("object", { command: "printf safe" }, undefined, undefined, { cwd: process.cwd(), sessionManager: SessionManager.inMemory(process.cwd()) } as never);

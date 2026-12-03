@@ -1,5 +1,6 @@
 /** Execute multiline Python directly instead of wrapping it in bash/heredocs. */
 import path from "node:path";
+import { backgroundMessageRenderer } from "../_background/messages.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { pythonCodeRenderers } from "../_tool-display/renderers.ts";
@@ -7,6 +8,7 @@ import { runPythonCode, validatePythonInput } from "./runner.ts";
 import { BackgroundSchema, startBackground } from "../_background/jobs.ts";
 
 export default function (pi: ExtensionAPI) {
+	pi.registerMessageRenderer("background:complete", backgroundMessageRenderer);
 	pi.registerTool({
 		name: "python",
 		label: "python",
