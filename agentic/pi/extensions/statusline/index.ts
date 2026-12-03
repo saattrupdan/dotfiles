@@ -321,7 +321,16 @@ function buildStatusline(
 }
 
 function formatExtensionStatuses(footerData: ReadonlyFooterDataProvider): string[] {
-	return Array.from(footerData.getExtensionStatuses().entries())
+	const statuses = new Map(footerData.getExtensionStatuses());
+	// Bash and Python have separate extension runtimes; keep their bees together.
+	const bees: string[] = [];
+	for (const [key, text] of statuses) {
+		if (!key.startsWith("background-jobs:")) continue;
+		bees.push(sanitizeStatusText(text));
+		statuses.delete(key);
+	}
+	if (bees.length) statuses.set("background-jobs", bees.join(" "));
+	return Array.from(statuses.entries())
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([ext, text]) => {
 			const sanitized = sanitizeStatusText(text);

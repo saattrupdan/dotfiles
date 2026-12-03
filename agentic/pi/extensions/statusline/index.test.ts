@@ -7,8 +7,36 @@ import test from "node:test";
 
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import statusline, { readCurrentBranch, wrapStatusline } from "./index.ts";
+
+test("footer groups background bees from separate extension runtimes without a label or count", () => {
+	const statuses = new Map([["background-jobs:bash", "🐝 🐝"], ["background-jobs:python", "🐝"], ["fast", "⚡️"]]);
+	const footerData = { getExtensionStatuses: () => statuses } as unknown as ReadonlyFooterDataProvider;
+	const previous = process.env.PI_SANDBOX;
+	process.env.PI_SANDBOX = "1";
+	const hooks = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
+	let footer: { render(width: number): string[]; dispose(): void } | undefined;
+	const theme = { fg: (_color: string, text: string) => text };
+	const tui = { children: [], requestRender() {}, removeChild() {} };
+	const ctx = {
+		hasUI: true, cwd: "/tmp", getContextUsage: () => undefined,
+		sessionManager: { getEntries: () => [] },
+		ui: { setFooter: (factory: (tui: unknown, theme: unknown, data: ReadonlyFooterDataProvider) => NonNullable<typeof footer>) => { footer = factory(tui, theme, footerData); } },
+	} as unknown as ExtensionContext;
+	try {
+		statusline({ on: (name: string, callback: (event: unknown, ctx: ExtensionContext) => void) => hooks.set(name, callback) } as unknown as ExtensionAPI);
+		hooks.get("session_start")!({}, ctx);
+		assert.match(footer!.render(200).join(" "), /🐝 🐝 🐝/);
+		statuses.delete("background-jobs:bash");
+		statuses.delete("background-jobs:python");
+		assert.doesNotMatch(footer!.render(200).join(" "), /🐝/);
+	} finally {
+		footer?.dispose();
+		hooks.get("session_shutdown")!({}, ctx);
+		if (previous === undefined) delete process.env.PI_SANDBOX; else process.env.PI_SANDBOX = previous;
+	}
+});
 
 test("readCurrentBranch returns the active branch and hides detached/non-Git states", async () => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-statusline-branch-"));

@@ -8,7 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import registerBash from "../bash-output/index.ts";
 import registerPython from "../run-python-code/index.ts";
 
@@ -38,17 +38,28 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 	function fixture() {
 		const definitions = new Map<string, Tool>();
 		const hooks: Array<() => Promise<void>> = [];
+		const sessionHooks: Array<(event: unknown, ctx: ExtensionContext) => void> = [];
+		const statuses = new Map<string, string>();
 		const messages: Message[] = [];
 		const session = SessionManager.inMemory(root);
 		const pi = {
 			registerMessageRenderer() {},
 			registerTool: (tool: Tool) => definitions.set(tool.name, tool),
-			on: (name: string, handler: () => Promise<void>) => { if (name === "session_shutdown") hooks.push(handler); return () => {}; },
+			on: (name: string, handler: () => Promise<void>) => {
+				if (name === "session_shutdown") hooks.push(handler);
+				if (name === "session_start") sessionHooks.push(handler);
+				return () => {};
+			},
 			sendMessage: (message: Message, options: unknown) => { assert.deepEqual(options, { deliverAs: "steer", triggerTurn: true }); messages.push(message); },
 		} as unknown as ExtensionAPI;
-		registerBash(pi); registerPython(pi);
-		return { messages, session,
-			call: (name: string, params: object, signal?: AbortSignal) => definitions.get(name)!.execute(randomUUID(), params, signal, undefined, { cwd: root, sessionManager: session } as never),
+		// Pi supplies a distinct registration interface to each extension.
+		registerBash({ ...pi }); registerPython({ ...pi });
+		const context = { cwd: root, sessionManager: session, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => {
+			if (text === undefined) statuses.delete(key); else statuses.set(key, text);
+		} } } as unknown as ExtensionContext;
+		return { messages, session, statuses,
+			switchSession: (id: string) => { for (const hook of sessionHooks) hook({}, { ...context, sessionManager: { getSessionId: () => id } } as ExtensionContext); },
+			call: (name: string, params: object, signal?: AbortSignal) => definitions.get(name)!.execute(randomUUID(), params, signal, undefined, context as never),
 			close: async () => { for (const hook of hooks) await hook(); },
 			completion: (id: string) => until(() => messages.find((message) => message.details.job_id === id), Boolean),
 		};
@@ -75,7 +86,30 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_owner_pid"), String(process.pid));
 			const result = (await f.completion(job.job_id))!; assert.equal(result.details.output, "background"); assert.equal(result.details.exit_code, 0);
 			await stopped(job.tmux_session); await pause(300); assert.equal(f.messages.length, 1);
+			assert.equal(f.statuses.size, 0);
 			assert.deepEqual(await readdir(root), []);
+		} finally { await f.close(); }
+	});
+
+	await t.test("footer bees count running Bash and Python jobs in the current session", async () => {
+		const f = fixture();
+		const bees = () => [...f.statuses.values()].join(" ");
+		try {
+			assert.equal(bees(), "");
+			const bash = jobOf(await f.call("bash", { command: "sleep 60", background: true }));
+			assert.equal(bees(), "🐝");
+			const python = jobOf(await f.call("python", { description: "Hold bee", code: "import time; time.sleep(60)", background: true }));
+			assert.equal(bees(), "🐝 🐝");
+			f.switchSession("another-session");
+			assert.equal(bees(), "");
+			f.switchSession(f.session.getSessionId());
+			assert.equal(bees(), "🐝 🐝");
+			await tmux("kill-session", "-t", bash.tmux_session);
+			await f.completion(bash.job_id);
+			await until(bees, (text) => text === "🐝");
+			await f.close();
+			assert.equal(bees(), "");
+			await stopped(python.tmux_session);
 		} finally { await f.close(); }
 	});
 

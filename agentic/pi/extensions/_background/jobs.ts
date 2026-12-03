@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { processIdentity, tmux } from "./tmux.mjs";
 
@@ -24,8 +24,13 @@ class BackgroundJobs {
 	private poll?: ReturnType<typeof setInterval>;
 	private checking = false;
 	private closed = false;
+	private context?: ExtensionContext;
 
 	constructor(private readonly pi: ExtensionAPI) {
+		pi.on("session_start", (_event, ctx) => {
+			this.context = ctx;
+			this.updateStatus();
+		});
 		pi.on("session_shutdown", async () => {
 			this.closed = true;
 			if (this.poll) clearInterval(this.poll);
@@ -35,10 +40,18 @@ class BackgroundJobs {
 	}
 
 	start(command: BackgroundCommand, ctx: ExtensionToolContext, signal?: AbortSignal) {
+		this.context = ctx;
 		const launch = this.launch(command, ctx, signal);
 		this.launches.add(launch);
 		void launch.finally(() => this.launches.delete(launch)).catch(() => {});
 		return launch;
+	}
+
+	private updateStatus() {
+		const ctx = this.context;
+		if (!ctx?.hasUI) return;
+		const count = [...this.jobs.values()].filter((job) => job.ready && !job.delivered && job.conversation === ctx.sessionManager.getSessionId()).length;
+		ctx.ui.setStatus("background-jobs:" + this.token, count ? Array(count).fill("🐝").join(" ") : undefined);
 	}
 
 	private async launch(command: BackgroundCommand, ctx: ExtensionToolContext, signal?: AbortSignal) {
@@ -85,6 +98,7 @@ class BackgroundJobs {
 			await tmux(["set-option", "-t", session, "@pi_input_count", String(chunks.length)]);
 			if (this.closed || signal?.aborted) throw new Error("Background launch cancelled.");
 			job.ready = true;
+			this.updateStatus();
 			if (!this.poll) { this.poll = setInterval(() => { void this.collect(); }, 250); this.poll.unref(); }
 			const result = { status: "running" as const, job_id: name, tmux_session: name };
 			return { content: [{ type: "text" as const, text: "Started background job " + name + ". Completion will arrive as a steering message. Cancel with tmux kill-session -t " + name + "." }], details: undefined, structuredContent: result };
@@ -100,6 +114,7 @@ class BackgroundJobs {
 		if (await tmux(["show-option", "-qv", "-t", job.session, "@pi_owner_token"]).catch(() => "") === this.token)
 			await tmux(["kill-session", "-t", job.session]);
 		this.jobs.delete(job.id);
+		this.updateStatus();
 	}
 
 	private async collect() {
@@ -138,6 +153,7 @@ class BackgroundJobs {
 			}
 		} finally {
 			this.checking = false;
+			this.updateStatus();
 			if (!this.jobs.size && this.poll) { clearInterval(this.poll); this.poll = undefined; }
 		}
 	}
