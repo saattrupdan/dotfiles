@@ -51,7 +51,7 @@ for (const name of ["read", "write", "edit", "bash", "codemode", "python", "sear
 
 test("main bash and write registrations use the exact shared renderer functions", () => {
 	const definitions: Array<{ name: string; renderCall: unknown; renderResult: unknown }> = [];
-	const pi = { registerTool(definition: typeof definitions[number]) { definitions.push(definition); } };
+	const pi = { registerMessageRenderer() {}, registerTool(definition: typeof definitions[number]) { definitions.push(definition); } };
 	bashOutput(pi as never);
 	registerAutoloadRenderOverrides(pi as never);
 	for (const [index, shared] of [bashToolRenderers, writeToolRenderers].entries()) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
-import test from "node:test";
+import test, { after, describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters as stripAnsi } from "node:util";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
@@ -19,6 +19,8 @@ const nativeRender = native.AssistantMessageComponent.prototype.render;
 const theme = native.InteractiveMode.prototype.createExtensionUIContext.call({}).theme;
 const background = (line) => theme.bg("customMessageBg", line);
 const backgroundStart = theme.getBgAnsi("customMessageBg");
+describe("final answer highlighting", () => {
+after(() => installFinalAnswerHighlight(native, background, () => false));
 assert.equal(installFinalAnswerHighlight(native, background, () => true), true);
 
 function message(content = [{ type: "text", text: "A completed answer." }], stopReason = "stop") {
@@ -417,4 +419,5 @@ test("multipart answers have one outer padding pair without padding commentary o
 		assert.equal(stripAnsi(marked[0]).trim(), "");
 		assert.equal(stripAnsi(marked.at(-1)).trim(), "");
 	}
+});
 });

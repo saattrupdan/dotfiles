@@ -10,7 +10,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import loopExtension, { parseDuration, parseLoopArgs } from "./index.ts";
 import { loopHandoffEnv } from "../git-worktree-isolation/index.ts";
 import { createLaunchPlan, prepareBranchReturn } from "../git-worktree-isolation/git.ts";
@@ -326,9 +326,27 @@ function harness(
 	};
 }
 
+function approvalUI(onPrompt = () => {}): ExtensionUIContext {
+	return {
+		setStatus() {},
+		custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
+			onPrompt();
+			let answer: unknown;
+			const view = await factory({ terminal: { rows: 40 }, requestRender() {} } as never,
+				{ fg: (_color: string, text: string) => text } as never,
+				{ matches: () => false } as never, (value) => { answer = value; });
+			try {
+				view.handleInput?.("approved");
+				view.handleInput?.("\r");
+				return answer;
+			} finally { view.dispose?.(); }
+		},
+	} as unknown as ExtensionUIContext;
+}
+
 test("loop blocks questions while running and waiting, then restores them on stop", async () => {
 	let prompts = 0;
-	const ctx = { hasUI: true, ui: { input: async () => { prompts++; return "approved"; } } } as unknown as Parameters<typeof dispatchAsk>[0];
+	const ctx = { hasUI: true, ui: approvalUI(() => { prompts++; }) } as unknown as Parameters<typeof dispatchAsk>[0];
 	const ask = () => dispatchAsk(ctx, [{ question: "May this action proceed?" }], undefined);
 	const h = harness(undefined, { contextTokens: 2_000 });
 	try {
@@ -348,7 +366,7 @@ test("loop blocks questions while running and waiting, then restores them on sto
 test("questions return after loop completion, session changes and shutdown", async (t) => {
 	for (const outcome of ["completion", "session_start", "session_shutdown"] as const) {
 		await t.test(outcome, async () => {
-			const ctx = { hasUI: true, ui: { input: async () => "approved" } } as unknown as Parameters<typeof dispatchAsk>[0];
+			const ctx = { hasUI: true, ui: approvalUI() } as unknown as Parameters<typeof dispatchAsk>[0];
 			const h = harness();
 			try {
 				await h.command("--max-runs 1 work");
