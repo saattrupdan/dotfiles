@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import path from "node:path";
-import test, { after, describe } from "node:test";
+import test, { after, before, describe } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { stripVTControlCharacters as stripAnsi } from "node:util";
 import { getPackageDir } from "@earendil-works/pi-coding-agent";
@@ -21,7 +21,7 @@ const background = (line) => theme.bg("customMessageBg", line);
 const backgroundStart = theme.getBgAnsi("customMessageBg");
 describe("final answer highlighting", () => {
 after(() => installFinalAnswerHighlight(native, background, () => false));
-assert.equal(installFinalAnswerHighlight(native, background, () => true), true);
+before(() => assert.equal(installFinalAnswerHighlight(native, background, () => true), true));
 
 function message(content = [{ type: "text", text: "A completed answer." }], stopReason = "stop") {
 	return { role: "assistant", content, stopReason };
