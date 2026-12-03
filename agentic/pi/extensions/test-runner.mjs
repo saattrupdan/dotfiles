@@ -63,6 +63,7 @@ await jiti.import(path.join(root, "git-worktree-isolation", "git.test.ts"), { de
 await jiti.import(path.join(root, "read", "heic.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "size-guard.test.ts"), { default: false });
 await jiti.import(path.join(root, "read", "path.test.ts"), { default: false });
+await jiti.import(path.join(root, "read", "codemode.test.ts"), { default: false });
 await import(path.join(root, "read-groups", "index.test.mjs"));
 await import(path.join(root, "final-answer-highlight", "index.test.mjs"));
 await jiti.import(path.join(root, "subagent", "index.test.ts"), { default: false });

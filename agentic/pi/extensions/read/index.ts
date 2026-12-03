@@ -604,6 +604,10 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			"  • Large text file or large result → warning with no contents. For local text files and converted documents/URLs, use offset and limit (byte offsets, up to 32768 bytes) to read bounded batches; follow the reported next offset. Do not combine ranges with symbol.\n" +
 			"Prefer `read` for fetching web pages — it's quicker and converts to Markdown via docling. Only use `web_browse` for interactive/JS-heavy pages that need clicking, typing, or JavaScript execution.",
 		parameters: Params,
+		outputSchema: Type.Union([
+			Type.String(),
+			Type.Object({ type: Type.Literal("image"), data: Type.String(), mimeType: Type.String(), note: Type.String() }),
+		]),
 
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
 			const { path: filePath, symbol, offset, limit } = params;
@@ -613,7 +617,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			}
 			// The final guard covers every branch (including indexed symbols, cached
 			// responses, and converted documents), not just the plain-file path.
-			return guardResult(await (async (): Promise<AgentToolResult<unknown>> => {
+			const result = guardResult(await (async (): Promise<AgentToolResult<unknown>> => {
 			let deps: ReadDeps;
 			try {
 				deps = await loadDeps();
@@ -884,6 +888,15 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				details: undefined,
 			};
 			})(), filePath);
+			// Codemode otherwise flattens content to text, discarding image pixels.
+			// Leave failures unstructured so nested calls still reject with their error.
+			if (result.isError) return result;
+			const note = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
+			const image = result.content.find((block) => block.type === "image");
+			return {
+				...result,
+				structuredContent: image ? { type: "image", data: image.data, mimeType: image.mimeType, note } : note,
+			};
 		},
 
 		...readToolRenderers,
