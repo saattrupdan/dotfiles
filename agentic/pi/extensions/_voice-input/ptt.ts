@@ -37,9 +37,11 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import {
+	Key,
+	Text,
 	isKeyRelease,
 	isKeyRepeat,
 	isKittyProtocolActive,
@@ -157,6 +159,7 @@ let liveEditor: PttEditor | null = null; // current editor instance for inline u
 let releasesSeen = false;
 let statusText: string | undefined;
 let streamSession: StreamSession | null = null;
+let recordingEditor: PttEditor | null = null;
 
 // Tap-vs-hold state for a typing PTT key (e.g. space). The space is inserted
 // immediately on press (so typing feels instant); textBeforeSpace snapshots the
@@ -395,10 +398,13 @@ export function applyStreamEventToText(
 }
 
 function applyStreamEvent(ctx: ExtensionContext, event: StreamEvent): void {
-	if (!streamSession || !liveEditor) return;
-	const update = applyStreamEventToText(streamSession, event, liveEditor.getText());
-	if (!update) return;
-	liveEditor.setText(update.text);
+	if (!streamSession) return;
+	const editor = liveEditor === recordingEditor ? liveEditor : null;
+	// Still consume final metadata after dismissal, without touching a new editor
+	// or incorrectly retrying a successful stream through batch transcription.
+	const update = applyStreamEventToText(streamSession, event, editor?.getText() ?? "");
+	if (!update || !editor) return;
+	editor.setText(update.text);
 	setStatus(ctx, update.status);
 }
 
@@ -587,6 +593,7 @@ function armHoldWatchdog(ctx: ExtensionContext): void {
 
 /** Start recording. Assumes preconditions were already checked. */
 function startRecording(ctx: ExtensionContext): void {
+	recordingEditor = liveEditor;
 	fs.rmSync(WAV_PATH, { force: true });
 	streamSession = null;
 	streamBackend = null;
@@ -708,6 +715,7 @@ async function fallbackTranscribeFromStream(ctx: ExtensionContext, reason: strin
 
 /** Stop recording (finalising audio), then transcribe and paste. */
 async function stopAndTranscribe(ctx: ExtensionContext): Promise<void> {
+	const targetEditor = liveEditor;
 	clearHoldWatchdog();
 	if (maxDurationTimer) {
 		clearTimeout(maxDurationTimer);
@@ -738,6 +746,9 @@ async function stopAndTranscribe(ctx: ExtensionContext): Promise<void> {
 			}
 			text = await transcribe();
 		}
+
+		// The question may have been answered or dismissed while ASR was running.
+		if (liveEditor !== targetEditor) return;
 
 		// Post-process for command recognition (slash -> /, strip trailing punctuation)
 		text = postProcessTranscript(text);
@@ -775,10 +786,12 @@ async function stopAndTranscribe(ctx: ExtensionContext): Promise<void> {
 				
 				// Commands require explicit confirmation - don't auto-send
 				// Regular text is auto-sent after a brief delay for review/cancel
-				if (!isCommand) {
+				if (liveEditor.onVoiceSubmit) {
+					liveEditor.onVoiceSubmit(liveEditor.getText());
+				} else if (!isCommand) {
 					setTimeout(() => {
 						// Double-check editor wasn't cleared during the delay
-						if (liveEditor && liveEditor.getText() !== "") {
+						if (liveEditor && liveEditor === targetEditor && liveEditor.getText() !== "") {
 							const finalText = liveEditor.getText();
 							liveEditor.setText(""); // Clear editor
 							// Send as "steer" to interject into the current conversation flow
@@ -861,7 +874,7 @@ export class PttEditor extends CustomEditor {
 	// before handleInput, so key-up (which stops a hold) would never arrive.
 	wantsKeyRelease = true;
 
-	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) {
+	constructor(tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager, readonly onVoiceSubmit?: (text: string) => void) {
 		super(tui, theme, keybindings, { embedWorkingStatus: true });
 		// eslint-disable-next-line @typescript-eslint/no-this-alias
 		liveEditor = this;
@@ -931,6 +944,12 @@ export class PttEditor extends CustomEditor {
 		super.handleInput(data);
 	}
 
+	/** Clear a dialog's pending tap/hold state before restoring its parent editor. */
+	resetHold(): void {
+		cancelHoldDetection();
+		this.resetSpaceRepeatRun();
+	}
+
 	private resetSpaceRepeatRun(): void {
 		this.clearSpaceRepeatFlushTimer();
 		spaceRunLen = 0;
@@ -943,6 +962,8 @@ export class PttEditor extends CustomEditor {
 
 	/** Returns true if the key was consumed; false to let it type normally. */
 	private handlePtt(data: string, ctx: ExtensionContext): boolean {
+		// Busy ASR must not swallow fresh spaces in this or a restored editor.
+		if (state === "transcribing") return !KEY_IS_TYPING || isKeyRelease(data) || isKeyRepeat(data);
 		if (KEY_IS_TYPING) {
 			// Space needs a terminal that at least negotiated the Kitty protocol,
 			// so we get a discrete event per keystroke to time (iTerm2 AND Neovim's
@@ -1085,4 +1106,72 @@ export class PttEditor extends CustomEditor {
 		}
 		return true;
 	}
+}
+
+/** A focused answer editor: dictation completes this prompt, never a user message.
+ * Call inside the caller's existing interactiveQueue slot (do not queue again).
+ */
+export async function voiceAnswerInput(
+	ui: ExtensionUIContext,
+	title: string,
+	signal?: AbortSignal,
+): Promise<string | undefined> {
+	if (signal?.aborted) return undefined;
+	return ui.custom<string | undefined>((tui, theme, keys, done) => {
+		const previousEditor = liveEditor;
+		let closed = false;
+		const restore = () => {
+			if (closed) return;
+			closed = true;
+			signal?.removeEventListener("abort", abort);
+			editor.resetHold();
+			// Finish in-flight ASR without a destination. Stay busy until then so
+			// its async cleanup cannot touch a newer recording.
+			if (state !== "transcribing") {
+				cleanup();
+				state = "idle";
+				if (liveCtx) setStatus(liveCtx, undefined);
+			}
+			liveEditor = previousEditor;
+		};
+		const finish = (answer: string | undefined) => {
+			if (closed) return;
+			restore();
+			done(answer);
+		};
+		const abort = () => finish(undefined);
+		const editor = new PttEditor(tui, {
+			borderColor: (text) => theme.fg("borderMuted", text),
+			selectList: {
+				selectedPrefix: (text) => theme.fg("accent", text),
+				selectedText: (text) => theme.fg("accent", text),
+				description: (text) => theme.fg("muted", text),
+				scrollInfo: (text) => theme.fg("muted", text),
+				noMatch: (text) => theme.fg("muted", text),
+			},
+		}, keys, finish);
+		editor.onSubmit = finish;
+		signal?.addEventListener("abort", abort, { once: true });
+		if (signal?.aborted) abort();
+		return {
+			get focused() { return editor.focused; },
+			set focused(value: boolean) { editor.focused = value; },
+			wantsKeyRelease: true,
+			render(width: number) {
+				return [
+					...new Text(title, 1, 1).render(width),
+					...editor.render(width),
+					...new Text(getStatusText() ?? "Hold " + CONFIG.key + ": dictate & submit · Enter: submit · Esc: cancel", 1, 0).render(width),
+				];
+			},
+			invalidate() { editor.invalidate(); },
+			handleInput(data: string) {
+				if (closed) return;
+				if (!isKeyRelease(data) && (matchesKey(data, Key.escape) || matchesKey(data, Key.ctrl("c")))) abort();
+				else editor.handleInput(data);
+				tui.requestRender();
+			},
+			dispose: restore,
+		};
+	});
 }

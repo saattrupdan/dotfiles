@@ -1,4 +1,10 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { setKittyProtocolActive } from "@earendil-works/pi-tui";
+import { CONFIG, PttEditor, cleanup, getState, setLiveCtx } from "../_voice-input/ptt.ts";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import registerQuestion, { askLocally } from "./index.ts";
@@ -56,11 +62,13 @@ for (const [label, keys, expected] of [
 ] as const) {
 	test(`checkbox dialog handles ${label}`, async () => {
 		const ui = {
-			input: async () => "Custom restriction",
 			custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
 				let answer: unknown;
-				const view = await factory({ requestRender() {} } as never, {} as never, {} as never, (result) => { answer = result; });
-				for (const key of keys) view.handleInput?.(key);
+				const view = await factory({ requestRender() {} } as never, { fg: (_color: string, text: string) => text } as never, { matches: () => false } as never, (result) => { answer = result; });
+				if (view.wantsKeyRelease) {
+					view.handleInput?.("Custom restriction");
+					view.handleInput?.("\r");
+				} else for (const key of keys) view.handleInput?.(key);
 				view.dispose?.();
 				return answer;
 			},
@@ -115,3 +123,80 @@ test("successful question results preserve only the full question and submitted 
 		configurePrompts();
 	}
 });
+
+for (const mode of ["free text", "single other", "multiple other", "cancel during ASR", "silence"] as const) {
+	test("hold Space answers question: " + mode, async () => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pi-question-voice-"));
+		const saved = { ...CONFIG };
+		const recorder = path.join(dir, "recorder");
+		fs.writeFileSync(recorder, "#!" + process.execPath + "\nprocess.stdout.write(Buffer.alloc(2048)); setInterval(() => {}, 1000);\n", { mode: 0o700 });
+		const stream = path.join(dir, "stream.cjs");
+		const transcript = mode === "silence" ? "" : "/my dictated answer";
+		fs.writeFileSync(stream, "process.stdin.resume(); process.stdin.on('end', () => setTimeout(() => console.log(JSON.stringify({type:'final', text:" + JSON.stringify(transcript) + "})), 80));");
+		CONFIG.recBin = recorder;
+		CONFIG.streamCmd = JSON.stringify(process.execPath) + " " + JSON.stringify(stream);
+		CONFIG.transcribeCmd = "unused-fallback";
+		CONFIG.holdMs = 20;
+		setKittyProtocolActive(true);
+		const tui = { terminal: { rows: 40 }, requestRender() {} } as ConstructorParameters<typeof PttEditor>[0];
+		const theme = { fg: (_color: string, text: string) => text };
+		const keys = { matches: () => false } as unknown as ConstructorParameters<typeof PttEditor>[2];
+		const parent = new PttEditor(tui, { borderColor: (text: string) => text } as never, keys);
+		parent.setText("Unsent draft");
+		setLiveCtx({ sendUserMessage() { assert.fail("A voice answer must not send a user message"); } } as never, {
+			hasUI: true, ui: { setStatus() {}, notify() {} },
+		} as never);
+		let dialogTask: Promise<void> | undefined;
+		const ui = {
+			select: async (_title: string, choices: string[]) => choices.at(-1),
+			custom: async (factory: Parameters<ExtensionUIContext["custom"]>[0]) => {
+				let resolve!: (value: unknown) => void;
+				const result = new Promise((done) => { resolve = done; });
+				const view = await factory(tui, theme as never, keys, resolve);
+				if (!view.wantsKeyRelease) {
+					view.handleInput?.("\x1b[A");
+					view.handleInput?.(" ");
+					view.handleInput?.("\r");
+				} else {
+					assert.match(view.render(80).join(" "), /Hold space/);
+					dialogTask = (async () => {
+						// Kitty key-up establishes release-driven detection before the hold.
+						view.handleInput?.("\x1b[32;1:3u");
+						view.handleInput?.(" ");
+						await delay(60);
+						assert.equal(getState(), "recording");
+						view.handleInput?.("\x1b[32;1:3u");
+						assert.equal(getState(), "transcribing");
+						if (mode === "cancel during ASR") {
+							view.handleInput?.("\x1b");
+							for (const key of [" ", "with", " ", "spaces"]) parent.handleInput(key);
+							assert.equal(parent.getText(), "Unsent draft with spaces");
+						}
+						for (let i = 0; i < 200 && getState() !== "idle"; i++) await delay(10);
+						assert.equal(getState(), "idle");
+						if (mode === "silence") view.handleInput?.("\x1b");
+					})();
+					// Surface fixture failures instead of leaving a prompt hanging.
+					void dialogTask.catch(() => resolve(undefined));
+				}
+				const answer = await result;
+				view.dispose?.();
+				return answer;
+			},
+		} as unknown as ExtensionUIContext;
+		try {
+			const item = { question: "What should we do?", ...(mode.includes("other") ? { options: ["A", "B"], multiSelect: mode === "multiple other" } : {}) };
+			const result = await askLocally(ui, [item], undefined);
+			await dialogTask;
+			assert.deepEqual(result, mode === "cancel during ASR" || mode === "silence"
+				? { error: "User dismissed question.", answers: [] }
+				: { answers: [transcript] });
+			assert.equal(parent.getText(), mode === "cancel during ASR" ? "Unsent draft with spaces" : "Unsent draft");
+		} finally {
+			cleanup();
+			Object.assign(CONFIG, saved);
+			setKittyProtocolActive(false);
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
+	});
+}

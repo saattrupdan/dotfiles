@@ -24,6 +24,8 @@ import {
 	type QuestionResponse,
 } from "../_question_protocol/protocol.ts";
 
+import { voiceAnswerInput } from "../_voice-input/ptt.ts";
+
 const OTHER_LABEL = "Other (type your own)…";
 
 const Params = Type.Object({
@@ -108,7 +110,7 @@ async function askOneLocally(
 			if (!indices.length) return { error: "empty" };
 			const answers = indices.filter((i) => i < choiceList.length).map((i) => choiceList[i]);
 			if (indices.includes(choiceList.length)) {
-				const typed = await ui.input(title, undefined, { signal });
+				const typed = await voiceAnswerInput(ui, title, signal);
 				if (typed === undefined) return { error: "dismissed" };
 				if (!typed.trim()) return { error: "empty" };
 				answers.push(typed.trim());
@@ -121,7 +123,7 @@ async function askOneLocally(
 			const choice = await ui.select(title, choices, { signal });
 			if (choice === undefined) return { error: "dismissed" };
 			if (choice === OTHER_LABEL) {
-				const typed = await ui.input(title, undefined, { signal });
+				const typed = await voiceAnswerInput(ui, title, signal);
 				if (typed === undefined) return { error: "dismissed" };
 				if (!typed.trim()) return { error: "empty" };
 				return { answer: typed.trim() };
@@ -129,7 +131,7 @@ async function askOneLocally(
 			return { answer: choice };
 		}
 
-		const typed = await ui.input(title, undefined, { signal });
+		const typed = await voiceAnswerInput(ui, title, signal);
 		if (typed === undefined) return { error: "dismissed" };
 		if (!typed.trim()) return { error: "empty" };
 		return { answer: typed.trim() };
