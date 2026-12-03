@@ -16,8 +16,10 @@ function showStatus(ctx: { ui: { setStatus(key: string, text: string | undefined
 // user message is appended. These are its runtime fields (not the read-only ctx
 // facade); check their shape so an upstream change cannot silently save a turn.
 function setPersistence(manager: SessionManager, enabled: boolean, sessionDir?: string): void {
-	const internal = manager as unknown as { persist?: unknown; sessionFile?: unknown; sessionDir?: unknown };
+	const internal = manager as unknown as { persist?: unknown; sessionFile?: unknown; sessionDir?: unknown; customSessionDir?: unknown };
 	if (typeof internal.persist !== "boolean" || typeof internal.sessionDir !== "string" ||
+		!Object.hasOwn(internal, "customSessionDir") ||
+		(internal.customSessionDir !== undefined && typeof internal.customSessionDir !== "string") ||
 		(internal.sessionFile !== undefined && typeof internal.sessionFile !== "string")) {
 		throw new Error("Pi's session persistence internals changed; incognito cannot safely switch sessions.");
 	}
@@ -29,8 +31,11 @@ function setPersistence(manager: SessionManager, enabled: boolean, sessionDir?: 
 		if (!header || header.id !== manager.getSessionId()) throw new Error("Invalid new session header.");
 		// Do not call manager.newSession() here: Pi has already constructed the
 		// agent with this ID, so replacing it would desynchronize the runtime.
-		const directory = SessionManager.create(manager.getCwd(), sessionDir).getSessionDir();
+		const storage = SessionManager.create(manager.getCwd(), sessionDir);
+		const directory = storage.getSessionDir();
 		internal.sessionDir = directory;
+		// Pi 1.8 uses this metadata when replacing sessions, independently of sessionDir.
+		internal.customSessionDir = storage.getCustomSessionDir();
 		internal.sessionFile = path.join(directory, `${header.timestamp.replace(/[:.]/g, "-")}_${header.id}.jsonl`);
 		internal.persist = true;
 	} else {
