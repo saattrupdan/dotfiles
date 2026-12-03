@@ -25,8 +25,10 @@ class BackgroundJobs {
 	private checking = false;
 	private closed = false;
 	private context?: ExtensionContext;
+	private published = "";
 
 	constructor(private readonly pi: ExtensionAPI) {
+		pi.events.on("background:request-state", () => this.updateStatus(true));
 		pi.on("session_start", (_event, ctx) => {
 			this.context = ctx;
 			this.updateStatus();
@@ -47,11 +49,17 @@ class BackgroundJobs {
 		return launch;
 	}
 
-	private updateStatus() {
+	private updateStatus(force = false) {
 		const ctx = this.context;
-		if (!ctx?.hasUI) return;
-		const count = [...this.jobs.values()].filter((job) => job.ready && !job.delivered && job.conversation === ctx.sessionManager.getSessionId()).length;
-		ctx.ui.setStatus("background-jobs:" + this.token, count ? Array(count).fill("🐝").join(" ") : undefined);
+		if (!ctx) return;
+		const sessionId = ctx.sessionManager.getSessionId();
+		const count = [...this.jobs.values()].filter((job) => job.ready && !job.delivered && job.conversation === sessionId).length;
+		const state = JSON.stringify([sessionId, count]);
+		if (force || state !== this.published) {
+			this.published = state;
+			this.pi.events.emit("background:state", { owner: this.token, sessionId, count });
+		}
+		if (ctx.hasUI) ctx.ui.setStatus("background-jobs:" + this.token, count ? Array(count).fill("🐝").join(" ") : undefined);
 	}
 
 	private async launch(command: BackgroundCommand, ctx: ExtensionToolContext, signal?: AbortSignal) {

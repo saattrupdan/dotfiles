@@ -121,6 +121,7 @@ export async function createBroker(
     }
     if (
       (event.type === "agent_settled" &&
+        (event.data as { backgroundJobs?: boolean } | null)?.backgroundJobs !== true &&
         (event.data as { worktreeHandoff?: boolean } | null)?.worktreeHandoff !==
           true &&
         !(

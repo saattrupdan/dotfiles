@@ -227,6 +227,20 @@ test("a resumed parent inside its managed worktree registers as active during su
     send({ type: "event", kind: "agent_settled", data: null });
     await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(outcome(), "finished");
+    send({ type: "event", kind: "agent_start", data: null });
+    send({ type: "event", kind: "agent_settled", data: { backgroundJobs: true } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(store.session(publicId)!.state, "running");
+    assert.equal(store.session(publicId)!.idle, false);
+    assert.equal(store.session(publicId)!.completion, undefined);
+    assert.equal(connections.workingMessage(store.session(publicId)!), "Working...");
+    send({ type: "heartbeat", data: { idle: false, loop: false } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(store.session(publicId)!.state, "running");
+    send({ type: "event", kind: "agent_start", data: null });
+    send({ type: "event", kind: "agent_settled", data: { backgroundJobs: false } });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(store.session(publicId)!.state, "idle");
     const finished = store.session(publicId)!.completion!;
     assert.equal(finished.outcome, "finished");
     send({ type: "heartbeat", data: { idle: true, loop: false } });
@@ -298,6 +312,7 @@ test("a resumed parent inside its managed worktree registers as active during su
       .get(publicId)!;
     assert.deepEqual(JSON.parse(lastSettled.data as string), {
       outcome: "finished",
+      backgroundJobs: false,
       loopIteration: true,
     });
     const completions = store.db

@@ -433,6 +433,7 @@ export class Connections {
                 ...(this.worktreeHandoffs.get(session.sessionId)
                   ? { worktreeHandoff: true }
                   : {}),
+                backgroundJobs: (value.data as { backgroundJobs?: boolean } | null)?.backgroundJobs === true,
                 loopIteration:
                   typeof (value.data as { loopIteration?: unknown } | null)
                     ?.loopIteration === "boolean"
@@ -459,6 +460,7 @@ export class Connections {
             if (
               kind === "loop_completed" ||
               (kind === "agent_settled" &&
+                !(value.data as { backgroundJobs: boolean }).backgroundJobs &&
                 !(value.data as { loopIteration: boolean }).loopIteration &&
                 !(value.data as { worktreeHandoff?: boolean }).worktreeHandoff)
             )
@@ -467,13 +469,13 @@ export class Connections {
                 outcome: (value.data as { outcome: "finished" | "failed" }).outcome,
               };
             if (kind === "agent_settled") {
-              session.idle = true;
+              session.idle = !(value.data as { backgroundJobs: boolean }).backgroundJobs;
               session.state =
                 session.prompt?.state === "expired"
                   ? "answer_needed"
                   : session.prompt?.state === "pending"
                     ? "waiting"
-                    : "idle";
+                    : session.idle ? "idle" : "running";
             }
             if (kind === "prompt") {
               const prompt = value.data as Session["prompt"];

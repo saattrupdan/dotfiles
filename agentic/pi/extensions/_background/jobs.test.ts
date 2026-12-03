@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { once } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { mkdtemp, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -42,7 +42,14 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		const statuses = new Map<string, string>();
 		const messages: Message[] = [];
 		const session = SessionManager.inMemory(root);
+		const events = new EventEmitter();
+		const activity = new Map<string, number>();
+		events.on("background:state", ({ owner, sessionId, count }) => {
+			assert.equal(typeof sessionId, "string");
+			activity.set(owner, count);
+		});
 		const pi = {
+			events,
 			registerMessageRenderer() {},
 			registerTool: (tool: Tool) => definitions.set(tool.name, tool),
 			on: (name: string, handler: () => Promise<void>) => {
@@ -57,7 +64,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		const context = { cwd: root, sessionManager: session, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => {
 			if (text === undefined) statuses.delete(key); else statuses.set(key, text);
 		} } } as unknown as ExtensionContext;
-		return { messages, session, statuses,
+		return { messages, session, statuses, activity, events,
 			switchSession: (id: string) => { for (const hook of sessionHooks) hook({}, { ...context, sessionManager: { getSessionId: () => id } } as ExtensionContext); },
 			call: (name: string, params: object, signal?: AbortSignal) => definitions.get(name)!.execute(randomUUID(), params, signal, undefined, context as never),
 			close: async () => { for (const hook of hooks) await hook(); },
@@ -80,11 +87,11 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			const foreground = await f.call("bash", { command: "printf foreground" });
 			assert.equal((foreground as { structuredContent: { output: string } }).structuredContent.output, "foreground");
 			assert.deepEqual(f.messages, []);
-			const job = jobOf(await f.call("bash", { command: "sleep 0.8; printf background", background: true }));
+			const job = jobOf(await f.call("bash", { command: "sleep 0.8; printf background", description: "Check background output", background: true }));
 			assert.equal(f.messages.length, 0);
 			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_session_id"), f.session.getSessionId());
 			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_owner_pid"), String(process.pid));
-			const result = (await f.completion(job.job_id))!; assert.equal(result.details.output, "background"); assert.equal(result.details.exit_code, 0);
+			const result = (await f.completion(job.job_id))!; assert.match(result.content, /Check background output/); assert.doesNotMatch(result.content, /sleep 0.8/); assert.equal(result.details.output, "background"); assert.equal(result.details.exit_code, 0);
 			await stopped(job.tmux_session); await pause(300); assert.equal(f.messages.length, 1);
 			assert.equal(f.statuses.size, 0);
 			assert.deepEqual(await readdir(root), []);
@@ -94,21 +101,31 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 	await t.test("footer bees count running Bash and Python jobs in the current session", async () => {
 		const f = fixture();
 		const bees = () => [...f.statuses.values()].join(" ");
+		const active = () => [...f.activity.values()].reduce((sum, count) => sum + count, 0);
 		try {
 			assert.equal(bees(), "");
 			const bash = jobOf(await f.call("bash", { command: "sleep 60", background: true }));
 			assert.equal(bees(), "🐝");
 			const python = jobOf(await f.call("python", { description: "Hold bee", code: "import time; time.sleep(60)", background: true }));
 			assert.equal(bees(), "🐝 🐝");
+			assert.equal(active(), 2);
+			f.activity.clear();
+			f.events.emit("background:request-state");
+			assert.equal(active(), 2, "late consumers can recover both runtimes");
 			f.switchSession("another-session");
 			assert.equal(bees(), "");
+			assert.equal(active(), 0);
 			f.switchSession(f.session.getSessionId());
 			assert.equal(bees(), "🐝 🐝");
 			await tmux("kill-session", "-t", bash.tmux_session);
-			await f.completion(bash.job_id);
+			const cancelled = await f.completion(bash.job_id);
+			assert.match(cancelled!.content, /Bash job/);
+			assert.doesNotMatch(cancelled!.content, /sleep 60/);
 			await until(bees, (text) => text === "🐝");
+			assert.equal(active(), 1);
 			await f.close();
 			assert.equal(bees(), "");
+			assert.equal(active(), 0);
 			await stopped(python.tmux_session);
 		} finally { await f.close(); }
 	});
@@ -220,7 +237,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			'const jiti=createJiti(import.meta.url,{moduleCache:false});',
 			'const {default:register}=await jiti.import(' + JSON.stringify(path.join(extensionRoot, "bash-output/index.ts")) + ',{default:false});',
 			'const {SessionManager}=await import(' + JSON.stringify(path.join(extensionRoot, "node_modules/@earendil-works/pi-coding-agent/dist/index.js")) + ');',
-			'let tool; register({registerMessageRenderer(){},registerTool(value){tool=value},on(){return ()=>{}},sendMessage(){}});',
+			'let tool; register({events:{on(){},emit(){}},registerMessageRenderer(){},registerTool(value){tool=value},on(){return ()=>{}},sendMessage(){}});',
 			'const result=await tool.execute("crash",{command:"sleep 60 & wait",background:true},undefined,undefined,{cwd:' + JSON.stringify(root) + ',sessionManager:SessionManager.inMemory(' + JSON.stringify(root) + ')});',
 			'process.send(result); setInterval(()=>{},1000);',
 		].join("\n");

@@ -11,6 +11,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({ ...native, ...bashToolRenderers,
 		description: native.description + " Set background=true to run locally in an owned tmux job and return immediately. Completion (exit code and bounded output) arrives as a steering message. Jobs are killed when this Pi session closes/reloads or its process crashes. No job files or full-output log are retained. timeout remains seconds; omitted means no timeout. Cancel using tmux kill-session -t the returned tmux_session.",
 		parameters: Type.Object({ ...native.parameters.properties,
+			description: Type.Optional(Type.String({ minLength: 1, maxLength: 180, description: "Short human-readable task name for background jobs, never the shell command." })),
 			background: Type.Optional(Type.Boolean({ default: false, description: "Run in an owned tmux job; return immediately and steer completion back to this session." })),
 		}),
 		outputSchema: Type.Union([native.outputSchema!, BackgroundSchema]),
@@ -19,7 +20,7 @@ export default function (pi: ExtensionAPI) {
 			if (params.background) {
 				try {
 					const shell = getShellConfig();
-					return await startBackground(pi, { executable: shell.shell, args: [...shell.args, params.command], cwd: ctx.cwd, timeout: params.timeout, label: params.command.trim().split("\n", 1)[0].slice(0, 120) || "bash" }, ctx, signal);
+					return await startBackground(pi, { executable: shell.shell, args: [...shell.args, params.command], cwd: ctx.cwd, timeout: params.timeout, label: params.description?.trim() || "Bash job" }, ctx, signal);
 				} catch (error) {
 					return { content: [{ type: "text" as const, text: error instanceof Error ? error.message : String(error) }], details: undefined, isError: true };
 				}

@@ -7,7 +7,7 @@
   "nvim-tree.lua": { "branch": "master", "commit": "d0b8d652d3a776a29b09f9c14f87717e455c52f6" },
   "nvim-treesitter": { "branch": "main", "commit": "c82bf96f0a773d85304feeb695e1e23b2207ac35" },
   "nvim-web-devicons": { "branch": "master", "commit": "0dc0cfb0c6858041174a53c7aa4adaf65e994b3c" },
-  "pi-agent.nvim": { "branch": "main", "commit": "a3ed1cbac5a68e1319925d43771c3a87affa3bff" },
+  "pi-agent.nvim": { "branch": "main", "commit": "9249cd8351f4a215c09975fffa4038ca14d72724" },
   "plenary.nvim": { "branch": "master", "commit": "74b06c6c75e4eeb3108ec01852001636d85a932b" },
   "remote-nvim.nvim": { "branch": "main", "commit": "9992c2fb8bf4f11aca2c8be8db286b506f92efcb" },
   "ripgrep": { "branch": "master", "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f" },

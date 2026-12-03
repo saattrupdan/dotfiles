@@ -123,6 +123,9 @@ test("background, locked and stale clients receive completion, failure and input
     await tick();
     assert.equal(sent.length, 0, "a settled loop iteration must not notify the phone");
     broker.store.save(session);
+    emit("agent_settled", { outcome: "finished", backgroundJobs: true });
+    await tick();
+    assert.equal(sent.length, 0, "running background jobs must not send completion alerts");
     emit("agent_settled", { outcome: "finished", loopIteration: true });
     await tick();
     assert.equal(

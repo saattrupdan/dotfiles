@@ -27,7 +27,8 @@ export function installCompactToolSpacing(chat: Container, isTool: (child: Compo
 				const compact = (row: Component) => {
 					const details = row as unknown as { toolName?: string; result?: { details?: unknown }; expanded?: boolean };
 					if (details.toolName === "codemode" && !details.expanded && answeredQuestions(details.result?.details).length) return false;
-					return isTool(row) || isCompactionRow(row);
+					return isTool(row) || isCompactionRow(row)
+						|| (row as Component & { message?: { customType?: string } }).message?.customType === "background:complete";
 				};
 				const tool = compact(child);
 				if (tool && child.handleMouse && !mousePatched.has(child)) {

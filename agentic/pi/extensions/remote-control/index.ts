@@ -42,6 +42,9 @@ export default function (pi: ExtensionAPI) {
 	let stopped = false;
 	let stopping = false;
 	let settled = true;
+	const background = new Map<string, number>();
+	const hasBackgroundJobs = () => [...background.values()].some((count) => count > 0);
+	const isIdle = () => ctx.isIdle() && settled && !hasBackgroundJobs();
 	let loopIteration = false;
 	let retries = 0;
 	let registered = false;
@@ -184,7 +187,7 @@ export default function (pi: ExtensionAPI) {
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "",
 				thinking: pi.getThinkingLevel(),
 				capabilities: capabilities(),
-				idle: ctx.isIdle() && settled,
+				idle: isIdle(),
 				loop: isLoopActive(),
 				prompt: currentPrompt(),
 			},
@@ -466,7 +469,7 @@ export default function (pi: ExtensionAPI) {
 		if (registered)
 			send({
 				type: "heartbeat",
-				data: { idle: ctx.isIdle() && settled, loop: isLoopActive(), prompt: currentPrompt() },
+				data: { idle: isIdle(), loop: isLoopActive(), prompt: currentPrompt() },
 			});
 		drain();
 	}, 5000);
@@ -474,6 +477,8 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", (_e, next) => {
 		ctx = next;
 		settled = true;
+		background.clear();
+		pi.events.emit("background:request-state", undefined);
 		loopIteration = isLoopActive();
 		progress.clear();
 		configurePrompts({ publish: (prompt) => event("prompt", prompt), expire });
@@ -513,9 +518,16 @@ export default function (pi: ExtensionAPI) {
 		settled = true;
 		progress.clear();
 		persisted();
-		event("agent_settled", { loopIteration });
+		event("agent_settled", { loopIteration, backgroundJobs: hasBackgroundJobs() });
 		event("snapshot", next.sessionManager.buildSessionProjection().messages);
 		drain();
+	});
+	pi.events.on("background:state", (value) => {
+		const data = value as { owner: string; sessionId: string; count: number };
+		if (!ctx || data.sessionId !== ctx.sessionManager.getSessionId()) return;
+		if (data.count > 0) background.set(data.owner, data.count);
+		else background.delete(data.owner);
+		if (registered) send({ type: "heartbeat", data: { idle: isIdle(), loop: isLoopActive(), prompt: currentPrompt() } });
 	});
 	pi.events.on("thinking-status:override", (data) => {
 		const label =

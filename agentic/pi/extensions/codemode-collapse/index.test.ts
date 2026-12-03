@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { AssistantMessageComponent, UserMessageComponent, ExtensionRunner, SessionManager, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { CustomMessageComponent, AssistantMessageComponent, UserMessageComponent, ExtensionRunner, SessionManager, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { installCompactToolSpacing } from "./layout.ts";
+import { backgroundMessageRenderer } from "../_background/messages.ts";
 import { Value } from "typebox/value";
 import { Type } from "typebox";
 import { toolPresentation } from "../_tool-display/presentation.ts";
@@ -184,6 +185,27 @@ test("adjacent tools share a group while visible messages keep their separator",
 	assert.equal(transcriptLines(chat, 8).filter((line) => line.startsWith("✓")).length, 2);
 });
 
+test("background completions join tool rows but keep message separators", () => {
+	initTheme("dark");
+	const chat = new Container();
+	installCompactToolSpacing(chat);
+	const completion = new CustomMessageComponent({ role: "custom", customType: "background:complete", display: true,
+		timestamp: Date.now(), content: "Full job output", details: { label: "Check tests", exit_code: 0 } }, backgroundMessageRenderer, undefined, 0);
+	for (const row of [assistant("Before"), completeRow("Start tests"), completion, completeRow("Read results"), assistant("After")]) chat.addChild(row);
+	assert.deepEqual(transcriptLines(chat), ["", "Before", "", "✓ Start tests", "✓ Background: Check tests", "✓ Read results", "", "After"]);
+	completion.setExpanded(true);
+	assert.deepEqual(transcriptLines(chat), ["", "Before", "", "✓ Start tests", "Full job output", "✓ Read results", "", "After"]);
+	const messages = new Container();
+	installCompactToolSpacing(messages);
+	for (const row of [assistant("Before"), completion, assistant("After")]) messages.addChild(row);
+	assert.deepEqual(transcriptLines(messages), ["", "Before", "", "Full job output", "", "After"]);
+	const ordinary = new CustomMessageComponent({ role: "custom", customType: "notice", display: true, timestamp: Date.now(), content: "Notice" }, () => new Text("Notice", 0, 0));
+	const separate = new Container();
+	installCompactToolSpacing(separate);
+	for (const row of [completeRow("Tool"), ordinary, completeRow("Next")]) separate.addChild(row);
+	assert.deepEqual(transcriptLines(separate), ["", "✓ Tool", "", "Notice", "", "✓ Next"]);
+});
+
 test("clicks hit compacted tool rows after resize and expansion", () => {
 	const chat = new Container();
 	installCompactToolSpacing(chat);
@@ -356,6 +378,23 @@ test("dismissed questions are not displayed as user answers and concurrent scrip
 	assert.deepEqual((first.details as { questionAnswers: unknown }).questionAnswers, [{ question: "Your choice?", answer: "First answer" }]);
 	assert.deepEqual((second.details as { questionAnswers: unknown }).questionAnswers, [{ question: "Your choice?", answer: "Second answer" }]);
 	assert.equal((dismissed.details as { questionAnswers?: unknown }).questionAnswers, undefined);
+});
+
+test("background Bash inherits the codemode task name unless explicitly named", async () => {
+	const { tool } = registration();
+	const bash = catalogueTool("bash", Type.Object({ command: Type.String(), background: Type.Optional(Type.Boolean()), description: Type.Optional(Type.String()) }));
+	const context = {
+		...questionContext("background", ""), tools: [bash],
+		executeTool: async (name: string, args: object) => ({ toolCall: { id: "background", name, arguments: args },
+			result: { content: [{ type: "text", text: JSON.stringify(args) }], details: undefined }, isError: false }),
+	};
+	for (const [extra, expected] of [[", background: true", "Run project checks"], [', background: true, description: "Check lint"', "Check lint"], ["", undefined]] as const) {
+		const result = await tool!.execute("background", { description: "Run project checks", code: 'text(await tools.bash({ command: "printf done"' + extra + ' }));' }, undefined, undefined, context as never);
+		assert.notEqual(result.isError, true, JSON.stringify(result));
+		const content = JSON.stringify(result.content);
+		if (expected) assert.ok(content.includes(expected), content);
+		else assert.ok(!content.includes("Run project checks"), content);
+	}
 });
 
 test("codemode runs with Pi's native non-enumerable tool context", async () => {

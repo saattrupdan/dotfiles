@@ -7,6 +7,7 @@ export function captureQuestionAnswers<T extends ToolDefinition>(tool: T): T {
 		...tool,
 		async execute(id, args, signal, onUpdate, ctx) {
 			const questionAnswers: QuestionAnswer[] = [];
+			const description = args && typeof args === "object" && "description" in args && typeof args.description === "string" ? args.description : undefined;
 			const enrich = (result: AgentToolResult<unknown>): AgentToolResult<unknown> => questionAnswers.length ? {
 				...result,
 				details: { ...(result.details && typeof result.details === "object" ? result.details : {}),
@@ -14,6 +15,10 @@ export function captureQuestionAnswers<T extends ToolDefinition>(tool: T): T {
 			} : result;
 			const context = ctx && Object.create(ctx, {
 				executeTool: { value: async (...params: Parameters<typeof ctx.executeTool>) => {
+					const input = params[1];
+					if (params[0] === "bash" && input && typeof input === "object" && "background" in input && input.background === true
+						&& !("description" in input) && description !== undefined)
+						params[1] = { ...input, description };
 					const outcome = await ctx.executeTool(...params);
 					const details = outcome.result.details;
 					if (params[0] === "question" && !outcome.isError && details && typeof details === "object"
