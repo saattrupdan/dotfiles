@@ -1,5 +1,17 @@
 /** Narrow Google Workspace adapter: reads and unsent drafts, never sending. */
 import { spawn } from "node:child_process";
+import timers from "node:timers/promises";
+
+class ProcessFailure extends Error {
+	readonly rateLimited: boolean = false;
+	constructor(output: string) {
+		super("Request failed; check authentication and permissions");
+		try {
+			const { error } = JSON.parse(output) as { error?: { code?: number; reason?: string } };
+			this.rateLimited = error?.code === 429 || (error?.code === 403 && ["rateLimitExceeded", "userRateLimitExceeded"].includes(error.reason ?? ""));
+		} catch { /* Non-JSON failures are not known quota rejections. */ }
+	}
+}
 
 export type GoogleMethod = "gmail.users.getProfile" | "gmail.users.threads.list" | "gmail.users.threads.get" | "gmail.users.drafts.create" | "calendar.calendarList.list" | "calendar.events.list";
 export interface Message { id: string; threadId?: string; labelIds?: string[]; snippet?: string; internalDate?: string; payload?: { headers?: { name: string; value: string }[]; mimeType?: string; body?: { data?: string }; parts?: Message["payload"][] } }
@@ -28,7 +40,7 @@ export function runProcess(command: string, args: string[], options: { signal?: 
 		child.stderr.resume();
 		child.stdin.on("error", () => {});
 		child.on("error", () => finish(new Error("Could not start required executable")));
-		child.on("close", (code) => finish(code === 0 ? undefined : new Error("Request failed; check authentication and permissions")));
+		child.on("close", (code) => finish(code === 0 ? undefined : new ProcessFailure(output)));
 		child.stdin.end(options.input);
 	});
 }
@@ -37,7 +49,14 @@ export const google: Google = async <T>(method: GoogleMethod, params: Record<str
 	const args = [...method.split("."), "--params", JSON.stringify(params), "--format", "json"];
 	// The union above is the complete operation allowlist. No caller supplies a shell command.
 	if (body !== undefined) args.push("--json", JSON.stringify(body));
-	return JSON.parse(await runProcess("gws", args, { signal })) as T;
+	try { return JSON.parse(await runProcess("gws", args, { signal })) as T; }
+	catch (error) {
+		if (method === "gmail.users.drafts.create" || !(error instanceof ProcessFailure) || !error.rateLimited) throw error;
+		// Google enforces per-minute quotas. Give the window time to clear, once.
+		// Never replay a write whose first acknowledgement may have been lost.
+		await timers.setTimeout(65_000, undefined, { signal });
+		return JSON.parse(await runProcess("gws", args, { signal })) as T;
+	}
 };
 
 export function header(message: Message, name: string): string {
