@@ -8,10 +8,16 @@ export const TODOIST = "mcp__todoist__find_tasks_by_date";
 export const READ_TOOLS = [TODOIST, "recall_memory"];
 type Nested = Pick<ExtensionToolContext, "executeTool">;
 
+export class RequiredGoogleSourceError extends Error {
+	constructor(source: "Gmail" | "Calendar") {
+		super(source + " could not be read. Daily digest requires both Gmail and Calendar; sign in to Google and run /daily-digest again.");
+	}
+}
+
 export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSignal, now = new Date()): Promise<Bundle> {
 	const bundle: Bundle = { runId: randomUUID(), created: now.toISOString(), date: localDate(now), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, sources: [], coverage: [] };
 	const add = (source: Omit<Source, "ref">) => bundle.sources.push({ ...source, ref: "s" + (bundle.sources.length + 1) });
-	async function pages<T>(load: (token?: string) => Promise<{ items: T[]; next?: string }>, label: string, limit = Infinity): Promise<T[]> {
+	async function pages<T>(load: (token?: string) => Promise<{ items: T[]; next?: string }>, label: string, limit = Infinity, requiredSource?: "Gmail" | "Calendar"): Promise<T[]> {
 		const items: T[] = []; let token: string | undefined;
 		const tokens = new Set<string>();
 		try {
@@ -27,19 +33,23 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 				if (tokens.has(token)) throw new Error("Repeated pagination token");
 				tokens.add(token);
 			}
-		} catch { bundle.coverage.push(label + ": unavailable or incomplete; check connection, authentication and permissions."); }
+		} catch {
+			signal?.throwIfAborted();
+			if (requiredSource) throw new RequiredGoogleSourceError(requiredSource);
+			bundle.coverage.push(label + ": unavailable or incomplete; check connection, authentication and permissions.");
+		}
 		return items;
 	}
 	async function email() {
 		let account: string;
 		try { account = (await gws<{ emailAddress: string }>("gmail.users.getProfile", { userId: "me" }, undefined, signal)).emailAddress; if (!account) throw new Error(); }
-		catch { bundle.coverage.push("Gmail: unavailable; account could not be verified."); return; }
+		catch { signal?.throwIfAborted(); throw new RequiredGoogleSourceError("Gmail"); }
 		const found = new Map<string, boolean>();
 		for (const [label, q] of [["Recent Gmail (7 days)", "newer_than:7d -in:trash -in:spam"], ["Starred Gmail (any age)", "is:starred -in:trash -in:spam"]]) {
 			const threads = await pages(async (pageToken) => {
 				const result = await gws<{ threads?: { id: string }[]; nextPageToken?: string }>("gmail.users.threads.list", { userId: account, q, maxResults: 50, ...(pageToken ? { pageToken } : {}) }, undefined, signal);
 				return { items: result.threads ?? [], next: result.nextPageToken };
-			}, label);
+			}, label, Infinity, "Gmail");
 			for (const thread of threads) found.set(thread.id, found.get(thread.id) === true || q.startsWith("is:starred"));
 		}
 		const entries = [...found]; let next = 0;
@@ -56,7 +66,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 						when: latest.internalDate ? new Date(Number(latest.internalDate)).toISOString() : undefined,
 						url: "https://mail.google.com/mail/u/?authuser=" + encodeURIComponent(account) + "#all/" + encodeURIComponent(id),
 						text: messages.slice(-3).map((m) => ["From: " + header(m, "From"), "Date: " + header(m, "Date"), "Labels: " + (m.labelIds ?? []).join(","), messageText(m).slice(0, 1200)].join("\n")).join("\n---\n") });
-				} catch { bundle.coverage.push("Gmail: a thread could not be read; email coverage is incomplete."); }
+				} catch { signal?.throwIfAborted(); throw new RequiredGoogleSourceError("Gmail"); }
 			}
 		}));
 		bundle.coverage.push("Gmail: all threads from the recent 7 days plus starred threads of any age; last 3 messages and 1,200 characters per message. Older unstarred mail and omitted message content were not checked.");
@@ -65,7 +75,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 		const calendars = await pages(async (pageToken) => {
 			const result = await gws<{ items?: Calendar[]; nextPageToken?: string }>("calendar.calendarList.list", { showHidden: true, maxResults: 100, ...(pageToken ? { pageToken } : {}) }, undefined, signal);
 			return { items: result.items ?? [], next: result.nextPageToken };
-		}, "Calendar list", 100);
+		}, "Calendar list", 100, "Calendar");
 		const start = new Date(now); start.setHours(0, 0, 0, 0);
 		const end = new Date(start); end.setDate(end.getDate() + 8);
 		const seen = new Set<string>();
@@ -75,7 +85,7 @@ export async function collectSources(gws: Google, ctx: Nested, signal?: AbortSig
 			const events = await pages(async (pageToken) => {
 				const result = await gws<{ items?: CalendarEvent[]; nextPageToken?: string }>("calendar.events.list", { calendarId: cal.id, timeMin: start.toISOString(), timeMax: end.toISOString(), timeZone: bundle.timezone, singleEvents: true, orderBy: "startTime", maxResults: 100, ...(pageToken ? { pageToken } : {}) }, undefined, signal);
 				return { items: result.items ?? [], next: result.nextPageToken };
-			}, "Calendar " + (cal.summary ?? cal.id), 300);
+			}, "Calendar " + (cal.summary ?? cal.id), 300, "Calendar");
 			for (const event of events) {
 				if (seen.size >= 300) { bundle.coverage.push("Calendar: collection limit reached; remaining events were not checked."); break; }
 				const when = event.start?.dateTime ?? event.start?.date;

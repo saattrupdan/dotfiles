@@ -82,8 +82,10 @@ test("collector includes old stars, paginated tasks, deduplicated calendar event
 	assert.equal(result.sources.find((s) => s.kind === "memory")?.uncertain, true);
 });
 
-test("partial collection preserves available data and identifies failed sources", async () => {
+test("optional source failures preserve available Google data", async () => {
 	const gws: Google = async <T>(method: string): Promise<T> => {
+		if (method === "gmail.users.getProfile") return { emailAddress: "dan@example.com" } as T;
+		if (method === "gmail.users.threads.list") return {} as T;
 		if (method === "calendar.calendarList.list") return { items: [{ id: "primary" }] } as T;
 		if (method === "calendar.events.list") return { items: [{ id: "e", summary: "Standup", start: { date: "2026-11-30" } }] } as T;
 		throw new Error("No credentials");
@@ -91,7 +93,25 @@ test("partial collection preserves available data and identifies failed sources"
 	const ctx = { executeTool: async () => ({ isError: true, result: { content: [] } }) } as unknown as ExtensionToolContext;
 	const result = await collectSources(gws, ctx, undefined, now);
 	assert.equal(result.sources[0].title, "Standup");
-	for (const name of ["Gmail", "Todoist", "Memory"]) assert.ok(result.coverage.some((s) => s.startsWith(name + ":") && /unavailable/.test(s)));
+	for (const name of ["Todoist", "Memory"]) assert.ok(result.coverage.some((s) => s.startsWith(name + ":") && /unavailable/.test(s)));
+});
+
+test("any Gmail or Calendar read failure rejects collection instead of returning a partial digest", async t => {
+	for (const failing of ["gmail.users.getProfile", "gmail.users.threads.list", "gmail.users.threads.get", "calendar.calendarList.list", "calendar.events.list"]) {
+		await t.test(failing, async () => {
+			const gws: Google = async <T>(method: string): Promise<T> => {
+				if (method === failing) throw new Error("Request failed");
+				if (method === "gmail.users.getProfile") return { emailAddress: "dan@example.com" } as T;
+				if (method === "gmail.users.threads.list") return { threads: [{ id: "a" }] } as T;
+				if (method === "gmail.users.threads.get") return thread() as T;
+				if (method === "calendar.calendarList.list") return { items: [{ id: "primary" }] } as T;
+				if (method === "calendar.events.list") return { items: [] } as T;
+				throw new Error("Unexpected request");
+			};
+			const ctx = { executeTool: async () => ({ isError: false, result: { content: [{ type: "text", text: '{"tasks":[]}' }] } }) } as unknown as ExtensionToolContext;
+			await assert.rejects(collectSources(gws, ctx, undefined, now), /Gmail|Calendar/);
+		});
+	}
 });
 
 test("HTTP click creates exactly one unsent threaded reply even for concurrent or repeated clicks", async () => {
@@ -217,6 +237,24 @@ test("draft-only workflow tools require the manual command and guard unrelated w
 	assert.equal(hooks.get("tool_call")!({ toolName: "store_memory" }), undefined);
 	await hooks.get("session_shutdown")!({});
 	assert.equal(localDate(now), "2026-11-30");
+});
+
+test("failed Google collection opens sign-in once and cannot publish or silently retry", async () => {
+	type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
+	const tools = new Map<string, Tool>();
+	let command: { handler: (args: string, ctx: unknown) => Promise<void> } | undefined;
+	let signIns = 0;
+	const pi = { on() {}, registerCommand(_name: string, value: typeof command) { command = value; }, registerTool(tool: Tool) { tools.set(tool.name, tool); }, sendUserMessage() {} } as unknown as ExtensionAPI;
+	const gws: Google = async <T>(method: string): Promise<T> => {
+		if (method.startsWith("gmail.")) throw new Error("Authentication failed");
+		return { items: [] } as T;
+	};
+	dailyDigest(pi, gws, undefined, async () => { signIns++; });
+	const ctx = { abort() {}, ui: { notify() {} }, executeTool: async () => ({ isError: false, result: { content: [{ type: "text", text: '{"tasks":[]}' }] } }) } as unknown as ExtensionToolContext;
+	await command!.handler("", { isIdle: () => true, ui: { notify() {} } });
+	for (let retry = 0; retry < 2; retry++) await assert.rejects(tools.get("collect_daily_digest")!.execute("collect", {}, undefined, undefined, ctx));
+	assert.equal(signIns, 1);
+	await assert.rejects(tools.get("publish_daily_digest")!.execute("publish", { runId: "anything", digest: digest() }, undefined, undefined, ctx));
 });
 
 test("/daily-digest keeps run instructions out of chat and scoped to generation", async () => {

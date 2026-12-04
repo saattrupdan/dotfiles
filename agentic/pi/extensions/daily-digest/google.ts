@@ -1,6 +1,8 @@
 /** Narrow Google Workspace adapter: reads and unsent drafts, never sending. */
 import { spawn } from "node:child_process";
 import timers from "node:timers/promises";
+import { once } from "node:events";
+import { fileURLToPath } from "node:url";
 
 class ProcessFailure extends Error {
 	readonly rateLimited: boolean = false;
@@ -58,6 +60,13 @@ export const google: Google = async <T>(method: GoogleMethod, params: Record<str
 		return JSON.parse(await runProcess("gws", args, { signal })) as T;
 	}
 };
+
+/** The login must survive the scheduled digest exiting with failure. */
+export async function openGoogleSignIn(): Promise<void> {
+	const login = spawn(process.execPath, [fileURLToPath(new URL("../../services/google-login.mjs", import.meta.url))], { detached: true, stdio: "ignore" });
+	await once(login, "spawn");
+	login.unref();
+}
 
 export function header(message: Message, name: string): string {
 	return message.payload?.headers?.find((h) => h.name.toLowerCase() === name.toLowerCase())?.value ?? "";

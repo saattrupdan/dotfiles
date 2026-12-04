@@ -90,7 +90,7 @@ export async function runDailyDigest(options = {}) {
 		status(state);
 		if (!["closed", "expired", "stopped"].includes(state)) throw new Error("Scheduled daily digest failed; inspect the private status file");
 		return { state };
-	} catch (error) { stop("generation-failed"); status("failed"); throw error; }
+	} catch (error) { stop("generation-failed"); status(failure ?? "failed"); throw error; }
 	finally {
 		clearTimeout(startup); clearTimeout(expiry); clearTimeout(escalation);
 		process.off("SIGTERM", onSignal); process.off("SIGINT", onSignal);

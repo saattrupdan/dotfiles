@@ -90,6 +90,36 @@ export default function(pi) {
 	}
 });
 
+test("scheduled Google failure exits unsuccessfully and opens sign-in instead of a partial dashboard", { timeout: 20_000 }, async () => {
+	const root = fs.mkdtempSync("/tmp/pi-digest-required-rpc-");
+	const agent = path.join(root, "agent"); fs.mkdirSync(agent);
+	fs.writeFileSync(path.join(agent, "settings.json"), JSON.stringify({ cacheWarming: "off", compaction: { enabled: false } }));
+	const opened = path.join(root, "login-opened.json");
+	const dashboard = path.join(root, "dashboard-opened");
+	const bin = path.join(root, "bin"); fs.mkdirSync(bin);
+	fs.writeFileSync(path.join(bin, "gws"), "#!" + process.execPath + "\n" +
+		"const fs=require('node:fs');if(process.argv[2]==='auth'){console.log('https://accounts.google.com/o/oauth2/auth?client_id=fixture');const timer=setInterval(()=>{if(fs.existsSync(" + JSON.stringify(opened) + ")){clearInterval(timer);process.exit(0);}},10);}else{console.log(JSON.stringify({error:{code:401,reason:'authError'}}));process.exitCode=2;}", { mode: 0o700 });
+	const browser = process.platform === "darwin" ? "open" : "xdg-open";
+	fs.writeFileSync(path.join(bin, browser), "#!" + process.execPath + "\nrequire('node:fs').writeFileSync(" + JSON.stringify(opened) + ",JSON.stringify(process.argv.slice(2)));", { mode: 0o700 });
+	const extension = path.join(root, "fixture.ts");
+	fs.writeFileSync(extension, 		"import fs from 'node:fs';\n" +
+		"import * as Type from " + JSON.stringify(path.join(here, "../extensions/node_modules/typebox/build/typebox.mjs")) + ";\n" +
+		"import {createAssistantMessageEventStream} from " + JSON.stringify(path.join(here, "../extensions/node_modules/@earendil-works/pi-ai/dist/index.js")) + ";\n" +
+		"import register from " + JSON.stringify(path.join(here, "../extensions/daily-digest/index.ts")) + ";\n" +
+		"export default function(pi){register({...pi,exec:async()=>{fs.writeFileSync(" + JSON.stringify(dashboard) + ",'unexpected');return {code:0,stdout:'',stderr:'',killed:false};}});" +
+		"for(const name of ['mcp__todoist__find_tasks_by_date','recall_memory'])pi.registerTool({name,label:name,description:'Fixture',parameters:Type.Object({}),execute:async()=>({content:[{type:'text',text:JSON.stringify({tasks:[]})}],details:{}})});" +
+		"pi.registerProvider('digest-failure',{api:'digest-failure-api',baseUrl:'http://fixture.invalid',apiKey:'fixture',models:[{id:'fixture',name:'Fixture',reasoning:false,input:['text'],cost:{input:0,output:0,cacheRead:0,cacheWrite:0},contextWindow:32000,maxTokens:1000}],streamSimple(model){const stream=createAssistantMessageEventStream();const message={role:'assistant',api:model.api,provider:model.provider,model:model.id,content:[{type:'toolCall',id:'collect',name:'collect_daily_digest',arguments:{}}],stopReason:'toolUse',timestamp:Date.now(),usage:{input:0,output:0,cacheRead:0,cacheWrite:0,totalTokens:0,cost:{input:0,output:0,cacheRead:0,cacheWrite:0,total:0}}};queueMicrotask(()=>{stream.push({type:'done',reason:'toolUse',message});stream.end();});return stream;}});}");
+	try {
+		await assert.rejects(runDailyDigest({ directory: path.join(root, "state"), startupMs: 10_000, deadline: new Date(Date.now() + 15_000), env: { HOME: root, PATH: bin + path.delimiter + process.env.PATH },
+			command: [process.execPath, piCli(resolvePiPackage(process.env)), "--mode", "rpc", "--agent-dir", agent, "--no-session", "--no-extensions", "--extension", extension, "--no-mcp", "--no-skills", "--no-context-files", "--no-prompt-templates", "--no-themes", "--no-builtin-tools", "--tools", "collect_daily_digest,publish_daily_digest,mcp__todoist__find_tasks_by_date,recall_memory", "--provider", "digest-failure", "--model", "fixture"],
+		}));
+		await waitFor(() => fs.existsSync(opened), 5000);
+		assert.ok(JSON.parse(fs.readFileSync(opened, "utf8"))[0].startsWith("https://accounts.google.com/o/oauth2/auth?"));
+		assert.equal(fs.existsSync(dashboard), false);
+		assert.equal(JSON.parse(fs.readFileSync(path.join(root, "state/status.json"), "utf8")).state, "generation-failed");
+	} finally { await delay(100); fs.rmSync(root, { recursive: true, force: true }); }
+});
+
 test("scheduler expires only its own runtime and recovers after a failed startup", async () => {
 	const directory = fs.mkdtempSync("/tmp/pi-digest-lease-");
 	const unrelated = spawn(process.execPath, ["-e", "setInterval(()=>{},1000)"], { stdio: "ignore" });
