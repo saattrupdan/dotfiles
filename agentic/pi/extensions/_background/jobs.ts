@@ -239,7 +239,7 @@ class BackgroundJobs {
 
 	private progress(job: Job, snapshot: Snapshot, reason: string) {
 		const now = Date.now();
-		this.pi.sendMessage({ customType: "background:progress", display: true,
+		this.pi.sendMessage({ customType: "background:progress", display: false,
 			content: "Background job " + job.id + " (" + job.label + ") progress: " + reason +
 				". Started: " + new Date(job.startedAt).toISOString() + "; report: " + new Date(now).toISOString() +
 				"; elapsed: " + Math.round((now - job.startedAt) / 1000) + " seconds. Last output: " + (snapshot.last_output_at ?? "none yet") +

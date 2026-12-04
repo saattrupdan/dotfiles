@@ -21,7 +21,7 @@ async function until<T>(read: () => Promise<T> | T, accept: (value: T) => boolea
 	for (;;) { const value = await read(); if (accept(value)) return value; if (performance.now() > end) throw new Error("Timed out waiting for job outcome"); await pause(50); }
 }
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
-type Message = { customType: string; details: { job_id: string; output: string; exit_code: number; truncated: boolean; reason?: string }; content: string };
+type Message = { customType: string; display: boolean; details: { job_id: string; output: string; exit_code: number; truncated: boolean; reason?: string }; content: string };
 
 test("owned background bash/python lifecycle with real isolated tmux", { timeout: 90000 }, async (t) => {
 	const root = await mkdtemp(path.join(os.tmpdir(), "pi-background-test-"));
@@ -102,6 +102,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_session_id"), f.session.getSessionId());
 			assert.equal(await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_owner_pid"), String(process.pid));
 			const result = (await f.completion(job.job_id))!; assert.match(result.content, /Check background output/); assert.doesNotMatch(result.content, /sleep 0.8/); assert.equal(result.details.output, "background"); assert.equal(result.details.exit_code, 0);
+			assert.equal(result.display, true, "completion remains the visible injected result");
 			await stopped(job.tmux_session); await pause(300); assert.equal(f.messages.length, 1);
 			assert.equal(f.statuses.size, 0);
 			assert.deepEqual(await readdir(root), []);
@@ -130,6 +131,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			t.mock.timers.setTime(Date.parse(initial.started_at) + 3600001);
 			await until(reports, values => values.length === 1);
 			const report = reports()[0];
+			assert.equal(report.display, false, "intermediate reports steer the agent without adding chat rows");
 			assert.match(report.content, /working; next check in 5 minutes/);
 			assert.match(report.content, /Started: .*Z; report: .*Z/);
 			assert.match(report.content, /Last output: .*Z/);
@@ -163,6 +165,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		try {
 			const job = jobOf(await f.call("python", { description: "Monitor phases", code: "import time\nprint('x' * 10000)\nprint('PI_PROGRESS: phase ready')\ntime.sleep(2)\nprint('PI_PROGRESS: next phase')\ntime.sleep(60)", background: true, update_interval: 3600 }));
 			await until(reports, values => values.length === 1);
+			assert.equal(reports()[0].display, false);
 			assert.match(reports()[0].content, /milestone/);
 			assert.match(reports()[0].details.output, /PI_PROGRESS: phase ready/);
 			assert.ok(Buffer.byteLength(reports()[0].details.output) <= 4096);
