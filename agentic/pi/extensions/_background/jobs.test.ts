@@ -8,7 +8,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import test from "node:test";
-import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
 import registerBash from "../bash-output/index.ts";
 import registerPython from "../run-python-code/index.ts";
 import { PowerLifecycle, registerPowerLifecycle } from "../caffeinate/lifecycle.ts";
@@ -136,6 +137,74 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		} finally { await f.close(); }
 	});
 
+	for (const [mode, interrupted] of [["print", false], ["json", false], ["print", true]] as const) {
+		await t.test("native " + mode + (interrupted ? " interrupted" : "") + " waits for background results and rejects a destructive session switch", async () => {
+			const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, cacheWarming: "off" });
+			const resourceLoader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager, noExtensions: true, noSkills: true,
+				noPromptTemplates: true, noThemes: true, noContextFiles: true, extensionFactories: [registerBash, registerPython] });
+			await resourceLoader.reload();
+			assert.deepEqual(resourceLoader.getExtensions().errors, []);
+			const model: Model<"openai-completions"> = { id: "background-test", name: "Background test", api: "openai-completions", provider: "openai",
+				baseUrl: "https://example.invalid", input: ["text"], reasoning: false, contextWindow: 128000, maxTokens: 1000,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+			const modelRuntime = await ModelRuntime.create({ authPath: path.join(root, "test-auth.json"), modelsPath: null, refreshOnCreate: false });
+			await modelRuntime.setRuntimeApiKey("openai", "fixture-not-a-credential");
+			const { session } = await createAgentSession({ cwd: root, agentDir: root, model, modelRuntime, resourceLoader, settingsManager,
+				noTools: "builtin", sessionManager: SessionManager.inMemory(root) });
+			let requests = 0;
+			let handledResults = 0;
+			try {
+				await session.bindExtensions({ mode });
+				session.agent.streamFunction = () => {
+					requests++;
+					handledResults = session.messages.filter(message => message.role === "custom" && message.customType === "background:complete").length;
+					const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+						content: requests === 1 ? [
+							{ type: "toolCall", id: "bash-job", name: "bash", arguments: { command: "sleep 1.5; printf native-result", background: true } },
+							{ type: "toolCall", id: "python-job", name: "python", arguments: { description: "Check native lifecycle", code: "import time; time.sleep(1.5); print('native-result')", background: true } },
+						]
+							: [{ type: "text", text: handledResults ? "Handled " + handledResults + " background results" : "Job launched" }], stopReason: requests === 1 ? "toolUse" : "stop",
+						usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+					const stream = createAssistantMessageEventStream();
+					stream.push({ type: "done", reason: message.stopReason, message }); stream.end(); return stream;
+				};
+				const prompting = session.prompt("Run the job and handle its result.");
+				await until(() => requests, value => value >= 2);
+				const switched = await session.extensionRunner!.emit({ type: "session_before_switch", reason: "new" });
+				assert.equal(switched?.cancel, true, "native session replacement would dispose the job owner");
+				const forked = await session.extensionRunner!.emit({ type: "session_before_fork", entryId: "fixture" });
+				assert.equal(forked?.cancel, true, "forking also disposes the owner runtime");
+				if (interrupted) {
+					process.emit("SIGINT");
+					await prompting;
+					assert.equal(requests, 2, "interrupting one-shot waiting must not force another request");
+					return;
+				}
+				await prompting;
+				assert.equal(handledResults, 2, "single-shot execution must handle both owners before disposing its runtime");
+				assert.match(JSON.stringify(session.messages.at(-1)), /Handled 2 background results/);
+			} finally {
+				await session.extensionRunner!.emit({ type: "session_shutdown", reason: "quit" });
+				session.dispose();
+				await rm(path.join(root, "test-auth.json"), { force: true });
+			}
+		});
+	}
+
+	await t.test("background results wait for their launching conversation instead of steering another session", async () => {
+		const f = fixture();
+		try {
+			const job = jobOf(await f.call("bash", { command: "sleep 0.2; printf private-result", background: true }));
+			f.switchSession("unrelated-conversation");
+			await until(async () => f.messages.length > 0 || await tmux("show-option", "-qv", "-t", job.tmux_session, "@pi_state").catch(() => "") === "complete", Boolean);
+			await pause(300);
+			assert.equal(f.messages.length, 0, "job output must not enter the unrelated conversation");
+			f.switchSession(f.session.getSessionId());
+			assert.equal((await f.completion(job.job_id))!.details.output, "private-result");
+			await stopped(job.tmux_session);
+		} finally { await f.close(); }
+	});
+
 	await t.test("power holds cover real Bash and Python jobs even after changing conversations", async () => {
 		const f = fixture();
 		let engaged = false;
@@ -149,16 +218,20 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			await f.emit("agent_start");
 			const bash = jobOf(await f.call("bash", { command: "sleep 60", background: true }));
 			const python = jobOf(await f.call("python", { description: "Hold power", code: "import time; time.sleep(60)", background: true }));
-			await f.emit("agent_end");
+			await f.emit("agent_settled");
 			assert.deepEqual(changes, ["engage"]);
 			f.switchSession("another-conversation");
 			assert.deepEqual(changes, ["engage"], "invisible background jobs still need power");
 			await tmux("kill-session", "-t", bash.tmux_session);
+			assert.deepEqual(changes, ["engage"], "power remains held while results belong to another conversation");
+			f.switchSession(f.session.getSessionId());
 			await f.completion(bash.job_id);
 			await stopped(bash.tmux_session);
 			assert.deepEqual(changes, ["engage"], "another runtime still owns a job");
 			await tmux("kill-session", "-t", python.tmux_session);
 			await f.completion(python.job_id);
+			assert.equal(engaged, true, "delivery still needs native result handling");
+			await f.emit("agent_settled");
 			await until(() => engaged, (value) => !value);
 			assert.deepEqual(changes, ["engage", "release"]);
 		} finally { await f.close(); }

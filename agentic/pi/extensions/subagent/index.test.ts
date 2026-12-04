@@ -167,6 +167,38 @@ test("subagent cancellation escalates when a child ignores SIGTERM", { timeout: 
 	}
 });
 
+for (const scenario of ["intermediate", "resumed", "hung"]) {
+	test("subagent exit watchdog respects native settlement: " + scenario, async () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "pi-subagent-settlement-"));
+		const previous = process.env.PI_CODING_AGENT_DIR, script = process.argv[1], timeout = process.env.PI_SUBAGENT_EXIT_TIMEOUT_MS;
+		process.env.PI_CODING_AGENT_DIR = root;
+		process.env.PI_SUBAGENT_EXIT_TIMEOUT_MS = "50";
+		try {
+			mkdirSync(path.join(root, "agents"));
+			writeFileSync(path.join(root, "agents", "fixture.md"), "---\nname: fixture\ndescription: Check settlement\nsubagent: true\nmodel: local/fixture\ntools: []\nskills: []\nextensions: []\n---\nReport completion.\n");
+			const cli = path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+			mkdirSync(path.dirname(cli), { recursive: true });
+			writeFileSync(cli, [
+				"const emit = type => console.log(JSON.stringify({type}));",
+				"emit(" + JSON.stringify(scenario === "intermediate" ? "agent_end" : "agent_settled") + ");",
+				scenario === "resumed" ? "setTimeout(() => emit('agent_start'), 10);" : "",
+				scenario === "hung" ? "setInterval(() => {}, 1000);" : "setTimeout(() => { console.log(JSON.stringify({type:'message_end',message:{role:'assistant',content:[{type:'text',text:'Result handled'}],stopReason:'stop'}})); emit('agent_settled'); }, 150);",
+			].join("\n"));
+			process.argv[1] = cli;
+			let tool!: Tool;
+			registerSubagent({ registerTool: (value: Tool) => { tool = value; }, on: () => () => {} } as unknown as ExtensionAPI);
+			const result = await tool.execute("settlement", { agent: "fixture", task: "Report completion.", taskName: "Check native settlement" }, undefined, undefined, { cwd: root, hasUI: false, sessionManager: { getSessionFile: () => undefined } } as never);
+			assert.equal(Boolean(result.isError), scenario === "hung", JSON.stringify(result));
+			if (scenario !== "hung") assert.match(JSON.stringify(result.content), /Result handled/);
+		} finally {
+			process.argv[1] = script;
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
+			if (timeout === undefined) delete process.env.PI_SUBAGENT_EXIT_TIMEOUT_MS; else process.env.PI_SUBAGENT_EXIT_TIMEOUT_MS = timeout;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
 test("unknown configured models and literal NULs fail before a child/worktree is created", async () => {
 	const root = mkdtempSync(path.join(os.tmpdir(), "pi-subagent-validation-"));
 	const previous = process.env.PI_CODING_AGENT_DIR; process.env.PI_CODING_AGENT_DIR = root;

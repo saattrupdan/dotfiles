@@ -3,13 +3,14 @@ import { test } from "node:test";
 import * as fs from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { request as httpRequest, createServer } from "node:http";
-import { createCodemodeExtension, DefaultResourceLoader, ExtensionRunner, ModelRegistry, ModelRuntime, SessionManager, type ExtensionToolContext, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, createCodemodeExtension, DefaultResourceLoader, ExtensionRunner, ModelRegistry, ModelRuntime, SessionManager, type ExtensionToolContext, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { collectSources, TODOIST } from "./sources.ts";
 import { localDate, type Bundle, type Digest, type Source, type CollectionPage } from "./digest.ts";
 import { createReply } from "./draft.ts";
 import { startDigestServer, type DraftLedger } from "./server.ts";
 import type { Google, Thread } from "./google.ts";
-import dailyDigest from "./index.ts";
+import dailyDigestImpl from "./index.ts";
+const dailyDigest = (pi: ExtensionAPI, ...rest: Parameters<typeof dailyDigestImpl> extends [ExtensionAPI, ...infer R] ? R : never) => dailyDigestImpl({ ...pi, events: pi.events ?? createEventBus() }, ...rest);
 import { synthesizeBriefing } from "./speech.ts";
 import annotateOutputs from "../copy-paste/index.ts";
 

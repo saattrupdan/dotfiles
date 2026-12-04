@@ -1,3 +1,4 @@
+import { observeBackground } from "../_background/activity.ts";
 import { markGuard } from "../_remote_bridge/guards.ts";
 /** /incognito switches between fresh in-memory and saved sessions. */
 import path from "node:path";
@@ -48,6 +49,7 @@ function setPersistence(manager: SessionManager, enabled: boolean, sessionDir?: 
 }
 
 export default function (pi: ExtensionAPI) {
+	const background = observeBackground(pi);
 	pi.registerCommand("incognito", {
 		description: "Start an unsaved session, send a private prompt, or use 'off' to return to saved sessions.",
 		async handler(args, ctx) {
@@ -58,6 +60,7 @@ export default function (pi: ExtensionAPI) {
 				return;
 			}
 			await ctx.waitForIdle();
+			if (background(ctx)) { ctx.ui.notify("Wait for background jobs before switching incognito sessions.", "warning"); return; }
 			const wasActive = isIncognito(ctx.sessionManager);
 			const sessionDir = wasActive ? savedSessionDir() : ctx.sessionManager.getSessionDir();
 			// The new session is deliberately empty: never copy incognito history

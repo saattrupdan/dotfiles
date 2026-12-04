@@ -215,6 +215,7 @@ test("verified Holi origin survives new, fork, reload, and a worktree process ha
 		register();
 		await start();
 		await handlers.get("agent_end")!({ messages: [{ role: "assistant", stopReason: "stop", content: [] }] }, ctx());
+		await handlers.get("agent_settled")!({ aborted: false }, ctx());
 		assert.equal(calls.at(-1)?.args[1], "notify");
 		assert.equal(calls.at(-1)?.args.at(-1), HOLI_SESSION.id);
 	} finally {
@@ -233,6 +234,7 @@ test("headless sessions never discover Holi or deliver notifications", { skip: p
 	await handlers.get("session_start")!({}, ctx);
 	await handlers.get("tool_call")!({ toolName: "question", input: {} }, ctx);
 	await handlers.get("agent_end")!({ messages: [] }, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 });
 
 test("dismisses only the originating pane's pending alerts when it becomes active", () => {
@@ -287,6 +289,7 @@ test("quiet WebSocket and Codex retries cause no failure or premature finish not
 		const handler = handlers.get(name);
 		assert.ok(handler, name);
 		await handler(event, { hasUI: true, sessionManager: { getSessionName: () => "Test", getSessionId: () => "test" } });
+		if (name === "agent_end") await handlers.get("agent_settled")!({ aborted: false }, { hasUI: true });
 	};
 	await emit("session_start");
 	listeners.get(RETRY_STATE_EVENT)?.({ retrying: true });
@@ -319,7 +322,7 @@ test("handoffs stay silent but resumed completions, failures, and failed cleanup
 	};
 	const finish = { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done on main" }] };
 	const failure = { role: "assistant", stopReason: "error", errorMessage: "Disk failure", content: [] };
-	const end = async (messages: unknown[]) => { await handlers.get("agent_end")!({ messages }, ctx); };
+	const end = async (messages: unknown[]) => { await handlers.get("agent_end")!({ messages }, ctx); await handlers.get("agent_settled")!({ aborted: false }, ctx); };
 	await end([handoff]);
 	assert.deepEqual(notifications, []);
 	await end([handoff, finish]);
@@ -330,6 +333,25 @@ test("handoffs stay silent but resumed completions, failures, and failed cleanup
 	// A handoff in history never suppresses later unrelated requests.
 	await end([handoff, finish, { role: "user", content: "Another task" }, finish]);
 	assert.equal(notifications.at(-1), "Pi finished");
+});
+
+test("native endings do not notify before settlement and resumed work replaces the candidate", { skip: process.platform !== "darwin" }, async () => {
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	const notifications: string[] = [];
+	const pi = { events: new EventEmitter(), on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(name, handler) } as unknown as ExtensionAPI;
+	notifyExtension(pi, title => { notifications.push(title); });
+	const ctx = { hasUI: true, sessionManager: { getSessionId: () => "test", getSessionName: () => "Test" } } as ExtensionContext;
+	const success = { messages: [{ role: "assistant", stopReason: "stop", content: [] }] };
+	await handlers.get("session_start")!({}, ctx);
+	await handlers.get("agent_start")!({}, ctx);
+	await handlers.get("agent_end")!(success, ctx);
+	assert.deepEqual(notifications, []);
+	await handlers.get("agent_start")!({}, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	assert.deepEqual(notifications, [], "a resumed run invalidates the earlier completion candidate");
+	await handlers.get("agent_end")!(success, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	assert.deepEqual(notifications, ["Pi finished"]);
 });
 
 test("finished notifications wait for every background owner in the current session", { skip: process.platform !== "darwin" }, async () => {
@@ -350,21 +372,26 @@ test("finished notifications wait for every background owner in the current sess
 	await handlers.get("session_start")!({}, ctx);
 	const success = { messages: [{ role: "assistant", stopReason: "stop", content: [] }] };
 	await handlers.get("agent_end")!(success, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 	assert.deepEqual(notifications, [], "the model paused while a background job was running");
 	events.emit("background:state", { owner: "python", sessionId, count: 1 });
 	events.emit("background:state", { owner: "bash", sessionId, count: 0 });
 	await handlers.get("agent_end")!(success, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 	assert.deepEqual(notifications, [], "another background owner is still running");
 	events.emit("background:state", { owner: "python", sessionId, count: 0 });
 	assert.deepEqual(notifications, [], "job completion alone is not model completion");
 	await handlers.get("agent_end")!(success, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 	assert.deepEqual(notifications, ["Pi finished"]);
 	events.emit("background:state", { owner: "bash", sessionId: "another", count: 1 });
 	await handlers.get("agent_end")!(success, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 	assert.equal(notifications.length, 2, "jobs in other sessions do not suppress completion");
 	sessionId = "resumed";
 	await handlers.get("session_start")!({}, ctx);
 	await handlers.get("agent_end")!(success, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
 	assert.equal(notifications.length, 2, "session changes recover their own running jobs");
 });
 
@@ -381,6 +408,7 @@ test("agent endings stay silent during an active loop and notify again after it 
 		const handler = handlers.get(name);
 		assert.ok(handler, name);
 		await handler(event, ctx);
+		if (name === "agent_end") await handlers.get("agent_settled")!({ aborted: false }, ctx);
 	};
 	const success = { messages: [{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Done" }] }] };
 	const failure = { messages: [{ role: "assistant", stopReason: "error", errorMessage: "Fatal error", content: [] }] };

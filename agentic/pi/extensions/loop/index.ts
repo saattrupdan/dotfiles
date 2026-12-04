@@ -1,3 +1,4 @@
+import { observeBackground } from "../_background/activity.ts";
 import { registerRemoteCommand } from "../_remote_bridge/commands.ts";
 /** `/loop` repeats a prompt; `/implement-all-issues` starts its issue workflow. */
 
@@ -125,6 +126,7 @@ interface ActiveLoop extends LoopOptions {
 }
 
 export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
+	const background = observeBackground(pi);
 	const publishLoopState = () => pi.events.emit("loop:state", { active: isLoopActive() });
 	onLoopChange("pane-status", publishLoopState);
 	onLoopCompletion("pane-status", (completion) => pi.events.emit("loop:completed", completion));
@@ -251,7 +253,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 				clearCountdown(loop);
 				updateStatus(loop.ctx);
 			}
-			if (!loop.ctx.isIdle() || loop.ctx.hasPendingMessages()) {
+			if (background(loop.ctx) || !loop.ctx.isIdle() || loop.ctx.hasPendingMessages()) {
 				timer = setTimer(tick, 1_000);
 				return;
 			}
@@ -312,7 +314,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			timer = undefined;
 			if (active !== loop || loop.runs !== runId ||
 				(loop.phase !== "selecting" && loop.phase !== "running")) return;
-			if (loop.returnToBase && (!loop.ctx.isIdle() || loop.ctx.hasPendingMessages())) {
+			if (background(loop.ctx) || (loop.returnToBase && (!loop.ctx.isIdle() || loop.ctx.hasPendingMessages()))) {
 				timer = setTimer(submit, 1_000);
 				return;
 			}
@@ -385,7 +387,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 				say("A loop is already active. Use /loop stop before starting another.");
 				return;
 			}
-			if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+			if (background(ctx) || !ctx.isIdle() || ctx.hasPendingMessages()) {
 				say("Wait until Pi is idle before starting a loop.");
 				return;
 			}
@@ -426,6 +428,15 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 	registerRemoteCommand("implement-all-issues", allIssuesCommand.handler);
 
 	pi.on("agent_start", () => {
+		if (checker && active) {
+			checker.abort();
+			checker = undefined;
+			if (timer !== undefined) clearTimer(timer);
+			timer = undefined;
+			clearCountdown(active);
+			active.phase = "running";
+			active.lastOutput = undefined;
+		}
 		if (startWatchdog !== undefined) clearTimer(startWatchdog);
 		startWatchdog = undefined;
 	});
@@ -467,7 +478,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 				const retry = () => {
 					timer = undefined;
 					if (active !== loop) return;
-					if (!ctx.isIdle() || ctx.hasPendingMessages()) {
+					if (background(ctx) || !ctx.isIdle() || ctx.hasPendingMessages()) {
 						timer = setTimer(retry, 1_000);
 						return;
 					}
@@ -484,6 +495,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 		try {
 			verdict = await check(loop.condition!, loop.prompt, loop.lastOutput!, ctx, controller.signal);
 		} catch (error) {
+			if (controller.signal.aborted) return;
 			if (active === loop && !controller.signal.aborted &&
 				(isRateLimitError(error) || isTimeoutError(error) || (loop.returnToBase && isTransientGitHubError(error)))) {
 				retryAfterFailure(loop, () => {
@@ -497,6 +509,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 		}
 		if (checker === controller) checker = undefined;
 		if (active !== loop || controller.signal.aborted) return;
+		if (background(ctx)) { loop.phase = "running"; updateStatus(ctx); return; }
 		loop.retryCount = 0;
 		if (verdict.done) {
 			const message = `Loop complete after ${loop.runs} run(s): ${verdict.evidence}`;
@@ -533,6 +546,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			stop("Loop stopped: iteration failed or was interrupted.", loop.aborted ? undefined : "failed");
 			return;
 		}
+		if (background(ctx)) return;
 		if (loop.condition) {
 			loop.phase = "checking";
 			updateStatus(ctx);

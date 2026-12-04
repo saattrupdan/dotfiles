@@ -1,4 +1,5 @@
 /** /daily-digest: current-agent synthesis over trusted read-only sources, then a local page. */
+import { observeBackground } from "../_background/activity.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { collectSources, READ_TOOLS, RequiredGoogleSourceError } from "./sources.ts";
@@ -12,6 +13,7 @@ const WORKFLOW_INSTRUCTIONS = "Generate my daily digest dashboard now. Call coll
 
 export default function (pi: ExtensionAPI, gws: Google = google, synthesize?: (text: string, signal: AbortSignal) => Promise<Buffer>, signIn: () => Promise<void> = openGoogleSignIn): void {
 	if (process.env.PI_SUBAGENT_CHILD === "1") return;
+	const background = observeBackground(pi);
 	let workflow: { controller: AbortController; collectingId?: string; publishingId?: string; publication?: Promise<{ content: { type: "text"; text: string }[]; details: { sources: number } }>; pending?: Promise<Bundle>; bundle?: Bundle; nextCursor?: number | null; complete?: boolean; published?: boolean; failure?: Error } | undefined;
 	const scheduled = process.env.PI_DAILY_DIGEST_SCHEDULED === "1";
 	const deadline = Number(process.env.PI_DAILY_DIGEST_DEADLINE_MS);
@@ -48,6 +50,7 @@ export default function (pi: ExtensionAPI, gws: Google = google, synthesize?: (t
 		description: "Create and open a private daily briefing from email, calendar, Todoist and memory.",
 		async handler(args, ctx) {
 			if (args.trim()) { ctx.ui.notify("Use /daily-digest without arguments.", "info"); return; }
+			if (background(ctx)) { ctx.ui.notify("Wait for background jobs before generating a digest.", "warning"); return; }
 			if (!ctx.isIdle()) { ctx.ui.notify("Wait for the current response to finish before generating a digest.", "warning"); return; }
 			cancel(); await server?.close(); server = undefined;
 			workflow = { controller: new AbortController() };

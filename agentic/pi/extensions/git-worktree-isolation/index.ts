@@ -1,3 +1,4 @@
+import { observeBackground } from "../_background/activity.ts";
 import { branchRenderers } from "../_tool-display/branch-result.ts";
 import { markGuard } from "../_remote_bridge/guards.ts";
 /**
@@ -344,6 +345,7 @@ function registerTransitionGuard(pi: ExtensionAPI, names: string[], pendingReaso
 }
 
 function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): void {
+	const background = observeBackground(pi);
 	// Keep the renderer registered after the branch handoff so the saved tool
 	// result remains collapsed when the new process redraws the transcript.
 	pi.registerTool({
@@ -373,6 +375,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 
 	if (manifest.createdBranch) {
 		setLoopReturnToBase(async (ctx) => {
+			if (background()) throw new Error("Wait for background jobs before returning to main.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("A saved Pi session is required to return to main.");
 			const mainRoot = await prepareBranchReturn(manifest);
@@ -436,7 +439,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 
 	pi.on("session_shutdown", async (event, ctx) => {
 		if (manifest.createdBranch) setLoopReturnToBase(undefined);
-		if (event.reason !== "quit" || manifest.createdBranch || process.env.PI_PROFILE_RELOAD_REPLACING === "1") {
+		if (background() || event.reason !== "quit" || manifest.createdBranch || process.env.PI_PROFILE_RELOAD_REPLACING === "1") {
 			await releaseTranscript();
 			return;
 		}
@@ -467,7 +470,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 	// emitting agent_settled. Queue repair here so TUI, print, JSON, and RPC modes
 	// all finish Git finalization as part of the same run.
 	pi.on("agent_end", async (_event, ctx: ExtensionContext) => {
-		if (enforcementRunning || pendingCleanup) return;
+		if (enforcementRunning || pendingCleanup || background()) return;
 		enforcementRunning = true;
 		try {
 			const result = await enforceRepository(manifest);
@@ -515,6 +518,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 	const finishCleanup = async (
 		sessionFile: string, mainRoot: string, branchSha: string, branchExists: boolean, ctx: ExtensionContext, discard = false,
 	): Promise<void> => {
+		if (background()) throw new Error("Wait for background jobs before leaving this worktree.");
 		// Do not leave Pi's process cwd pointing into a worktree we remove.
 		process.chdir(mainRoot);
 		const mainCwd = discard
@@ -531,7 +535,9 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 				ctx.ui.notify("/clean_up_isolated_branch takes no arguments.", "warning");
 				return;
 			}
+			if (background()) { ctx.ui.notify("Wait for background jobs before cleaning up this branch.", "warning"); return; }
 			if (!ctx.isIdle()) await ctx.waitForIdle();
+			if (background()) { ctx.ui.notify("Wait for background jobs before cleaning up this branch.", "warning"); return; }
 			if (pendingCleanup) {
 				ctx.ui.notify("Cleanup is already in progress.", "warning");
 				return;
@@ -573,6 +579,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			if (background()) throw new Error("Wait for background jobs before cleaning up or discarding this branch.");
 			if (pendingCleanup) throw new Error("Cleanup is already in progress.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("A saved Pi session is required to clean up this branch.");
@@ -591,6 +598,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+			if (background()) throw new Error("Wait for background jobs before cleaning up or discarding this branch.");
 			if (pendingCleanup) throw new Error("Cleanup is already in progress.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("A saved Pi session is required to discard this branch.");
@@ -615,6 +623,7 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 	});
 
 	pi.on("session_before_switch", async (event, ctx) => {
+		if (background()) { ctx.ui.notify("Wait for background jobs before switching this managed session.", "warning"); return { cancel: true }; }
 		const finalized = await enforceRepository(manifest);
 		if (finalized.kind !== "ok") {
 			ctx.ui.notify("The current worktree could not be finalized safely, so the session switch was cancelled.", "warning");
@@ -767,6 +776,7 @@ export default async function (pi: ExtensionAPI) {
 		if (!event.targetSessionFile) return;
 		const record = await loadResumeRecord(event.targetSessionFile);
 		if (!record || record.commonGitDir !== await findCommonGitDir(cwd)) return;
+		if (background()) { ctx.ui.notify("Wait for background jobs before switching worktrees.", "warning"); return { cancel: true }; }
 		try {
 			const plan = await activateReleasedSession(event.targetSessionFile, record.commonGitDir);
 			await resumeInManagedWorktree(event.targetSessionFile, plan.childCwd, plan.manifest.manifestPath, false, ctx);
@@ -777,6 +787,7 @@ export default async function (pi: ExtensionAPI) {
 		}
 	});
 
+	const background = observeBackground(pi);
 	let pending: { plan: Awaited<ReturnType<typeof createLaunchPlan>>; sessionFile: string } | null = null;
 	pi.registerTool({
 		name: "isolated_new_branch",
@@ -786,6 +797,7 @@ export default async function (pi: ExtensionAPI) {
 		exposure: "model-only",
 		executionMode: "sequential",
 		async execute(_toolCallId, { name }, _signal, _onUpdate, ctx) {
+			if (background()) throw new Error("Wait for background jobs before creating an isolated branch.");
 			if (pending) throw new Error("A branch transition is already in progress.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("Save this Pi session before creating an isolated branch.");

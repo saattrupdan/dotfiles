@@ -3,8 +3,9 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { test } from "node:test";
-import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import sandbox from "./index.ts";
+import { createEventBus, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import sandboxImpl from "./index.ts";
+const sandbox = (pi: ExtensionAPI, request?: Parameters<typeof sandboxImpl>[1]) => sandboxImpl({ ...pi, events: pi.events ?? createEventBus() }, request);
 import { getPiInvocation } from "../subagent/pi-invocation.ts";
 
 test("sandbox subagents retain their guest model provider", () => {

@@ -328,7 +328,7 @@ export default function (pi: ExtensionAPI) {
 					break;
 				}
 				case "compact":
-					if (!ctx.isIdle() || !settled) throw new Error("agent_busy");
+					if (!isIdle()) throw new Error("agent_busy");
 					ctx.compact({
 						onComplete: () => {
 							ack(id, "persisted");

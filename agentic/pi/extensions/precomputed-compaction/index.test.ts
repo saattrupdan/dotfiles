@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +14,7 @@ const tick = () => new Promise<void>(resolve => setImmediate(resolve));
 type Response = { content: { type: string; text?: string }[]; stopReason: string; errorMessage?: string };
 function setup(t: TestContext, initial = conversation(), ignoreAbort = false) {
 	const cwd = mkdtempSync(path.join(tmpdir(), "pi-checkpoint-test-"));
+	const events = new EventEmitter();
 	const listeners = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
 	const calls: { resolve: (response: Response) => void; signal: AbortSignal; context: { messages: { content: string }[] }; options: Record<string, unknown> }[] = [];
 	const compactCalls: { customInstructions: string; onComplete: () => void; onError: (error: Error) => void }[] = [];
@@ -45,6 +47,7 @@ function setup(t: TestContext, initial = conversation(), ignoreAbort = false) {
 		ui: { setStatus: (_key: string, value?: string) => statuses.push(value), notify: (text: string) => notices.push(text) },
 	} as unknown as ExtensionContext;
 	extension({
+		events,
 		on: (event: string, handler: typeof listeners extends Map<string, infer H> ? H : never) => listeners.set(event, handler),
 		appendEntry: (customType: string, data: unknown) => branch.push({ type: "custom", id: `custom-${branch.length}`, parentId: branch.at(-1)?.id ?? null, timestamp: "", customType, data }),
 		registerCommand: (_name: string, options: { handler: typeof command }) => { command = options.handler; },
@@ -56,7 +59,7 @@ function setup(t: TestContext, initial = conversation(), ignoreAbort = false) {
 	};
 	t.after(async () => { event("session_shutdown"); await tick(); rmSync(cwd, { recursive: true, force: true }); });
 	return {
-		ctx, calls, event, compactCalls, statuses, notices,
+		ctx, calls, event, compactCalls, statuses, notices, events,
 		setNativeEnabled: (enabled: boolean) => {
 			mkdirSync(path.join(cwd, ".pi"), { recursive: true });
 			writeFileSync(path.join(cwd, ".pi", "settings.json"), JSON.stringify({ compaction: { enabled } }));
@@ -357,4 +360,22 @@ test("the extension is explicitly enabled only in main and uses an independent m
 	const own = JSON.parse(readFileSync(new URL("./config.json", import.meta.url), "utf8"));
 	assert.equal(own.provider, "openai-codex");
 	assert.equal(own.model, "gpt-6-luna");
+});
+
+
+test("background waits do not trigger opportunistic compaction before result handling", async t => {
+	const branch = conversation();
+	const app = setup(t, [...branch, storedCheckpoint(checkpointFor(branch))]);
+	app.tokens = 220_000;
+	app.event("session_start");
+	app.events.emit("background:state", { owner: "bash", sessionId: "session-one", count: 1, totalCount: 1 });
+	app.event("agent_settled");
+	await new Promise(resolve => setTimeout(resolve, 10));
+	assert.equal(app.compactCalls.length, 0);
+	app.events.emit("background:state", { owner: "bash", sessionId: "session-one", count: 0, totalCount: 0 });
+	await tick();
+	assert.equal(app.compactCalls.length, 0);
+	app.event("agent_settled");
+	await new Promise(resolve => setTimeout(resolve, 10));
+	assert.equal(app.compactCalls.length, 1);
 });

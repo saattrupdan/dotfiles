@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import path from "node:path";
 import test, { after, before, describe } from "node:test";
@@ -133,7 +134,8 @@ test("reload updates the background without stacking styles on existing answers"
 
 test("answers remain renderable while the previous extension context is invalidated during reload", async () => {
 	const handlers = new Map();
-	highlightExtension({ on(event, handler) { handlers.set(event, [handler]); } });
+	const events = new EventEmitter();
+	highlightExtension({ events, on(event, handler) { handlers.set(event, [handler]); } });
 	const session = native.SessionManager.inMemory(root);
 	const value = message();
 	session.appendMessage(value);
@@ -195,7 +197,8 @@ test("answer backgrounds compose with hidden thinking and grouped tool rows", as
 
 async function startHighlightSession(session = native.SessionManager.inMemory(root)) {
 	const handlers = new Map();
-	highlightExtension({ on(event, handler) { handlers.set(event, [handler]); } });
+	const events = new EventEmitter();
+	highlightExtension({ events, on(event, handler) { handlers.set(event, [handler]); } });
 	const runner = new native.ExtensionRunner(
 		[{ path: "final-answer-highlight", handlers }], native.createExtensionRuntime(), root, session, undefined,
 	);
@@ -207,7 +210,7 @@ async function startHighlightSession(session = native.SessionManager.inMemory(ro
 		assert.deepEqual(errors, []);
 	};
 	await emit({ type: "session_start", reason: "startup" });
-	return { session, emit };
+	return { session, emit, events };
 }
 const greenStart = backgroundAnsi(rgbColor(25, 59, 45), theme.getColorMode());
 const highlighted = (answer) => answer.render(80).some((line) => line.includes(greenStart));
@@ -419,5 +422,25 @@ test("multipart answers have one outer padding pair without padding commentary o
 		assert.equal(stripAnsi(marked[0]).trim(), "");
 		assert.equal(stripAnsi(marked.at(-1)).trim(), "");
 	}
+});
+
+test("background waits never highlight an interim answer as final", async () => {
+	const session = native.SessionManager.inMemory(root);
+	session.appendMessage(userMessage("Run work"));
+	const answer = message([{ type: "text", text: "Job launched" }]);
+	session.appendMessage(answer);
+	const h = await startHighlightSession(session);
+	const component = row(answer);
+	h.events.emit("background:state", { owner: "bash", sessionId: session.getSessionId(), count: 1, totalCount: 1 });
+	await h.emit({ type: "agent_settled", aborted: false });
+	assert.equal(highlighted(component), false);
+	h.events.emit("background:state", { owner: "bash", sessionId: session.getSessionId(), count: 0, totalCount: 0 });
+	assert.equal(highlighted(component), false, "completion cannot restore the old interim answer");
+	await h.emit({ type: "agent_start" });
+	const final = message([{ type: "text", text: "Result handled" }]);
+	session.appendMessage(final);
+	await h.emit({ type: "agent_settled", aborted: false });
+	assert.equal(highlighted(row(final)), true);
+	await h.emit({ type: "session_shutdown" });
 });
 });

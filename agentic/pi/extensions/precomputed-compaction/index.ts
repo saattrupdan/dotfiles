@@ -9,6 +9,7 @@ import {
 	type ExtensionAPI,
 	type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
+import { observeBackground } from "../_background/activity.ts";
 import { registerRemoteCommand } from "../_remote_bridge/commands.ts";
 import {
 	CHECKPOINT_TYPE, DEFAULT_CONFIG, SUMMARY_SECTIONS,
@@ -68,6 +69,7 @@ async function summarise(ctx: ExtensionContext, work: Work, config: Config, sign
 }
 
 export default function (pi: ExtensionAPI) {
+	const background = observeBackground(pi);
 	let config = { ...DEFAULT_CONFIG };
 	let generation = 0;
 	let closed = false;
@@ -105,7 +107,7 @@ export default function (pi: ExtensionAPI) {
 		const capturedGeneration = generation;
 		timer = setTimeout(() => {
 			timer = undefined;
-			if (capturedGeneration !== generation || closed || suspended || compacting || !ctx.isIdle() || ctx.hasPendingMessages()) return;
+			if (capturedGeneration !== generation || closed || suspended || compacting || background(ctx) || !ctx.isIdle() || ctx.hasPendingMessages()) return;
 			const state = inspect(ctx);
 			if (!state?.checkpoint || !ctx.model) return;
 			const tokens = ctx.getContextUsage()?.tokens ?? state.history.tokens;

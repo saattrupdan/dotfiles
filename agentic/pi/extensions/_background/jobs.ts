@@ -24,6 +24,7 @@ class BackgroundJobs {
 	private poll?: ReturnType<typeof setInterval>;
 	private checking = false;
 	private closed = false;
+	private interruptedSession?: string;
 	private context?: ExtensionContext;
 	private published = "";
 
@@ -32,6 +33,31 @@ class BackgroundJobs {
 		pi.on("session_start", (_event, ctx) => {
 			this.context = ctx;
 			this.updateStatus();
+		});
+		const blockSwitch = (_event: unknown, ctx: ExtensionContext) => {
+			if (!this.jobs.size && !this.launches.size) return;
+			ctx.ui.notify("Wait for background jobs before switching sessions; switching would cancel them.", "warning");
+			return { cancel: true };
+		};
+		pi.on("session_before_switch", blockSwitch);
+		pi.on("session_before_fork", blockSwitch);
+		pi.on("agent_start", () => { this.interruptedSession = undefined; });
+		pi.events.on("background:interrupt", (data) => { this.interruptedSession = (data as { sessionId: string }).sessionId; });
+		pi.on("agent_before_settle", async (event, ctx) => {
+			if (event.outcome !== "completed" || (ctx.mode !== "print" && ctx.mode !== "json")) return;
+			// One-shot runtimes dispose at settlement. Wait until completion steering
+			// is queued so native finalization drains it before the child can exit.
+			// ctx.signal may be absent here: the low-level run has already ended.
+			const sessionId = ctx.sessionManager.getSessionId();
+			const hasPending = () => [...this.jobs.values()].some(job => job.ready && !job.delivered && job.conversation === sessionId);
+			if (this.interruptedSession === sessionId || !hasPending()) return;
+			const interrupt = () => { this.pi.events.emit("background:interrupt", { sessionId }); ctx.abort(); };
+			process.on("SIGINT", interrupt);
+			try {
+				while (!this.closed && this.interruptedSession !== sessionId && !ctx.signal?.aborted && hasPending()) {
+					try { await delay(50, undefined, { signal: ctx.signal }); } catch { break; }
+				}
+			} finally { process.off("SIGINT", interrupt); }
 		});
 		pi.on("session_shutdown", async () => {
 			this.closed = true;
@@ -133,7 +159,9 @@ class BackgroundJobs {
 		try {
 			for (const job of this.jobs.values()) {
 				if (this.closed) return;
-				if (!job.ready) continue;
+				// Defend against hosts rebinding context without the native switch guards.
+				// Retain the bounded tmux result until its owner is active; never steer another chat.
+				if (!job.ready || job.conversation !== this.context?.sessionManager.getSessionId()) continue;
 				try {
 					const state = await tmux(["display-message", "-p", "-t", job.session, "#{@pi_owner_token}|#{@pi_state}|#{@pi_result_count}"]);
 					const [owner, status, count] = state.split("|");
@@ -169,6 +197,7 @@ class BackgroundJobs {
 	}
 
 	private deliver(job: Job, result: Completion) {
+		this.pi.events.emit("background:delivery", { sessionId: job.conversation });
 		this.pi.sendMessage({ customType: "background:complete", display: true,
 			content: "Background job " + job.id + " (" + job.label + ") finished. Exit code: " + result.exit_code +
 				(result.reason ? "; " + result.reason : "") + (result.error ? "\n" + result.error : "") +

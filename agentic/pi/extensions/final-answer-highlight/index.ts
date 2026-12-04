@@ -1,4 +1,5 @@
 /** Mark completed answers in the terminal without changing Markdown or stored messages. */
+import { observeBackground } from "../_background/activity.ts";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -124,6 +125,7 @@ export function installFinalAnswerHighlight(runtime: Runtime, background: (line:
 }
 
 export default function (pi: ExtensionAPI): void {
+	const background = observeBackground(pi);
 	let settled = true;
 	let pendingInput = false;
 	const submitted = () => { pendingInput = true; settled = false; };
@@ -135,19 +137,19 @@ export default function (pi: ExtensionAPI): void {
 			settled = false;
 		}
 	});
-	pi.on("agent_settled", () => { settled = !pendingInput; });
-	pi.on("session_tree", (_event, ctx) => { settled = ctx.isIdle() && !pendingInput; });
+	pi.on("agent_settled", (_event, ctx) => { settled = !pendingInput && !background(ctx); });
+	pi.on("session_tree", (_event, ctx) => { settled = ctx.isIdle() && !pendingInput && !background(ctx); });
 	pi.on("session_start", async (_event, ctx) => {
 		if (!ctx.hasUI) return;
 		// The context is invalidated before asynchronous reload finishes; the UI survives.
 		const ui = ctx.ui;
 		const session = ctx.sessionManager;
 		pendingInput = false;
-		settled = ctx.isIdle();
+		settled = ctx.isIdle() && !background(ctx);
 		let leaf: string | null | undefined;
 		let latest: { id: string; message: AssistantMessage } | undefined;
 		const isCurrent: IsCurrentAnswer = (message, messageId) => {
-			if (!settled) return false;
+			if (!settled || background({ sessionManager: session })) return false;
 			const currentLeaf = session.getLeafId();
 			if (currentLeaf !== leaf) {
 				leaf = currentLeaf;

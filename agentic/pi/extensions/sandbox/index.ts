@@ -1,9 +1,11 @@
 /** Open a fresh container session through the trusted launcher supervisor. */
+import { observeBackground } from "../_background/activity.ts";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { requestSandbox } from "../../sandbox/handoff.mjs";
 import { repositorySandbox } from "../../sandbox/policy.mjs";
 
 export default function (pi: ExtensionAPI, request = requestSandbox) {
+	const background = observeBackground(pi);
 	let opening = false;
 	const open = async (ctx: ExtensionContext, required: boolean) => {
 		if (opening) return;
@@ -23,6 +25,7 @@ export default function (pi: ExtensionAPI, request = requestSandbox) {
 		handler: async (args, ctx) => {
 			if (args.trim()) { ctx.ui.notify("Use /sandbox without arguments; this opens a fresh session.", "error"); return; }
 			await ctx.waitForIdle();
+			if (background()) { ctx.ui.notify("Wait for background jobs before opening a sandbox.", "warning"); return; }
 			await open(ctx, false);
 		},
 	});

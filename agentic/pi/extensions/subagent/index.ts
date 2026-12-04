@@ -455,11 +455,10 @@ async function runSingleAgent(
 							return;
 						}
 
-						// Start exit timeout after the final message (agent_end).
-						// The subagent should exit shortly after this; if not, force-kill.
-						if (event.type === "agent_end") {
-							startExitTimeout();
-						}
+						// Native endings may be followed by repairs, retries, or queued work.
+						// Only settlement starts the exit watchdog; renewed activity cancels it.
+						if (event.type === "agent_settled") startExitTimeout();
+						else if (["agent_start", "turn_start", "message_start", "message_update", "tool_execution_start", "compaction_start"].includes(event.type)) clearExitTimeout();
 
 						if (event.type === "tool_execution_start" || event.message?.role === "toolResult") childUsedTools = true;
 						if (event.type === "message_update" && event.message) transcript.stream(event.message as Message);

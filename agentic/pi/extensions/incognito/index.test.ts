@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, SessionManager, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isIncognito, setIncognito, syncIncognito } from "../_incognito_state/state.js";
-import incognito from "./index.ts";
+import incognitoImpl from "./index.ts";
+const incognito = (pi: ExtensionAPI) => incognitoImpl({ ...pi, events: pi.events ?? createEventBus() });
 
 test("incognito hides and blocks memory writes while leaving recall available", async () => {
 	const sessionManager = SessionManager.inMemory("/tmp");

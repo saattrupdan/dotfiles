@@ -45,6 +45,20 @@ test("ordinary runs release at agent_end and stopping releases immediately", () 
 });
 
 
+test("power stays held between native ending and settlement", async () => {
+	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const changes: string[] = [];
+	registerPowerLifecycle({ events: new EventEmitter(), on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler) } as unknown as ExtensionAPI,
+		new PowerLifecycle<ExtensionContext>(() => { changes.push("engage"); }, () => { changes.push("release"); }));
+	const ctx = {} as ExtensionContext;
+	await handlers.get("agent_start")!({}, ctx);
+	await handlers.get("agent_end")?.({}, ctx);
+	assert.deepEqual(changes, ["engage"]);
+	await handlers.get("agent_settled")!({}, ctx);
+	assert.deepEqual(changes, ["engage", "release"]);
+	await handlers.get("session_shutdown")!({}, ctx);
+});
+
 test("background work holds power across model pauses and session changes until every owner completes", async () => {
 	const events = new EventEmitter();
 	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
@@ -61,7 +75,7 @@ test("background work holds power across model pauses and session changes until 
 	await emit("agent_start");
 	events.emit("background:state", { owner: "bash", sessionId: "original", count: 1, totalCount: 1 });
 	events.emit("background:state", { owner: "python", sessionId: "original", count: 1, totalCount: 1 });
-	await emit("agent_end");
+	await emit("agent_settled");
 	assert.deepEqual(changes, ["engage"], "the model pause must not release the power hold");
 	ctx = { sessionManager: { getSessionId: () => "another" } } as ExtensionContext;
 	await emit("session_start");
@@ -70,10 +84,11 @@ test("background work holds power across model pauses and session changes until 
 	assert.deepEqual(changes, ["engage"], "switching sessions must not abandon running work");
 	events.emit("background:state", { owner: "bash", sessionId: "another", count: 0, totalCount: 0 });
 	assert.deepEqual(changes, ["engage"], "Python is still running");
-	await emit("agent_start");
+	events.emit("background:delivery", { sessionId: "another" });
 	events.emit("background:state", { owner: "python", sessionId: "another", count: 0, totalCount: 0 });
-	assert.deepEqual(changes, ["engage"], "the model is handling completion");
-	await emit("agent_end");
+	assert.deepEqual(changes, ["engage"], "power remains held during native preparation before agent_start");
+	await emit("agent_start");
+	await emit("agent_settled");
 	assert.deepEqual(changes, ["engage", "release"]);
 	// A late listener can recover work already running before session startup.
 	events.on("background:request-state", () => {

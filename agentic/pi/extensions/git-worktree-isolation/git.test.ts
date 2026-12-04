@@ -13,8 +13,9 @@ import { stripVTControlCharacters } from "node:util";
 import { toolPresentation } from "../_tool-display/presentation.ts";
 import { createAgentSession, createEventBus, DefaultResourceLoader, initTheme, ModelRuntime, SessionManager, SettingsManager, ToolExecutionComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import registerCodemode from "../codemode-collapse/index.ts";
-import registerIsolation, { continuationArgs, isPrintMode, launchWithProgress, recoveredFromRateLimit } from "./index.ts";
+import registerIsolationImpl, { continuationArgs, isPrintMode, launchWithProgress, recoveredFromRateLimit } from "./index.ts";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+const registerIsolation = (pi: ExtensionAPI) => registerIsolationImpl({ ...pi, events: pi.events ?? createEventBus() });
 import registerLoop from "../loop/index.ts";
 import registerNotify from "../notify/index.ts";
 import { getLoopHandoff, isLoopActive, LOOP_HANDOFF_ENV } from "../_loop_state/state.ts";
@@ -1835,6 +1836,42 @@ for (const toolName of ["isolated_new_branch", "discard_isolated_branch", "clean
 			}
 		});
 	}
+}
+
+for (const managed of [false, true]) {
+	test("background writers prevent repository handoffs and premature repair; managed=" + managed, async () => {
+		const { root, agentDir } = createRepo();
+		const plan = managed ? await createLaunchPlan(root, agentDir, "feat/background-writer") : undefined;
+		const cwd = plan?.childCwd ?? root;
+		const current = path.join(sessionDirectoryForCwd(cwd, agentDir), "background.jsonl");
+		fs.mkdirSync(path.dirname(current), { recursive: true });
+		fs.writeFileSync(current, JSON.stringify({ type: "session", cwd }) + "\n");
+		const events = new EventEmitter();
+		const tools = new Map<string, { execute: (...args: unknown[]) => Promise<unknown> }>();
+		const handlers = new Map<string, Array<(...args: unknown[]) => unknown>>();
+		const repairs: unknown[] = [];
+		await registerIsolation({
+			events, registerFlag() {}, registerCommand() {}, getFlag: () => false,
+			exec: async () => ({ code: 0, stdout: cwd + "\n" }),
+			registerTool: (tool: { name: string; execute: (...args: unknown[]) => Promise<unknown> }) => tools.set(tool.name, tool),
+			on: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, [...handlers.get(name) ?? [], handler]),
+			sendMessage: (message: unknown) => repairs.push(message),
+		} as unknown as ExtensionAPI);
+		// Even a different conversation's writers share this process and checkout.
+		events.emit("background:state", { owner: "bash", sessionId: "another", count: 0, totalCount: 1 });
+		const ctx = { cwd, sessionManager: { getSessionFile: () => current }, hasUI: false, ui: { setStatus() {}, notify() {} } };
+		if (managed) {
+			fs.writeFileSync(path.join(cwd, "still-writing.txt"), "not ready to commit");
+			for (const handler of handlers.get("agent_end") ?? []) await handler({}, ctx);
+			assert.deepEqual(repairs, []);
+		}
+		const names = managed ? ["clean_up_isolated_branch", "discard_isolated_branch"] : ["isolated_new_branch"];
+		for (const name of names) {
+			await assert.rejects(tools.get(name)!.execute("call", { name: "feat/too-early" }, undefined, undefined, ctx), /background/i);
+		}
+		assert.equal(fs.existsSync(cwd), true);
+		assert.equal(command(root, ["branch", "--list", "feat/too-early"]), "");
+	});
 }
 
 test("discard tool queues removal after its result and blocks later tool calls and finalization", async () => {

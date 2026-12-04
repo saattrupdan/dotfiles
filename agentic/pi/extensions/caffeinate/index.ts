@@ -6,7 +6,7 @@ import { markGuard } from "../_remote_bridge/guards.ts";
  *
  *   • agent_start → the Mac stays awake; closing the lid no longer sleeps it,
  *                   so a long run keeps going while you walk away.
- *   • agent_end   → normal sleep behaviour is restored unless background work
+ *   • settled     → normal sleep behaviour is restored unless background work
  *                   or /loop is still active (including waits and checks). A stopped
  *                   loop keeps power held until any current run finishes.
  *

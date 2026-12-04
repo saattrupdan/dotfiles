@@ -16,7 +16,7 @@
  *  - The "failed" notification is suppressed for transient/retryable errors
  *    (rate limits, Codex overloads, tool timeouts, network errors, Node version mismatches)
  *    that Pi automatically recovers from.
- *  - Notifications fire only on `agent_end`, not on intermediate `turn_end`
+ *  - Notifications fire after native settlement, not on intermediate `turn_end`
  *    events within multi-step workflows (e.g., planner → builders → reviewer).
  *  - Finished notifications are suppressed while background jobs remain in this session.
  *  - Completion and failure notifications are suppressed while `/loop` is active.
@@ -49,7 +49,7 @@ import { spawn } from "node:child_process";
 import * as os from "node:os";
 import { isAbsolute } from "node:path";
 
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isLoopActive, onLoopCompletion } from "../_loop_state/state.ts";
 import { createNotificationDelivery, type NotificationDelivery, type NotificationOrigin, type NotificationSender } from "./delivery.ts";
 import { isTransientCodexError, isTransientWebSocketClosure, RETRY_STATE_EVENT } from "../rate-limit-retry/index.ts";
@@ -324,13 +324,15 @@ export default function (
 	});
 	pi.on("session_shutdown", unsubscribeCompletion);
 	let loopIteration = false;
-	pi.on("agent_start", () => { loopIteration = isLoopActive(); });
+	let ending: AgentEndEvent | undefined;
+	pi.on("agent_start", () => { loopIteration = isLoopActive(); ending = undefined; });
 	let retrying = false;
 	pi.events.on(RETRY_STATE_EVENT, (data) => {
 		retrying = (data as { retrying: boolean }).retrying;
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		ending = undefined;
 		activeSessionId = ctx.sessionManager.getSessionId();
 		background.clear();
 		pi.events.emit("background:request-state", undefined);
@@ -364,17 +366,14 @@ export default function (
 		await send("Pi has a question", preview, SOUND_QUESTION);
 	});
 
-	// Normal prompts finish at agent_end. /loop completion comes from the loop
-	// owner's terminal verdict, including its asynchronous --until check.
-	// Use agent_end to notify only when the entire agent loop finishes (ready for user input).
-	// turn_end fires after every single turn, including intermediate turns in multi-step
-	// workflows (e.g., planner → builders → reviewer), which causes excessive notifications.
-	// agent_end fires when the agent is completely done and waiting for the next user prompt.
-	//
-	// Note: The session name is set by the conversation-name extension on session_start.
-	// Even if it's async, getSessionName() reads from sessionManager state which is
-	// available by the time agent_end fires.
-	pi.on("agent_end", async (event) => {
+	// Capture endings, but notify only after native repair/retry continuations settle.
+	// Background work suppresses that candidate until its result-handling run settles.
+	// /loop completion still belongs to the loop owner's asynchronous terminal verdict.
+	pi.on("agent_end", (event) => { ending = event; });
+	pi.on("agent_settled", async (settlement) => {
+		const event = ending;
+		ending = undefined;
+		if (!event || settlement.aborted) return;
 		// A quiet retry can finish its low-level agent run before continuing.
 		// Loop iterations also end agent runs without needing user attention.
 		if (retrying || loopIteration || isLoopActive()) return;

@@ -60,6 +60,11 @@ export function registerPowerLifecycle(pi: ExtensionAPI, lifecycle: PowerLifecyc
 		// Power is process-wide: jobs from another conversation still need it.
 		lifecycle.backgroundChanged(data.owner, data.totalCount, context);
 	});
+	pi.events.on("background:delivery", () => {
+		// Delivery starts native preparation before agent_start (e.g. compaction).
+		// Hold through that gap, then release only at the result-handling settlement.
+		if (!closed && context) lifecycle.agentStarted(context);
+	});
 	pi.on("session_start", (_event, ctx) => {
 		context = ctx;
 		pi.events.emit("background:request-state", undefined);
@@ -68,7 +73,7 @@ export function registerPowerLifecycle(pi: ExtensionAPI, lifecycle: PowerLifecyc
 		context = ctx;
 		lifecycle.agentStarted(ctx);
 	});
-	pi.on("agent_end", (_event, ctx) => lifecycle.agentEnded(ctx));
+	pi.on("agent_settled", (_event, ctx) => lifecycle.agentEnded(ctx));
 	pi.on("session_shutdown", (_event, ctx) => {
 		closed = true;
 		lifecycle.stop(ctx);

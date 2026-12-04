@@ -21,6 +21,58 @@ import rateLimitRetry from "../rate-limit-retry/index.ts";
 import { dispatchAsk } from "../question/index.ts";
 import { createRequire } from "node:module";
 
+test("background work defers loop checks until its result handling settles", async () => {
+	const outputs: string[] = [];
+	const h = harness(async (_condition, _prompt, output) => { outputs.push(output); return { done: true, evidence: "verified" }; });
+	await h.command("work --until verified");
+	h.background(1);
+	await h.finish("Job launched");
+	assert.deepEqual(outputs, []);
+	h.background(0);
+	assert.deepEqual(outputs, [], "zero jobs does not mean the model handled their results");
+	await h.emit("agent_start");
+	await h.finish("Job result handled");
+	await settle();
+	assert.deepEqual(outputs, ["Job result handled"]);
+	await h.command("stop");
+});
+
+test("renewed activity invalidates an asynchronous loop verdict even after jobs reach zero", async () => {
+	let resolveOld!: (verdict: Verdict) => void;
+	const outputs: string[] = [];
+	const h = harness(async (_condition, _prompt, output) => {
+		outputs.push(output);
+		if (outputs.length === 1) return new Promise(resolve => { resolveOld = resolve; });
+		return { done: true, evidence: "fresh output verified" };
+	});
+	await h.command("work --until verified");
+	await h.finish("Old result");
+	await h.emit("agent_start");
+	h.background(1); h.background(0);
+	resolveOld({ done: true, evidence: "stale verdict" });
+	await settle();
+	assert.equal(isLoopActive(), true);
+	await h.finish("Fresh result");
+	await settle();
+	assert.deepEqual(outputs, ["Old result", "Fresh result"]);
+	assert.equal(isLoopActive(), false);
+});
+
+test("background work prevents loop admission and delayed next-iteration compaction", async () => {
+	const h = harness();
+	h.background(1);
+	await h.command("work");
+	assert.equal(h.sent.length, 0);
+	h.background(0);
+	await h.command("work");
+	await h.finish();
+	h.background(1);
+	h.tick();
+	assert.equal(h.compactions(), 0);
+	assert.equal(h.sent.length, 1);
+	await h.command("stop");
+});
+
 test("duration accepts ordered h/m/s components and rejects invalid values", () => {
 	assert.equal(parseDuration("1h2m3s"), 3_723_000);
 	assert.equal(parseDuration("1m30s"), 90_000);
@@ -292,6 +344,7 @@ function harness(
 	if (options.notifications) notifyExtension(pi, (title) => { options.notifications!.push(title); });
 	return {
 		sent, notices, statuses, timers, intervals,
+		background: (count: number) => pi.events.emit("background:state", { owner: "bash", sessionId: "loop-fixture", count, totalCount: count }),
 		advance: (ms: number) => { clock += ms; for (const callback of [...intervals.values()]) callback(); },
 		compactions: () => compactions,
 		finishCompaction: () => finishCompaction?.(),
