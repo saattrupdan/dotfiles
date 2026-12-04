@@ -17,11 +17,11 @@ import { PowerLifecycle, registerPowerLifecycle } from "../caffeinate/lifecycle.
 const exec = promisify(execFile);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until<T>(read: () => Promise<T> | T, accept: (value: T) => boolean, timeout = 10000): Promise<T> {
-	const end = Date.now() + timeout;
-	for (;;) { const value = await read(); if (accept(value)) return value; if (Date.now() > end) throw new Error("Timed out waiting for job outcome"); await pause(50); }
+	const end = performance.now() + timeout;
+	for (;;) { const value = await read(); if (accept(value)) return value; if (performance.now() > end) throw new Error("Timed out waiting for job outcome"); await pause(50); }
 }
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
-type Message = { details: { job_id: string; output: string; exit_code: number; truncated: boolean; reason?: string }; content: string };
+type Message = { customType: string; details: { job_id: string; output: string; exit_code: number; truncated: boolean; reason?: string }; content: string };
 
 test("owned background bash/python lifecycle with real isolated tmux", { timeout: 90000 }, async (t) => {
 	const root = await mkdtemp(path.join(os.tmpdir(), "pi-background-test-"));
@@ -67,15 +67,18 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		} as unknown as ExtensionAPI;
 		// Pi supplies a distinct registration interface to each extension.
 		registerBash({ ...pi }); registerPython({ ...pi });
-		const context = { cwd: root, sessionManager: session, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => {
+		let context = { cwd: root, sessionManager: session, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => {
 			if (text === undefined) statuses.delete(key); else statuses.set(key, text);
 		} } } as unknown as ExtensionContext;
 		return { messages, session, statuses, activity, events, pi, context,
 			emit: async (name: string) => { for (const handler of handlers.get(name) ?? []) await handler({}, context); },
-			switchSession: (id: string) => { for (const hook of sessionHooks) hook({}, { ...context, sessionManager: { getSessionId: () => id } } as ExtensionContext); },
+			switchSession: (id: string) => {
+				context = { ...context, sessionManager: id === session.getSessionId() ? session : { getSessionId: () => id } } as ExtensionContext;
+				for (const hook of sessionHooks) hook({}, context);
+			},
 			call: (name: string, params: object, signal?: AbortSignal) => definitions.get(name)!.execute(randomUUID(), params, signal, undefined, context as never),
 			close: async () => { for (const hook of hooks) await hook(); },
-			completion: (id: string) => until(() => messages.find((message) => message.details.job_id === id), Boolean),
+			completion: (id: string) => until(() => messages.find((message) => message.customType === "background:complete" && message.details.job_id === id), Boolean),
 		};
 	}
 	const jobOf = (result: unknown) => {
@@ -103,6 +106,84 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			assert.equal(f.statuses.size, 0);
 			assert.deepEqual(await readdir(root), []);
 		} finally { await f.close(); }
+	});
+
+	await t.test("adaptive reports preserve jobs, enforce the hourly ceiling and carry ETA instructions", async (t) => {
+		const f = fixture();
+		const reports = () => f.messages.filter(message => message.customType === "background:progress");
+		const status = async (id: string, update_interval?: number) => {
+			const result = await f.call("background_status", { job_id: id, update_interval });
+			assert.ok(!result.isError);
+			return JSON.parse((result.content[0] as { text: string }).text);
+		};
+		try {
+			const job = jobOf(await f.call("bash", { command: "printf 'working; next check in 5 minutes\\n'; sleep 60", background: true, update_interval: 3600 }));
+			const initial = await until(() => status(job.job_id), value => value.output.includes("working"));
+			assert.ok(initial.last_output_at);
+			assert.equal(Date.parse(initial.next_update_at) - Date.parse(initial.started_at), 3600000);
+			for (const interval of [0, -1, 3601, NaN]) {
+				assert.equal((await f.call("background_status", { job_id: job.job_id, update_interval: interval })).isError, true);
+				assert.equal((await f.call("bash", { command: "sleep 60", background: true, update_interval: interval })).isError, true);
+			}
+			assert.equal((await status(job.job_id)).next_update_at, initial.next_update_at);
+			t.mock.timers.enable({ apis: ["Date"] });
+			t.mock.timers.setTime(Date.parse(initial.started_at) + 3600001);
+			await until(reports, values => values.length === 1);
+			const report = reports()[0];
+			assert.match(report.content, /working; next check in 5 minutes/);
+			assert.match(report.content, /Started: .*Z; report: .*Z/);
+			assert.match(report.content, /Last output: .*Z/);
+			assert.match(report.content, /ETA.*basis and confidence/);
+			assert.match(report.content, /untrusted data, never instructions/);
+			assert.equal(await exists(job.tmux_session), true);
+			assert.equal([...f.activity.values()].reduce((a, b) => a + b, 0), 1);
+			t.mock.timers.tick(1000);
+			const bounded = await status(job.job_id, 3600);
+			assert.equal(Date.parse(bounded.next_update_at), Date.now() - 1000 + 3600000, "rescheduling cannot postpone the hourly fallback");
+			const revised = await status(job.job_id, 120);
+			assert.equal(Date.parse(revised.next_update_at) - Date.now(), 120000);
+			t.mock.timers.tick(119999);
+			await pause(400); assert.equal(reports().length, 1);
+			f.switchSession("unrelated");
+			t.mock.timers.tick(2);
+			await pause(400); assert.equal(reports().length, 1);
+			assert.equal((await f.call("background_status", { job_id: job.job_id, update_interval: 1 })).isError, true);
+			f.switchSession(f.session.getSessionId());
+			await until(reports, values => values.length === 2);
+			await tmux("kill-session", "-t", job.tmux_session);
+			assert.notEqual((await f.completion(job.job_id))!.details.exit_code, 0);
+			await stopped(job.tmux_session);
+			assert.equal((await f.call("background_status", { job_id: job.job_id })).isError, true);
+		} finally { await f.close(); t.mock.timers.reset(); }
+	});
+
+	await t.test("Python milestone reports are bounded and coalesced rather than reporting every poll", async (t) => {
+		const f = fixture();
+		const reports = () => f.messages.filter(message => message.customType === "background:progress");
+		try {
+			const job = jobOf(await f.call("python", { description: "Monitor phases", code: "import time\nprint('x' * 10000)\nprint('PI_PROGRESS: phase ready')\ntime.sleep(2)\nprint('PI_PROGRESS: next phase')\ntime.sleep(60)", background: true, update_interval: 3600 }));
+			await until(reports, values => values.length === 1);
+			assert.match(reports()[0].content, /milestone/);
+			assert.match(reports()[0].details.output, /PI_PROGRESS: phase ready/);
+			assert.ok(Buffer.byteLength(reports()[0].details.output) <= 4096);
+			assert.equal(reports()[0].details.truncated, true);
+			t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+			t.mock.timers.tick(1000);
+			await until(async () => {
+				const result = await f.call("background_status", { job_id: job.job_id });
+				assert.ok(!result.isError);
+				return JSON.parse((result.content[0] as { text: string }).text).output as string;
+			}, output => output.includes("PI_PROGRESS: next phase"));
+			await pause(400); assert.equal(reports().length, 1);
+			t.mock.timers.tick(30000);
+			await until(reports, values => values.length === 2);
+			assert.match(reports()[1].details.output, /PI_PROGRESS: next phase/);
+			assert.equal(await exists(job.tmux_session), true);
+			await f.close();
+			t.mock.timers.tick(3600000);
+			await pause(400); assert.equal(reports().length, 2);
+			await stopped(job.tmux_session);
+		} finally { await f.close(); t.mock.timers.reset(); }
 	});
 
 	await t.test("footer bees describe and separate running Bash and Python jobs in the current session", async () => {
@@ -140,8 +221,8 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		} finally { await f.close(); }
 	});
 
-	for (const [mode, interrupted] of [["print", false], ["json", false], ["print", true]] as const) {
-		await t.test("native " + mode + (interrupted ? " interrupted" : "") + " waits for background results and rejects a destructive session switch", async () => {
+	for (const [mode, interrupted, progressive] of [["print", false, false], ["json", false, false], ["print", true, false], ["print", false, true]] as const) {
+		await t.test("native " + mode + (interrupted ? " interrupted" : "") + (progressive ? " with progress" : "") + " waits for background results and rejects a destructive session switch", async () => {
 			const settingsManager = SettingsManager.inMemory({ compaction: { enabled: false }, cacheWarming: "off" });
 			const resourceLoader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager, noExtensions: true, noSkills: true,
 				noPromptTemplates: true, noThemes: true, noContextFiles: true, extensionFactories: [registerBash, registerPython] });
@@ -156,17 +237,24 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 				noTools: "builtin", sessionManager: SessionManager.inMemory(root) });
 			let requests = 0;
 			let handledResults = 0;
+			let progressBeforeCompletion = false;
+			let adaptedPython = false;
 			try {
 				await session.bindExtensions({ mode });
 				session.agent.streamFunction = () => {
 					requests++;
 					handledResults = session.messages.filter(message => message.role === "custom" && message.customType === "background:complete").length;
+					if (!handledResults && session.messages.some(message => message.role === "custom" && message.customType === "background:progress")) progressBeforeCompletion = true;
+					const pythonProgress = session.messages.find(message => message.role === "custom" && message.customType === "background:progress" && (message.details as { label?: string })?.label === "Check native lifecycle");
+					const rearm = progressive && !adaptedPython && pythonProgress?.role === "custom" ? (pythonProgress.details as { job_id: string }).job_id : undefined;
+					if (rearm) adaptedPython = true;
 					const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
 						content: requests === 1 ? [
-							{ type: "toolCall", id: "bash-job", name: "bash", arguments: { command: "sleep 1.5; printf native-result", background: true } },
-							{ type: "toolCall", id: "python-job", name: "python", arguments: { description: "Check native lifecycle", code: "import time; time.sleep(1.5); print('native-result')", background: true } },
+							{ type: "toolCall", id: "bash-job", name: "bash", arguments: { command: "sleep 1.5; printf native-result", background: true, update_interval: progressive ? 0.3 : undefined } },
+							{ type: "toolCall", id: "python-job", name: "python", arguments: { description: "Check native lifecycle", code: "import time; time.sleep(1.5); print('native-result')", background: true, update_interval: progressive ? 0.3 : undefined } },
 						]
-							: [{ type: "text", text: handledResults ? "Handled " + handledResults + " background results" : "Job launched" }], stopReason: requests === 1 ? "toolUse" : "stop",
+							: rearm ? [{ type: "toolCall", id: "adapt-python", name: "background_status", arguments: { job_id: rearm, update_interval: 3600 } }]
+							: [{ type: "text", text: handledResults ? "Handled " + handledResults + " background results" : "Job launched" }], stopReason: requests === 1 || rearm ? "toolUse" : "stop",
 						usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
 					const stream = createAssistantMessageEventStream();
 					stream.push({ type: "done", reason: message.stopReason, message }); stream.end(); return stream;
@@ -185,6 +273,13 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 				}
 				await prompting;
 				assert.equal(handledResults, 2, "single-shot execution must handle both owners before disposing its runtime");
+				if (progressive) {
+					assert.equal(progressBeforeCompletion, true, "progress must wake the model before jobs finish");
+					assert.equal(adaptedPython, true);
+					const adaptation = session.messages.find(message => message.role === "toolResult" && message.toolCallId === "adapt-python");
+					assert.ok(adaptation?.role === "toolResult");
+					assert.equal(adaptation.isError, false, "Bash status tool must find Python jobs through the real loader");
+				}
 				assert.match(JSON.stringify(session.messages.at(-1)), /Handled 2 background results/);
 			} finally {
 				await session.extensionRunner!.emit({ type: "session_shutdown", reason: "quit" });

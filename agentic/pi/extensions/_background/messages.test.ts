@@ -11,6 +11,7 @@ function registeredRenderer(register: (pi: ExtensionAPI) => void): MessageRender
 	const renderers = new Map<string, MessageRenderer>();
 	register({ registerTool() {}, registerMessageRenderer: (name: string, renderer: MessageRenderer) => renderers.set(name, renderer) } as unknown as ExtensionAPI);
 	assert.ok(renderers.has("background:complete"));
+	assert.equal(renderers.get("background:progress"), renderers.get("background:complete"));
 	return renderers.get("background:complete")!;
 }
 function visible(row: CustomMessageComponent, width = 100): string[] {
@@ -45,6 +46,17 @@ for (const [name, register] of [["bash", registerBash], ["python", registerPytho
 		}
 	});
 }
+
+test("progress events show a compact running row and retain their expanded context", () => {
+	initTheme("dark");
+	const message = completion(0);
+	message.customType = "background:progress";
+	message.details = { label: "Monitor phases", job_id: "pi-job-fixture" };
+	const row = new CustomMessageComponent(message, registeredRenderer(registerBash));
+	assert.equal(visible(row).length, 1);
+	assert.match(visible(row)[0], /⋯.*Monitor phases/);
+	row.setExpanded(true); assert.match(visible(row).join("\n"), /FULL_OUTPUT_MARKER/);
+});
 
 test("saved completions predating labels collapse before any job is started", () => {
 	initTheme("dark");

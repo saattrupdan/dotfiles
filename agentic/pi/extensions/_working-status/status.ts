@@ -6,6 +6,7 @@ const TOOL_LABELS: Record<string, string> = {
 	edit: "Editing...",
 	bash: "Bashing...",
 	python: "Python charming...",
+	background_status: "Checking background progress...",
 	// extension tools
 	search: "Searching...",
 	code_tree: "Mapping...",

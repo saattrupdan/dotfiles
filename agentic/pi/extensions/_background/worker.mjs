@@ -19,6 +19,11 @@ let finished = false;
 let reason;
 let tail = Buffer.alloc(0);
 let total = 0;
+let lastOutputAt;
+let partialLine = "";
+let milestone = 0;
+let snapshotDirty = true;
+let snapshotAt = 0;
 
 function killGroup() {
 	if (cleaned || !child?.pid) return;
@@ -41,6 +46,29 @@ async function destroy() {
 function collect(chunk) {
 	total += chunk.length;
 	tail = Buffer.concat([tail, chunk]).subarray(-MAX_BYTES);
+	lastOutputAt = new Date().toISOString();
+	snapshotDirty = true;
+	// Explicit newline-terminated milestone markers, not arbitrary output changes.
+	const parts = chunk.toString("utf8").split("\n");
+	for (const [i, part] of parts.entries()) {
+		partialLine = (partialLine + part).slice(0, 128);
+		if (i < parts.length - 1) {
+			if (partialLine.startsWith("PI_PROGRESS:")) milestone++;
+			partialLine = "";
+		}
+	}
+}
+async function snapshot() {
+	const version = milestone;
+	let output = tail.subarray(-4096).toString("utf8").replace(/^\uFFFD+/, "");
+	const lines = output.split("\n");
+	const truncated = total > 4096 || lines.length > 80;
+	// eslint-disable-next-line no-control-regex
+	output = lines.slice(-80).join("\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+	output = Buffer.from(output).subarray(-4096).toString("utf8").replace(/^\uFFFD+/, "");
+	const result = { output, truncated, captured_at: new Date().toISOString(), last_output_at: lastOutputAt };
+	await option("@pi_progress_snapshot", Buffer.from(JSON.stringify(result)).toString("base64"));
+	await option("@pi_progress_version", String(version));
 }
 async function publish(exitCode, error) {
 	if (finished || stopping) return;
@@ -109,6 +137,11 @@ const timer = setInterval(async () => {
 	try {
 		if (!(await ownerAlive()) || (marked && await read("#{@pi_owner_token}") !== token)) { await destroy(); return; }
 		if (!finished && Date.now() >= deadline) { reason = "timeout"; killGroup(); }
+		if (!finished && marked && snapshotDirty && Date.now() - snapshotAt >= 1000) {
+			snapshotDirty = false;
+			snapshotAt = Date.now();
+			await snapshot();
+		}
 	} catch { await destroy(); }
 	finally { checking = false; }
 }, 250);
