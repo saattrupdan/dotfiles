@@ -24,7 +24,7 @@ test("scheduled loadout keeps notifications, speech and unrelated write tools ou
 	assert.ok(tools.includes("publish_daily_digest")); assert.ok(!tools.includes("bash")); assert.ok(!tools.includes("store_memory"));
 });
 
-test("actual Pi RPC opens one dashboard, survives agent_end silently, and closes on request", { timeout: 35_000 }, async () => {
+test("actual Pi RPC opens one dashboard, survives agent_end silently, and exits after its last tab disconnects", { timeout: 35_000 }, async () => {
 	const root = fs.mkdtempSync("/tmp/pi-digest-rpc-");
 	const agent = path.join(root, "agent"); fs.mkdirSync(agent);
 	fs.writeFileSync(path.join(agent, "settings.json"), JSON.stringify({ cacheWarming: "off", compaction: { enabled: false } }));
@@ -80,7 +80,9 @@ export default function(pi) {
 		assert.equal((await fetch(url)).status, 200);
 		assert.deepEqual(await runDailyDigest({ directory }), { state: "already-running" });
 		const target = new URL(url);
-		await fetch(target.origin + "/close", { method: "POST", headers: { Authorization: "Bearer " + target.searchParams.get("key"), Origin: target.origin, "Content-Type": "application/json" } });
+		const tab = new AbortController();
+		const presence = await fetch(target.origin + "/presence?key=" + target.searchParams.get("key"), { signal: tab.signal });
+		assert.equal(presence.status, 200); tab.abort();
 		await running; assert.equal(failure, undefined);
 		await assert.rejects(fetch(url));
 		assert.equal(JSON.parse(fs.readFileSync(path.join(directory, "status.json"), "utf8")).state, "closed");

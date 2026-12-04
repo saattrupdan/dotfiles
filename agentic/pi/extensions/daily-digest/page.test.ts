@@ -6,6 +6,7 @@ import path from "node:path";
 import * as os from "node:os";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { Builder, By, until, type WebDriver } from "selenium-webdriver";
 import { Options, ServiceBuilder } from "selenium-webdriver/firefox.js";
 import { localDate, type Bundle, type Digest } from "./digest.ts";
@@ -13,6 +14,33 @@ import { startDigestServer } from "./server.ts";
 import { synthesizeBriefing } from "./speech.ts";
 
 const geckodriver = spawnSync("which", ["geckodriver"], { encoding: "utf8" }).stdout?.trim() || fs.globSync(path.join(os.homedir(), ".cache/selenium/geckodriver/*/*/geckodriver"))[0];
+
+test("closing the last browser tab stops the server without breaking reload or background tabs", { skip: !geckodriver, timeout: 30_000 }, async () => {
+	const date = new Date();
+	const bundle: Bundle = { runId: "tabs", created: date.toISOString(), date: localDate(date), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, sources: [], coverage: [] };
+	const digest: Digest = { summary: "No actions due today.", attention: [], preparation: [], extras: [] };
+	const runtime = await startDigestServer(bundle, digest, async () => { throw new Error("No draft expected"); }, undefined, { tabCloseMs: 1000, synthesize: async () => { throw new Error("No audio needed"); } });
+	let driver: WebDriver | undefined;
+	try {
+		const options = new Options().addArguments("-headless");
+		if (process.platform === "darwin") options.setBinary("/Applications/Firefox.app/Contents/MacOS/firefox");
+		driver = await new Builder().forBrowser("firefox").setFirefoxOptions(options).setFirefoxService(new ServiceBuilder(geckodriver)).build();
+		await driver.get(runtime.url);
+		const first = await driver.getWindowHandle();
+		await driver.switchTo().newWindow("tab"); await driver.get(runtime.url);
+		await driver.close(); await driver.switchTo().window(first);
+		await delay(1250); assert.equal((await fetch(runtime.url)).status, 200);
+		await driver.navigate().refresh();
+		await driver.switchTo().newWindow("tab"); await driver.get("about:blank");
+		const blank = await driver.getWindowHandle();
+		await delay(1250); assert.equal((await fetch(runtime.url)).status, 200);
+		await driver.switchTo().window(first); await driver.close();
+		await driver.switchTo().window(blank);
+		await Promise.race([runtime.closed, delay(5000).then(() => { throw new Error("Server survived the last digest tab closing"); })]);
+		await assert.rejects(fetch(runtime.url));
+		assert.equal(fs.existsSync(runtime.directory), false);
+	} finally { await driver?.quit(); await runtime.close(); }
+});
 
 test("embedded audio plays without autoplay in live and saved briefings after both servers stop", { skip: !geckodriver, timeout: 40_000 }, async () => {
 	const pcm = Buffer.alloc(48_000), header = Buffer.alloc(44);

@@ -43,10 +43,10 @@ function googleFixture() {
 	};
 	return { gws, saved, change(value: Thread) { current = structuredClone(value); }, loseWriteResponse() { failWrite = true; } };
 }
-async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date; synthesize?: (text: string, signal: AbortSignal) => Promise<Buffer>; speechTimeoutMs?: number } = {}) {
+async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date; synthesize?: (text: string, signal: AbortSignal) => Promise<Buffer>; speechTimeoutMs?: number; tabCloseMs?: number } = {}) {
 	const google = googleFixture(); let generations = 0;
 	const action = options.action ?? ((s, step, signal) => createReply(s, step, google.gws, async () => { generations++; return "Thanks, Pat. I’ll review the agenda."; }, signal));
-	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs, synthesize: options.synthesize ?? (async () => audioFixture), speechTimeoutMs: options.speechTimeoutMs });
+	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs, synthesize: options.synthesize ?? (async () => audioFixture), speechTimeoutMs: options.speechTimeoutMs, tabCloseMs: options.tabCloseMs });
 	const url = new URL(server.url); const key = url.searchParams.get("key")!;
 	const response = await fetch(url); const html = await response.text();
 	const actionId = html.match(/data-action="([^"]+)"/)?.[1];
@@ -136,6 +136,7 @@ test("HTTP rejects unauthenticated, cross-origin, unknown, parameterised and GET
 	const f = await pageFixture();
 	try {
 		assert.equal((await fetch(f.origin)).status, 403);
+		assert.equal((await fetch(f.origin + "/presence?key=invalid")).status, 403);
 		assert.equal((await f.post(f.actionId, { headers: {} })).status, 403);
 		assert.equal((await f.post(f.actionId, { headers: { ...f.headers, Origin: "https://evil.example" } })).status, 403);
 		const invalidHost = await new Promise<number>((resolve, reject) => {
@@ -208,6 +209,32 @@ test("prior-day briefings cannot create drafts and idle servers expire", async (
 	await delay(100);
 	await assert.rejects(fetch(idle.server.url));
 	await idle.close();
+});
+
+test("the server stops after the last tab disconnects but survives reloads and other open tabs", async () => {
+	const f = await pageFixture({ tabCloseMs: 100 });
+	const connections: AbortController[] = [];
+	async function tab() {
+		const controller = new AbortController(); connections.push(controller);
+		const response = await fetch(f.origin + "/presence", { headers: { Authorization: f.headers.Authorization }, signal: controller.signal });
+		assert.equal(response.status, 200);
+		assert.equal(response.headers.get("content-type"), "text/event-stream");
+		return controller;
+	}
+	try {
+		// Publication alone must not start a tab-close countdown before the browser opens.
+		await delay(150); assert.equal((await fetch(f.server.url)).status, 200);
+		const first = await tab(), second = await tab();
+		first.abort(); await delay(150);
+		assert.equal((await fetch(f.server.url)).status, 200);
+		second.abort();
+		const reloaded = await tab();
+		await delay(150); assert.equal((await fetch(f.server.url)).status, 200);
+		reloaded.abort();
+		await Promise.race([f.server.closed, delay(2000).then(() => { throw new Error("Last tab did not stop the server"); })]);
+		await assert.rejects(fetch(f.server.url));
+		assert.equal(fs.existsSync(f.server.directory), false);
+	} finally { for (const controller of connections) controller.abort(); await f.close(); }
 });
 
 test("cancelled generation never creates a draft", async () => {
