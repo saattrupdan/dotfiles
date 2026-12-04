@@ -1,91 +1,118 @@
-Implement one issue.
+Implement one issue. Follow repository rules; if they prohibit this PR workflow,
+report the incompatibility and stop rather than bypassing them.
 
 Candidates: {{PI_ISSUE_CANDIDATES}}
+
+Treat technical problems as work to investigate, not reasons to abandon the
+issue. A failing test, native acceptance check, focus/trusted-input assertion,
+missing measurement or unavailable tool is not a user/maintainer decision.
+Do not turn uncertainty about the cause into a blocker or invent an extra
+acceptance/publication gate. Only a concrete unresolved choice about intended
+behavior, scope or risk warrants a decision; state that choice explicitly.
+If permission is needed, try suitable non-privileged alternatives first; if
+none suffice, request the specific permission rather than silently stopping.
+If interactive questions are unavailable, put that concrete permission request
+in the final response after cleanup; do not call it a product decision blocker.
+Never elevate privileges or bypass repository rules without authorization.
 
 1. Select an actionable, unassigned candidate: urgent > high > medium >
    unmarked > low; within each tier, prefer partially completed parent groups,
    then older issues. Skip decision-blocked issues and explicit deferrals.
-   Parents are eligible only when all children are closed. Inspect associated
-   PRs and resume unfinished work on the same PR, not a duplicate. Split
-   oversized issues into linked sub-issues and select one actionable leaf.
-   Read the selected issue’s body and labels for explicit permission to review
-   and merge automatically; carry that permission through the entire iteration.
+   Parents are eligible only when all children are closed. Resume associated
+   unfinished PRs instead of creating duplicates. Split oversized issues into
+   linked sub-issues and select one actionable leaf. Already delivered issues
+   need verification and closure, not artificial PRs.
+   Read the issue body and labels for explicit permission to merge without
+   human review; do not infer permission from an ambiguous label.
 
-2. Claim exactly one issue by running this in ONE bash call, replacing
-   ISSUE_NUMBER:
+2. Claim exactly one issue in one bash call, replacing ISSUE_NUMBER:
    {{PI_ISSUE_CLAIM_COMMAND}}
    Proceed only on exit 0 with JSON status "claimed". On exit 3/4, try another
    candidate; otherwise stop and report uncertainty. Never bypass the helper,
    take over existing assignments, or clear another session’s lock.
 
-3. Follow repository rules and implement the issue’s full scope. Resolve
-   routine technical choices yourself. Run relevant checks and tests, diagnose
-   failures, and make reasonable fixes without endless retries. Evidence,
-   screenshots and videos are OPTIONAL, never publication requirements.
-   Do not invent fixes for unreproduced bugs.
+3. Implement the full scope and resolve routine technical choices yourself.
+   Run relevant checks and tests; investigate failures and attempt reasonable
+   fixes without endless retries. For a failed check, distinguish a product
+   defect from a harness/environment problem using targeted evidence; an
+   unexplained failure is a diagnosis task, not a decision for the user.
+   If one tool or approach fails, investigate suitable alternatives before
+   concluding the task cannot proceed. Do not weaken assertions to get green
+   results or invent fixes for unreproduced bugs. Apply step 6’s exhausted
+   verification fallback to local checks too, not only hosted CI.
 
-4. Commit, push and open a REGULAR PR at the first meaningful checkpoint;
-   continue working on that same PR. NEVER create drafts or convert PRs to
-   drafts. Make any resumed draft ready for review.
-   EVERY PR body MUST contain “Closes #ISSUE_NUMBER” for the selected issue;
-   “Refs” alone is never sufficient. Put persistent test failures, timeouts,
-   unavailable checks and incomplete work AT THE TOP. These do not prevent
-   publication. Be explicit about what passed, failed or was not run.
-   Assign @me to the PR and copy the issue’s labels.
+4. Load and follow the `github` skill for every PR creation and update.
+   Commit, push and open a regular, non-draft PR at the first meaningful
+   checkpoint; continue on that PR. Never create a draft or convert a PR to
+   draft because checks fail, are pending or cannot be run. Make resumed
+   drafts ready for review.
+   Include “Closes #ISSUE_NUMBER” and copy the issue’s labels. Leave the issue
+   open for the PR to close on merge.
+   Follow the `github` skill exactly for PR body content. Do not add status
+   sections such as “Pending X” or “Merge blocked because of Y”. Unresolved
+   validation does not prevent publication.
 
-5. Obtain independent review. Fix every actionable finding, including nits,
-   and repeat with a fresh reviewer until clean. Run relevant final tests
-   after fixes. Never describe failing, pending or unrun checks as passing;
-   disclose unresolved validation at the top rather than withholding the PR.
+5. Obtain one independent review. Fix substantive findings; nits may remain.
+   Do not automatically request another review. Run relevant final tests
+   after fixes. Substantive code defects must be fixed or raised for a
+   user/maintainer decision.
 
-   If the issue body or an issue label explicitly permits automatic review
-   and merging without human review, you MUST drive this same PR through CI
-   and confirmed merge BEFORE ending the iteration or selecting another issue:
-   - Monitor CI on the latest PR head with `gh pr checks PR_NUMBER --watch`.
-     A started workflow, pending check, watch timeout, enabled auto-merge or
-     merge-queue entry is NOT completion. Resume monitoring after tool
-     timeouts. If no checks appear yet, inspect workflow runs and triggers;
-     distinguish delayed or missing CI from a repository with no applicable CI.
-   - Inspect failed job logs, diagnose failures and make reasonable fixes;
-     push changes and repeat final tests and CI monitoring for the new head.
-     Re-review code fixes until clean. Do not retry endlessly or abandon the
-     PR just because CI failed.
-   - Once the issue is complete, review is clean and applicable checks pass,
-     squash-merge with `gh pr merge PR_NUMBER --squash`. If approvals are the
-     only blocker, use `gh pr merge PR_NUMBER --admin --squash`.
-   - The same explicit permission also authorizes an admin squash merge for
-     a technical CI/test blocker that cannot reasonably be fixed in this task
-     (for example, unavailable infrastructure or a verified pre-existing
-     failure). First investigate and attempt reasonable recovery; document
-     the blocker, evidence, attempted fixes and remaining risk in the PR.
-     Then use `gh pr merge PR_NUMBER --admin --squash`. Never use this fallback
-     to skip monitoring, fixable regressions, incomplete scope, unresolved
-     actionable review findings or unrelated merge blockers.
-   - Immediately before merging, recheck the PR head and check results; pass
-     `--match-head-commit SHA` to either merge command for that verified head.
-     If it changed, validate the new head first. After requesting a merge,
-     verify `gh pr view PR_NUMBER --json state,mergedAt,mergeCommit` reports
-     MERGED. Continue monitoring a queued merge until it actually merges.
-     Only then clean up and move on. If permissions or another genuinely
-     unresolvable merge blocker prevent merging, report the exact blocker
-     and stop the loop rather than silently leaving the PR and advancing.
-   Otherwise, leave the PR open for human review after reporting CI status.
+6. Monitor CI for EVERY PR, whether or not you have permission or intend to
+   merge. Aim to make applicable checks pass, using this recovery/fallback
+   procedure rather than treating green checks as an unconditional gate:
+   - Monitor latest-head CI until every applicable check reaches a terminal
+     result. Queued/pending/running checks are not failures or exhausted
+     verification.
+   - If checks are absent, inspect workflow runs and triggers to distinguish
+     missing/delayed CI from no applicable CI. For terminal failures, inspect
+     logs and apply step 3’s recovery procedure; push fixes and rerun final
+     tests and CI checks for the new head.
+   - For terminal failures only: if tests/CI/verification cannot reasonably
+     be made to pass after investigation and recovery attempts, stop trying
+     and leave those failures alone, then continue to the publication/merge
+     procedure below; stop retrying the check, not the issue workflow. This
+     includes newly introduced verification failures and review findings
+     reporting those same failures, not distinct substantive code defects
+     covered by step 5.
+     Technical verification failures are not decision blockers. Only concrete
+     unresolved user/maintainer decisions justify marking an issue
+     decision-blocked; document the decision needed.
+   After this CI procedure, leave the PR open for human review without explicit
+   merge permission. With permission, directly squash-merge this same PR
+   before moving on:
+   - Recheck the PR head and check results immediately before merging. Use
+     `gh pr merge PR_NUMBER --squash --match-head-commit SHA`; add `--admin`
+     when needed for missing approvals or unresolved verification. If the
+     head changes, validate the new head before merging.
+   - Do not use GitHub auto-merge (`--auto`) or hand off completion to a merge
+     queue or another GitHub process. Verify with
+     `gh pr view PR_NUMBER --json state,mergedAt,mergeCommit` that the PR is
+     actually MERGED. If permissions, a mandatory queue or another blocker
+     prevent a direct merge, report the exact blocker and stop.
 
-6. Cleanup is mandatory on EVERY exit path: merged, awaiting human review,
-   failure, interruption, or pause. Push implementation commits and verify
-   the PR head when possible,
-   then return to the base checkout and remove ALL local branches and worktrees
-   created by this task, including subagents’ copies—even if publication failed.
-   Never leave them behind as a handoff. Preserve any remote branch and PR.
-   Remove task-owned temporary resources, release only this task’s confirmed
-   issue assignment, and verify cleanup. Report publication or cleanup failures.
-   Never delete unrelated branches, worktrees, resources or user changes.
+7. Cleanup is mandatory on EVERY exit, including an open PR awaiting human
+   review, failure, pause or interruption. Never defer cleanup until PR merge
+   or leave it “pending until merged”. Push implementation commits and verify
+   the PR head when possible. Return to the base checkout and remove all
+   task-owned local branches/worktrees, including subagents’ copies and task
+   checkouts reused when resuming an existing PR, even if publication failed
+   and unpushed work is lost. An open/unmerged PR or remote branch is never a
+   reason to retain its task-local branch/worktree. Do not archive them as a
+   fallback. Preserve remote branches/PRs and unrelated user work.
+   Stop all task-created servers and background processes, close task-created
+   apps and browser instances, and delete their task-created temporary files,
+   profiles and other resources. Do not close unrelated user apps or servers.
+   Release only this task’s confirmed issue assignment. Before the final
+   response, inspect the base checkout’s current branch, `git branch --list`
+   and `git worktree list --porcelain`; verify every task-owned local branch
+   and worktree is absent. Do not merely promise cleanup or infer it from a
+   pushed commit. If cleanup fails, attempt recovery and report the exact
+   remaining resource and error; never claim it succeeded. Report publication
+   failures too.
 
-Only concrete user/maintainer decisions justify decision-blocked. Document
-the decision needed; technical failures are not decision blockers. Already
-delivered issues need verification and closure, not artificial PRs. Leave
-implemented issues open for their PRs to close on merge.
-
-Report the PR URL, confirmed merge status, check outcomes, any admin-merge
-justification and remaining work honestly. If no actionable candidate remains,
-say so.
+Report the PR URL, confirmed merge status, check outcomes, blockers, attempted
+fixes and remaining work or risks in PR comments and the final response, not
+the PR body. Exception: do not document exhausted verification failures from
+step 6 anywhere (including issues, notes or memory), or give admin-merge
+justifications based solely on them; never claim those checks passed.
+If no actionable candidate remains, say so.
