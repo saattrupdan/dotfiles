@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { setLoopActive } from "../_loop_state/state.ts";
@@ -178,7 +179,7 @@ test("verified Holi origin survives new, fork, reload, and a worktree process ha
 		handlers = new Map();
 		const pi = {
 			on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler),
-			events: { on: () => {} },
+			events: { on: () => {}, emit: () => {} },
 			appendEntry: (customType: string, data: unknown) => { entries.push({ type: "custom", customType, data }); },
 		} as unknown as ExtensionAPI;
 		notifyExtension(pi, undefined, (origin, deps) => createNotificationDelivery(origin, {
@@ -225,10 +226,10 @@ test("headless sessions never discover Holi or deliver notifications", { skip: p
 	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
 	const pi = {
 		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler),
-		events: { on: () => {} },
+		events: { on: () => {}, emit: () => {} },
 	} as unknown as ExtensionAPI;
 	notifyExtension(pi, undefined, () => { assert.fail("headless sessions must not initialize notification delivery"); });
-	const ctx = { hasUI: false, sessionManager: { getSessionName: () => "Headless" } } as unknown as ExtensionContext;
+	const ctx = { hasUI: false, sessionManager: { getSessionName: () => "Headless", getSessionId: () => "headless" } } as unknown as ExtensionContext;
 	await handlers.get("session_start")!({}, ctx);
 	await handlers.get("tool_call")!({ toolName: "question", input: {} }, ctx);
 	await handlers.get("agent_end")!({ messages: [] }, ctx);
@@ -279,13 +280,13 @@ test("quiet WebSocket and Codex retries cause no failure or premature finish not
 	const notifications: string[] = [];
 	const pi = {
 		on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
-		events: { on: (event: string, listener: (data: unknown) => void) => listeners.set(event, listener) },
+		events: { on: (event: string, listener: (data: unknown) => void) => listeners.set(event, listener), emit: () => {} },
 	} as unknown as ExtensionAPI;
 	notifyExtension(pi, (title) => { notifications.push(title); });
 	const emit = async (name: string, event: unknown = {}) => {
 		const handler = handlers.get(name);
 		assert.ok(handler, name);
-		await handler(event, { hasUI: true, sessionManager: { getSessionName: () => "Test" } });
+		await handler(event, { hasUI: true, sessionManager: { getSessionName: () => "Test", getSessionId: () => "test" } });
 	};
 	await emit("session_start");
 	listeners.get(RETRY_STATE_EVENT)?.({ retrying: true });
@@ -307,9 +308,9 @@ test("handoffs stay silent but resumed completions, failures, and failed cleanup
 	const notifications: string[] = [];
 	const pi = {
 		on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
-		events: { on: () => {} },
+		events: { on: () => {}, emit: () => {} },
 	} as unknown as ExtensionAPI;
-	const ctx = { hasUI: true, sessionManager: { getSessionName: () => "Test" } } as ExtensionContext;
+	const ctx = { hasUI: true, sessionManager: { getSessionName: () => "Test", getSessionId: () => "test" } } as ExtensionContext;
 	notifyExtension(pi, (title) => { notifications.push(title); });
 	await handlers.get("session_start")!({}, ctx);
 	const handoff = {
@@ -331,14 +332,50 @@ test("handoffs stay silent but resumed completions, failures, and failed cleanup
 	assert.equal(notifications.at(-1), "Pi finished");
 });
 
+test("finished notifications wait for every background owner in the current session", { skip: process.platform !== "darwin" }, async () => {
+	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+	const events = new EventEmitter();
+	const notifications: string[] = [];
+	const pi = {
+		on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
+		events,
+	} as unknown as ExtensionAPI;
+	let sessionId = "current";
+	const ctx = { hasUI: true, sessionManager: { getSessionName: () => "Test", getSessionId: () => sessionId } } as ExtensionContext;
+	notifyExtension(pi, (title) => { notifications.push(title); });
+	// State requests must recover jobs already running when the session is loaded.
+	events.on("background:request-state", () => {
+		events.emit("background:state", { owner: "bash", sessionId, count: 1 });
+	});
+	await handlers.get("session_start")!({}, ctx);
+	const success = { messages: [{ role: "assistant", stopReason: "stop", content: [] }] };
+	await handlers.get("agent_end")!(success, ctx);
+	assert.deepEqual(notifications, [], "the model paused while a background job was running");
+	events.emit("background:state", { owner: "python", sessionId, count: 1 });
+	events.emit("background:state", { owner: "bash", sessionId, count: 0 });
+	await handlers.get("agent_end")!(success, ctx);
+	assert.deepEqual(notifications, [], "another background owner is still running");
+	events.emit("background:state", { owner: "python", sessionId, count: 0 });
+	assert.deepEqual(notifications, [], "job completion alone is not model completion");
+	await handlers.get("agent_end")!(success, ctx);
+	assert.deepEqual(notifications, ["Pi finished"]);
+	events.emit("background:state", { owner: "bash", sessionId: "another", count: 1 });
+	await handlers.get("agent_end")!(success, ctx);
+	assert.equal(notifications.length, 2, "jobs in other sessions do not suppress completion");
+	sessionId = "resumed";
+	await handlers.get("session_start")!({}, ctx);
+	await handlers.get("agent_end")!(success, ctx);
+	assert.equal(notifications.length, 2, "session changes recover their own running jobs");
+});
+
 test("agent endings stay silent during an active loop and notify again after it stops", { skip: process.platform !== "darwin" }, async () => {
 	const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
 	const notifications: string[] = [];
 	const pi = {
 		on: (event: string, handler: (event: unknown, ctx: unknown) => unknown) => handlers.set(event, handler),
-		events: { on: () => {} },
+		events: { on: () => {}, emit: () => {} },
 	} as unknown as ExtensionAPI;
-	const ctx = { hasUI: true, sessionManager: { getSessionName: () => "Test" } } as ExtensionContext;
+	const ctx = { hasUI: true, sessionManager: { getSessionName: () => "Test", getSessionId: () => "test" } } as ExtensionContext;
 	notifyExtension(pi, (title) => { notifications.push(title); });
 	const emit = async (name: string, event: unknown = {}) => {
 		const handler = handlers.get(name);

@@ -18,6 +18,7 @@
  *    that Pi automatically recovers from.
  *  - Notifications fire only on `agent_end`, not on intermediate `turn_end`
  *    events within multi-step workflows (e.g., planner → builders → reviewer).
+ *  - Finished notifications are suppressed while background jobs remain in this session.
  *  - Completion and failure notifications are suppressed while `/loop` is active.
  *    Extension-injected retry loops (e.g., rate-limit-retry's 429/WebSocket
  *    retries, double-check's nudge turns) are suppressed via the retry state
@@ -305,11 +306,21 @@ export default function (
 	if (process.env.PI_SUBAGENT_CHILD === "1") return;
 	if (!IS_MACOS) return;
 
+	let activeSessionId: string | undefined;
+	const background = new Map<string, number>();
+	pi.events.on("background:state", (value) => {
+		const data = value as { owner: string; sessionId: string; count: number };
+		if (data.sessionId !== activeSessionId) return;
+		if (data.count > 0) background.set(data.owner, data.count);
+		else background.delete(data.owner);
+	});
+
 	const unsubscribeCompletion = onLoopCompletion("notify", (completion, ctx) => {
 		hasUI = ctx.hasUI;
 		sessionManager = ctx.sessionManager;
-		if (completion.outcome === "finished") send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED);
-		else send("Pi failed", "Loop stopped before completion.", SOUND_FAILED);
+		if (completion.outcome === "finished") {
+			if (!background.size) send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED);
+		} else send("Pi failed", "Loop stopped before completion.", SOUND_FAILED);
 	});
 	pi.on("session_shutdown", unsubscribeCompletion);
 	let loopIteration = false;
@@ -320,6 +331,9 @@ export default function (
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		activeSessionId = ctx.sessionManager.getSessionId();
+		background.clear();
+		pi.events.emit("background:request-state", undefined);
 		// In non-interactive / print mode (pi -p "..."), there's no UI and
 		// notifications would be unwanted noise. Gate on ctx.hasUI.
 		hasUI = ctx.hasUI;
@@ -437,7 +451,7 @@ export default function (
 				const toolMsg = m as { role?: string; isError?: boolean };
 				return toolMsg?.role === "tool" && toolMsg.isError === true;
 			});
-			if (hadToolErrors) return;
+			if (hadToolErrors || background.size > 0) return;
 			await send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED);
 		}
 	});
