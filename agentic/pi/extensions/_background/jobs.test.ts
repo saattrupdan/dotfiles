@@ -105,34 +105,37 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		} finally { await f.close(); }
 	});
 
-	await t.test("footer bees count running Bash and Python jobs in the current session", async () => {
+	await t.test("footer bees describe and separate running Bash and Python jobs in the current session", async () => {
 		const f = fixture();
-		const bees = () => [...f.statuses.values()].join(" ");
+		const bees = () => [...f.statuses.values()].join(" | ");
 		const active = () => [...f.activity.values()].reduce((sum, count) => sum + count, 0);
 		try {
 			assert.equal(bees(), "");
 			const bash = jobOf(await f.call("bash", { command: "sleep 60", background: true }));
-			assert.equal(bees(), "🐝");
+			assert.equal(bees(), "🐝 Bash job");
+			const namedBash = jobOf(await f.call("bash", { command: "sleep 60", description: "Hold shell", background: true }));
+			assert.equal(bees(), "🐝 Bash job | 🐝 Hold shell");
 			const python = jobOf(await f.call("python", { description: "Hold bee", code: "import time; time.sleep(60)", background: true }));
-			assert.equal(bees(), "🐝 🐝");
-			assert.equal(active(), 2);
+			assert.equal(bees(), "🐝 Bash job | 🐝 Hold shell | 🐝 Hold bee");
+			assert.equal(active(), 3);
 			f.activity.clear();
 			f.events.emit("background:request-state");
-			assert.equal(active(), 2, "late consumers can recover both runtimes");
+			assert.equal(active(), 3, "late consumers can recover both runtimes");
 			f.switchSession("another-session");
 			assert.equal(bees(), "");
 			assert.equal(active(), 0);
 			f.switchSession(f.session.getSessionId());
-			assert.equal(bees(), "🐝 🐝");
+			assert.equal(bees(), "🐝 Bash job | 🐝 Hold shell | 🐝 Hold bee");
 			await tmux("kill-session", "-t", bash.tmux_session);
 			const cancelled = await f.completion(bash.job_id);
 			assert.match(cancelled!.content, /Bash job/);
 			assert.doesNotMatch(cancelled!.content, /sleep 60/);
-			await until(bees, (text) => text === "🐝");
-			assert.equal(active(), 1);
+			await until(bees, (text) => text === "🐝 Hold shell | 🐝 Hold bee");
+			assert.equal(active(), 2);
 			await f.close();
 			assert.equal(bees(), "");
 			assert.equal(active(), 0);
+			await stopped(namedBash.tmux_session);
 			await stopped(python.tmux_session);
 		} finally { await f.close(); }
 	});

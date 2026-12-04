@@ -329,7 +329,7 @@ function formatExtensionStatuses(footerData: ReadonlyFooterDataProvider): string
 		bees.push(sanitizeStatusText(text));
 		statuses.delete(key);
 	}
-	if (bees.length) statuses.set("background-jobs", bees.join(" "));
+	if (bees.length) statuses.set("background-jobs", bees.join(" | "));
 	return Array.from(statuses.entries())
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([ext, text]) => {

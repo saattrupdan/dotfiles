@@ -10,8 +10,8 @@ import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import type { ExtensionAPI, ExtensionContext, ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import statusline, { readCurrentBranch, wrapStatusline } from "./index.ts";
 
-test("footer groups background bees from separate extension runtimes without a label or count", () => {
-	const statuses = new Map([["background-jobs:bash", "🐝 🐝"], ["background-jobs:python", "🐝"], ["fast", "⚡️"]]);
+test("footer groups background task descriptions with separators across extension runtimes", () => {
+	const statuses = new Map([["background-jobs:bash", "🐝 Run tests | 🐝 Check types"], ["background-jobs:python", "🐝 Process data"], ["fast", "⚡️"]]);
 	const footerData = { getExtensionStatuses: () => statuses } as unknown as ReadonlyFooterDataProvider;
 	const previous = process.env.PI_SANDBOX;
 	process.env.PI_SANDBOX = "1";
@@ -27,7 +27,7 @@ test("footer groups background bees from separate extension runtimes without a l
 	try {
 		statusline({ on: (name: string, callback: (event: unknown, ctx: ExtensionContext) => void) => hooks.set(name, callback) } as unknown as ExtensionAPI);
 		hooks.get("session_start")!({}, ctx);
-		assert.match(footer!.render(200).join(" "), /🐝 🐝 🐝/);
+		assert.match(footer!.render(200).join(" "), /🐝 Run tests \| 🐝 Check types \| 🐝 Process data/);
 		statuses.delete("background-jobs:bash");
 		statuses.delete("background-jobs:python");
 		assert.doesNotMatch(footer!.render(200).join(" "), /🐝/);
