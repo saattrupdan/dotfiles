@@ -15,7 +15,7 @@ from pathlib import Path
 from generate import _dimensions
 
 LOCAL_ENDPOINT = "http://127.0.0.1:8080"
-LOCAL_MODEL = "qwen3.6-35b-a3b-vision"
+LOCAL_MODEL = "qwen4-35b-a3b-vision"
 SYSTEM_PROMPT = """Turn the user's brief into a concrete MOSS-Image prompt draft. Return only a JSON object.
 Preserve subjects, counts, relationships, medium, style, exclusions and exact visible text
 (including spelling, punctuation and line breaks). Do not invent facts or unrelated copy.

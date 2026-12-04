@@ -79,7 +79,7 @@ class EnhanceAndGenerateTests(unittest.TestCase):
                 request.full_url, "http://127.0.0.1:8080/v1/chat/completions"
             )
             body = json.loads(request.data)
-            self.assertEqual(body["model"], "qwen3.6-35b-a3b-vision")
+            self.assertEqual(body["model"], "qwen4-35b-a3b-vision")
             self.assertEqual(body["chat_template_kwargs"], {"enable_thinking": False})
             self.assertEqual(body["reasoning_effort"], "none")
             self.assertNotIn("max_tokens", body)

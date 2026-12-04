@@ -3,8 +3,8 @@
 WHISPER_COREML_DIR := ./.cache/whisper.cpp-coreml
 WHISPER_COREML_SERVER := $(WHISPER_COREML_DIR)/build/bin/whisper-server
 
-# llama.cpp v1.1.0 with the DFM Mimir PrefixLM patch, built with Metal.
-LLAMA_SERVER ?= ./.cache/llama.cpp-mimir/build/bin/llama-server
+# llama.cpp v1.1.1-dev with Qwen4 and DFM Mimir PrefixLM support, built with Metal.
+LLAMA_SERVER ?= ./.cache/llama.cpp-mimir/build-qwen4/bin/llama-server
 
 # Resolve through the deployed makefile symlink; no runtime files live in /tmp.
 MLX_DIR := $(abspath $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../mlx)
@@ -16,8 +16,8 @@ KOKORO_PYTHON := $(KOKORO_ENV)/bin/python
 
 .PHONY: llamacpp mlx mlx-setup whisper whisper-setup whisper-tiny kokoro kokoro-setup
 
-llamacpp: mlx-setup
-	@node "$(MLX_DIR)/gateway.mjs" --python "$(MLX_PYTHON)" -- $(LLAMA_SERVER) \
+llamacpp:
+	@$(LLAMA_SERVER) \
 		--host 127.0.0.1 \
 		--models-preset ./preset.ini \
 		--models-dir ./ \
