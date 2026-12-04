@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PowerLifecycle } from "./lifecycle.ts";
+import { EventEmitter } from "node:events";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { PowerLifecycle, registerPowerLifecycle } from "./lifecycle.ts";
 
 function harness() {
 	let engaged = false;
@@ -40,4 +42,47 @@ test("ordinary runs release at agent_end and stopping releases immediately", () 
 	h.lifecycle.agentStarted("session");
 	h.lifecycle.stop("session");
 	assert.deepEqual(h.changes, ["engage", "release", "engage", "release"]);
+});
+
+
+test("background work holds power across model pauses and session changes until every owner completes", async () => {
+	const events = new EventEmitter();
+	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const changes: string[] = [];
+	let engaged = false;
+	const lifecycle = new PowerLifecycle<ExtensionContext>(
+		() => { if (!engaged) changes.push("engage"); engaged = true; },
+		() => { if (engaged) changes.push("release"); engaged = false; },
+	);
+	registerPowerLifecycle({ events, on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler) } as unknown as ExtensionAPI, lifecycle);
+	let ctx = { sessionManager: { getSessionId: () => "original" } } as ExtensionContext;
+	const emit = async (name: string) => { await handlers.get(name)?.({}, ctx); };
+	await emit("session_start");
+	await emit("agent_start");
+	events.emit("background:state", { owner: "bash", sessionId: "original", count: 1, totalCount: 1 });
+	events.emit("background:state", { owner: "python", sessionId: "original", count: 1, totalCount: 1 });
+	await emit("agent_end");
+	assert.deepEqual(changes, ["engage"], "the model pause must not release the power hold");
+	ctx = { sessionManager: { getSessionId: () => "another" } } as ExtensionContext;
+	await emit("session_start");
+	events.emit("background:state", { owner: "bash", sessionId: "another", count: 0, totalCount: 1 });
+	events.emit("background:state", { owner: "python", sessionId: "another", count: 0, totalCount: 1 });
+	assert.deepEqual(changes, ["engage"], "switching sessions must not abandon running work");
+	events.emit("background:state", { owner: "bash", sessionId: "another", count: 0, totalCount: 0 });
+	assert.deepEqual(changes, ["engage"], "Python is still running");
+	await emit("agent_start");
+	events.emit("background:state", { owner: "python", sessionId: "another", count: 0, totalCount: 0 });
+	assert.deepEqual(changes, ["engage"], "the model is handling completion");
+	await emit("agent_end");
+	assert.deepEqual(changes, ["engage", "release"]);
+	// A late listener can recover work already running before session startup.
+	events.on("background:request-state", () => {
+		events.emit("background:state", { owner: "bash", sessionId: "another", count: 1, totalCount: 1 });
+	});
+	await emit("session_start");
+	assert.deepEqual(changes, ["engage", "release", "engage"]);
+	await emit("session_shutdown");
+	assert.deepEqual(changes, ["engage", "release", "engage", "release"]);
+	events.emit("background:state", { owner: "python", sessionId: "another", count: 1, totalCount: 1 });
+	assert.equal(changes.length, 4, "shutdown cannot re-engage while background managers clean up");
 });

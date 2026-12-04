@@ -1,13 +1,13 @@
 import { registerRemoteCommand } from "../_remote_bridge/commands.ts";
 import { markGuard } from "../_remote_bridge/guards.ts";
 /**
- * Keep the Mac awake while an agent run or a /loop is active — even with the
- * lid closed. Release the hold when the run or loop finishes.
+ * Keep the Mac awake while an agent run, background job, or /loop is active —
+ * even with the lid closed. Release the hold when all work finishes.
  *
  *   • agent_start → the Mac stays awake; closing the lid no longer sleeps it,
  *                   so a long run keeps going while you walk away.
- *   • agent_end   → normal sleep behaviour is restored unless /loop is still
- *                   active (including its wait and completion check). A stopped
+ *   • agent_end   → normal sleep behaviour is restored unless background work
+ *                   or /loop is still active (including waits and checks). A stopped
  *                   loop keeps power held until any current run finishes.
  *
  * Two macOS mechanisms, combined, because neither is sufficient alone:
@@ -48,8 +48,8 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isLoopActive, onLoopChange } from "../_loop_state/state.ts";
-import { PowerLifecycle } from "./lifecycle.ts";
+import { isLoopActive } from "../_loop_state/state.ts";
+import { PowerLifecycle, registerPowerLifecycle } from "./lifecycle.ts";
 import { watcherMessage, watcherShell } from "./watcher.ts";
 
 const IS_MACOS = os.platform() === "darwin";
@@ -296,15 +296,11 @@ export default function (pi: ExtensionAPI) {
 		if (!hasPasswordlessPmset()) nudge();
 	});
 
-	// Hold power across the entire loop, including delays and checker calls.
-	onLoopChange("caffeinate", (active, ctx) => lifecycle.loopChanged(active, ctx));
-	pi.on("agent_start", async (_event, ctx) => lifecycle.agentStarted(ctx));
-	pi.on("agent_end", async (_event, ctx) => lifecycle.agentEnded(ctx));
+	registerPowerLifecycle(pi, lifecycle);
 
 	// Teardown: drop the state file and kill caffeinate. The watcher reconciles
 	// the global sleep setting on missing state or this pid dying.
-	pi.on("session_shutdown", async (_event, ctx) => {
-		lifecycle.stop(ctx);
+	pi.on("session_shutdown", async () => {
 		try {
 			fs.rmSync(STATE_PATH, { force: true });
 		} catch {

@@ -11,6 +11,7 @@ import test from "node:test";
 import { SessionManager, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import registerBash from "../bash-output/index.ts";
 import registerPython from "../run-python-code/index.ts";
+import { PowerLifecycle, registerPowerLifecycle } from "../caffeinate/lifecycle.ts";
 
 const exec = promisify(execFile);
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -38,6 +39,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 	function fixture() {
 		const definitions = new Map<string, Tool>();
 		const hooks: Array<() => Promise<void>> = [];
+		const handlers = new Map<string, Array<(event: unknown, ctx: ExtensionContext) => unknown>>();
 		const sessionHooks: Array<(event: unknown, ctx: ExtensionContext) => void> = [];
 		const statuses = new Map<string, string>();
 		const messages: Message[] = [];
@@ -53,6 +55,9 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			registerMessageRenderer() {},
 			registerTool: (tool: Tool) => definitions.set(tool.name, tool),
 			on: (name: string, handler: () => Promise<void>) => {
+				const callbacks = handlers.get(name) ?? [];
+				callbacks.push(handler);
+				handlers.set(name, callbacks);
 				if (name === "session_shutdown") hooks.push(handler);
 				if (name === "session_start") sessionHooks.push(handler);
 				return () => {};
@@ -64,7 +69,8 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		const context = { cwd: root, sessionManager: session, hasUI: true, ui: { setStatus: (key: string, text: string | undefined) => {
 			if (text === undefined) statuses.delete(key); else statuses.set(key, text);
 		} } } as unknown as ExtensionContext;
-		return { messages, session, statuses, activity, events,
+		return { messages, session, statuses, activity, events, pi, context,
+			emit: async (name: string) => { for (const handler of handlers.get(name) ?? []) await handler({}, context); },
 			switchSession: (id: string) => { for (const hook of sessionHooks) hook({}, { ...context, sessionManager: { getSessionId: () => id } } as ExtensionContext); },
 			call: (name: string, params: object, signal?: AbortSignal) => definitions.get(name)!.execute(randomUUID(), params, signal, undefined, context as never),
 			close: async () => { for (const hook of hooks) await hook(); },
@@ -127,6 +133,34 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			assert.equal(bees(), "");
 			assert.equal(active(), 0);
 			await stopped(python.tmux_session);
+		} finally { await f.close(); }
+	});
+
+	await t.test("power holds cover real Bash and Python jobs even after changing conversations", async () => {
+		const f = fixture();
+		let engaged = false;
+		const changes: string[] = [];
+		registerPowerLifecycle(f.pi, new PowerLifecycle<ExtensionContext>(
+			() => { if (!engaged) changes.push("engage"); engaged = true; },
+			() => { if (engaged) changes.push("release"); engaged = false; },
+		));
+		try {
+			await f.emit("session_start");
+			await f.emit("agent_start");
+			const bash = jobOf(await f.call("bash", { command: "sleep 60", background: true }));
+			const python = jobOf(await f.call("python", { description: "Hold power", code: "import time; time.sleep(60)", background: true }));
+			await f.emit("agent_end");
+			assert.deepEqual(changes, ["engage"]);
+			f.switchSession("another-conversation");
+			assert.deepEqual(changes, ["engage"], "invisible background jobs still need power");
+			await tmux("kill-session", "-t", bash.tmux_session);
+			await f.completion(bash.job_id);
+			await stopped(bash.tmux_session);
+			assert.deepEqual(changes, ["engage"], "another runtime still owns a job");
+			await tmux("kill-session", "-t", python.tmux_session);
+			await f.completion(python.job_id);
+			await until(() => engaged, (value) => !value);
+			assert.deepEqual(changes, ["engage", "release"]);
 		} finally { await f.close(); }
 	});
 

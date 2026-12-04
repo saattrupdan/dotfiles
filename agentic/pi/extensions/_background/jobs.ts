@@ -53,11 +53,13 @@ class BackgroundJobs {
 		const ctx = this.context;
 		if (!ctx) return;
 		const sessionId = ctx.sessionManager.getSessionId();
-		const count = [...this.jobs.values()].filter((job) => job.ready && !job.delivered && job.conversation === sessionId).length;
-		const state = JSON.stringify([sessionId, count]);
+		const pending = [...this.jobs.values()].filter((job) => job.ready && !job.delivered);
+		const count = pending.filter((job) => job.conversation === sessionId).length;
+		const totalCount = pending.length;
+		const state = JSON.stringify([sessionId, count, totalCount]);
 		if (force || state !== this.published) {
 			this.published = state;
-			this.pi.events.emit("background:state", { owner: this.token, sessionId, count });
+			this.pi.events.emit("background:state", { owner: this.token, sessionId, count, totalCount });
 		}
 		if (ctx.hasUI) ctx.ui.setStatus("background-jobs:" + this.token, count ? Array(count).fill("🐝").join(" ") : undefined);
 	}
