@@ -21,6 +21,25 @@ const result = (text: string, details?: Record<string, unknown>, isError = false
   isError,
 });
 
+test("background completions use the laptop status row without changing their steering payload", async () => {
+  const display = new ToolDisplay(agentDir);
+  for (const [exit_code, error] of [[0, undefined], [7, undefined], [0, "worker error"], [undefined, undefined]] as const) {
+    const message = { role: "custom", customType: "background:complete", display: true,
+      content: "Background job pi-job-fixture (Run checks) finished. Exit code: " + exit_code + "\nPRIVATE_BACKGROUND_OUTPUT",
+      details: { job_id: "pi-job-fixture", label: "Run checks", exit_code, error } };
+    const original = structuredClone(message);
+    const [projected] = await display.messages([message], cwd, "fixture") as Array<Record<string, unknown>>;
+    const symbol = exit_code === undefined ? "⋯" : exit_code || error ? "✗" : "✓";
+    assert.equal(projected!.toolDisplay, symbol + " Background: Run checks");
+    assert.equal(projected!.isError, exit_code === undefined ? undefined : Boolean(exit_code || error));
+    assert.equal(projected!.content, message.content);
+    assert.deepEqual(message, original);
+  }
+  const legacy = { role: "custom", customType: "background:complete", display: true,
+    content: "Background job pi-job-old (Legacy checks) finished. Exit code: 0\nFULL_OUTPUT", details: { exit_code: 0 } };
+  assert.equal((await display.messages([legacy], cwd, "fixture") as Array<Record<string, unknown>>)[0]!.toolDisplay, "✓ Background: Legacy checks");
+});
+
 test("phone replays shared laptop renderers, not the first line of raw tool output", async () => {
   const display = new ToolDisplay(agentDir);
   const toolPresentation = async (

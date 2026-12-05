@@ -100,6 +100,11 @@ export function transcriptRows(
     )
       continue;
     const base = messageKey(message);
+    if (message.role === "custom" && ["background:complete", "background:progress"].includes(message.customType ?? "")) {
+      rows.push({ kind: "tool", key: `${base}:background`, name: "background", result: message,
+        display: message.toolDisplay ?? "Background job", styles: message.toolDisplayStyles });
+      continue;
+    }
     if (message.role === "toolResult") {
       if (!message.toolCallId || !calls.has(message.toolCallId))
         tool(message.toolCallId, base, undefined, message);
@@ -134,6 +139,7 @@ export function transcriptRows(
 }
 
 export function toolState(row: ToolRow): "running" | "success" | "error" {
+  if (row.name === "background" && typeof row.result?.isError !== "boolean") return "running";
   return row.result ? (row.result.isError ? "error" : "success") : "running";
 }
 export function statusGlyph(status: string): string {

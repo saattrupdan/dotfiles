@@ -1,9 +1,10 @@
 /** Replay native renderers without extension registration, tool execution, or session writers. */
-import { initTheme, ToolExecutionComponent, type ToolRenderers } from "@earendil-works/pi-coding-agent";
+import { CustomMessageComponent, initTheme, ToolExecutionComponent, type ToolRenderers, type MessageRenderer } from "@earendil-works/pi-coding-agent";
 import { displayBlock, type ToolBlock, type ToolLineStyle } from "./block.ts";
 import { createSubagentRenderers } from "../subagent/display.ts";
 import { boundedToolArguments } from "./arguments.ts";
 import { toolRenderers } from "./catalog.ts";
+import { backgroundMessageRenderer } from "../_background/messages.ts";
 
 interface Result {
 	content: Array<{ type: string; text?: string; [key: string]: unknown }>;
@@ -83,4 +84,12 @@ export function toolPresentationBlock(
 /** The same native text for consumers that do not need line styling. */
 export function toolPresentation(...args: Parameters<typeof toolPresentationBlock>): string {
 	return toolPresentationBlock(...args).text;
+}
+
+
+/** Replay the same collapsed background message used by the laptop chat. */
+export function backgroundMessagePresentation(message: Parameters<MessageRenderer>[0]): ToolBlock {
+	if (!initialized) { initTheme("dark"); initialized = true; }
+	const row = new CustomMessageComponent(message, backgroundMessageRenderer, undefined, 0);
+	return displayBlock([...row.render(2048)], "background", {});
 }

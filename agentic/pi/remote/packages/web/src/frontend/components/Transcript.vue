@@ -214,7 +214,7 @@ function preview(row: ToolRow) {
                 :src="`data:${part.mimeType};base64,${part.data}`"
                 alt="Tool output image"
               />
-              <pre v-else-if="part.text && row.name === 'codemode'">{{
+              <pre v-else-if="part.text && ['codemode', 'background'].includes(row.name)">{{
                 part.text
               }}</pre>
               <div

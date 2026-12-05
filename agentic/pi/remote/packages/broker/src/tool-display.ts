@@ -41,7 +41,7 @@ export function withToolArguments(messages: RecordValue[]): RecordValue[] {
 
 /** Adds native display text to transport copies, never to native history or stored events. */
 export class ToolDisplay {
-  private load?: Promise<Present | undefined>;
+  private load?: Promise<{ tool: Present; background: (message: unknown) => ToolBlock } | undefined>;
   private calls = new Map<string, { name: string; args: unknown; bytes: number }>();
   private callBytes = 0;
   private rendered = new Map<string, ToolBlock>();
@@ -66,7 +66,7 @@ export class ToolDisplay {
         },
       });
       const module = await jiti.import(file);
-      return module.toolPresentationBlock as Present;
+      return { tool: module.toolPresentationBlock as Present, background: module.backgroundMessagePresentation as (message: unknown) => ToolBlock };
     })().catch(() => undefined));
   }
   private remember(key: string, name: string, args: unknown) {
@@ -121,7 +121,7 @@ export class ToolDisplay {
       if (cached !== undefined) return cached;
       let output: ToolBlock;
       try {
-        output = present(name, args, result, id, cwd);
+        output = present.tool(name, args, result, id, cwd);
       } catch {
         output = {
           text: `${name}\nTool display unavailable. Expand for full output.`,
@@ -135,6 +135,13 @@ export class ToolDisplay {
     };
     return messages.map((message) => {
       if (!record(message)) return message;
+      if (message.role === "custom" && message.display === true && ["background:complete", "background:progress"].includes(String(message.customType))) {
+        let block: ToolBlock | undefined;
+        try { block = present?.background(message); } catch { /* Missing or outdated laptop renderer. */ }
+        const details = record(message.details) ? message.details : undefined;
+        return { ...message, toolDisplay: block?.text ?? "Background job", toolDisplayStyles: block?.styles ?? [],
+          isError: typeof details?.exit_code === "number" ? details.exit_code !== 0 || Boolean(details.error) : undefined };
+      }
       if (message.role === "toolResult") {
         const id = String(message.toolCallId ?? "");
         const call = batch.get(`${scope}:${id}`) ?? this.calls.get(`${scope}:${id}`);

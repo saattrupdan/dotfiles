@@ -68,6 +68,23 @@ const codeCall = (id = "code") => ({
   },
 });
 
+test("background results are expandable status rows in live, saved and offline transcripts", () => {
+  for (const isError of [false, true, undefined]) {
+    const completion: Message = { role: "custom", customType: "background:complete", display: true,
+      timestamp: 100, isError, toolDisplay: (isError === undefined ? "⋯" : isError ? "✗" : "✓") + " Background: Run checks",
+      content: "Background job pi-job-fixture finished.\nFULL_BACKGROUND_OUTPUT" };
+    for (const message of [completion, JSON.parse(JSON.stringify(completion)), ...offlineMessages([completion])]) {
+      const rows = transcriptRows([message]);
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]!.kind, "tool");
+      if (rows[0]!.kind !== "tool") continue;
+      assert.equal(toolLabel(rows[0]), "Background: Run checks");
+      assert.equal(toolState(rows[0]), isError === undefined ? "running" : isError ? "error" : "success");
+      assert.match(String(rows[0].result?.content), /FULL_BACKGROUND_OUTPUT/);
+    }
+  }
+});
+
 test("tools retain submitted order and interleaved text when parallel results arrive in reverse", () => {
   const assistant: Message = {
     role: "assistant",

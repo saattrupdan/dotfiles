@@ -2552,6 +2552,31 @@ test(
           );
         },
       );
+      await t.test("background jobs share compact expandable laptop rows in history and live updates", async () => {
+        const completion = (label: string, exit_code: number) => ({
+          role: "custom", customType: "background:complete", display: true,
+          timestamp: Date.now() + exit_code,
+          content: "Background job pi-job-browser (" + label + ") finished. Exit code: " + exit_code + "\nBACKGROUND_OUTPUT_<b>literal</b>",
+          details: { label, exit_code, job_id: "pi-job-browser" },
+        });
+        extraHistory = [completion("Saved checks", 0)];
+        await page.evaluate(() => localStorage.clear());
+        await page.goto(`http://127.0.0.1:${address.port}/`);
+        const saved = page.getByRole("button", { name: "Expand tool output: Background: Saved checks (success)", exact: true });
+        await expect(saved).toBeVisible();
+        await expect(page.getByText("BACKGROUND_OUTPUT_<b>literal</b>", { exact: false })).toHaveCount(0);
+        await saved.click();
+        await expect(page.locator(".tool-output pre").filter({ hasText: "BACKGROUND_OUTPUT_<b>literal</b>" })).toBeVisible();
+        await page.getByRole("button", { name: "Collapse tool output: Background: Saved checks (success)", exact: true }).click();
+        const [live] = await toolDisplay.messages([completion("Live checks", 7)], "/Users/fixture", id);
+        socket!.send(JSON.stringify({ version: 1, sessionId: id, type: "message_end", data: live }));
+        const failed = page.getByRole("button", { name: "Expand tool output: Background: Live checks (error)", exact: true });
+        await expect(failed).toBeVisible();
+        await expect(page.getByText("BACKGROUND_OUTPUT_<b>literal</b>", { exact: false })).toHaveCount(0);
+        await failed.click();
+        await expect(page.locator(".tool-output pre").filter({ hasText: "BACKGROUND_OUTPUT_<b>literal</b>" })).toBeVisible();
+        await expect(page.locator(".tool-output b")).toHaveCount(0);
+      });
     } finally {
       await browser?.close();
       await server.close();
