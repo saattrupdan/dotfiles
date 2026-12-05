@@ -54,9 +54,11 @@ test("main bash and write registrations use the exact shared renderer functions"
 	const pi = { registerMessageRenderer() {}, registerTool(definition: typeof definitions[number]) { definitions.push(definition); } };
 	bashOutput(pi as never);
 	registerAutoloadRenderOverrides(pi as never);
-	for (const [index, shared] of [bashToolRenderers, writeToolRenderers].entries()) {
-		assert.equal(definitions[index].renderCall, shared.renderCall);
-		assert.equal(definitions[index].renderResult, shared.renderResult);
+	for (const [name, shared] of [["bash", bashToolRenderers], ["write", writeToolRenderers]] as const) {
+		const definition = definitions.find(tool => tool.name === name);
+		assert.ok(definition, name + " must be registered");
+		assert.equal(definition.renderCall, shared.renderCall);
+		assert.equal(definition.renderResult, shared.renderResult);
 	}
 });
 

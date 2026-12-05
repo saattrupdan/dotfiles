@@ -32,6 +32,7 @@ class BackgroundJobs {
 	private checking = false;
 	private closed = false;
 	private interruptedSession?: string;
+	private steeringPending = false;
 	private context?: ExtensionContext;
 	private published = "";
 
@@ -52,7 +53,8 @@ class BackgroundJobs {
 		};
 		pi.on("session_before_switch", blockSwitch);
 		pi.on("session_before_fork", blockSwitch);
-		pi.on("agent_start", () => { this.interruptedSession = undefined; });
+		pi.on("agent_start", () => { this.interruptedSession = undefined; this.steeringPending = false; });
+		pi.events.on("background:delivery", () => { this.steeringPending = true; });
 		pi.events.on("background:interrupt", (data) => { this.interruptedSession = (data as { sessionId: string }).sessionId; });
 		pi.on("agent_before_settle", async (event, ctx) => {
 			if (event.outcome !== "completed" || (ctx.mode !== "print" && ctx.mode !== "json")) return;
@@ -65,7 +67,7 @@ class BackgroundJobs {
 			const interrupt = () => { this.pi.events.emit("background:interrupt", { sessionId }); ctx.abort(); };
 			process.on("SIGINT", interrupt);
 			try {
-				while (!this.closed && this.interruptedSession !== sessionId && !ctx.signal?.aborted && hasPending() && !ctx.hasPendingMessages()) {
+				while (!this.closed && this.interruptedSession !== sessionId && !ctx.signal?.aborted && hasPending() && !this.steeringPending && !ctx.hasPendingMessages()) {
 					try { await delay(50, undefined, { signal: ctx.signal }); } catch { break; }
 				}
 			} finally { process.off("SIGINT", interrupt); }
@@ -239,6 +241,9 @@ class BackgroundJobs {
 
 	private progress(job: Job, snapshot: Snapshot, reason: string) {
 		const now = Date.now();
+		// Native hasPendingMessages tracks user input, not custom steering. Wake every
+		// owner waiting at settlement so progress is handled while jobs are still active.
+		this.pi.events.emit("background:delivery", { sessionId: job.conversation });
 		this.pi.sendMessage({ customType: "background:progress", display: false,
 			content: "Background job " + job.id + " (" + job.label + ") progress: " + reason +
 				". Started: " + new Date(job.startedAt).toISOString() + "; report: " + new Date(now).toISOString() +

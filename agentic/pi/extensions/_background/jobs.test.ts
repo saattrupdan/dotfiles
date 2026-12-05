@@ -253,7 +253,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 					if (rearm) adaptedPython = true;
 					const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
 						content: requests === 1 ? [
-							{ type: "toolCall", id: "bash-job", name: "bash", arguments: { command: "sleep 1.5; printf native-result", background: true, update_interval: progressive ? 0.3 : undefined } },
+							{ type: "toolCall", id: "bash-job", name: "bash", arguments: { command: "sleep 1.5; printf native-result", background: true, update_interval: progressive ? 3600 : undefined } },
 							{ type: "toolCall", id: "python-job", name: "python", arguments: { description: "Check native lifecycle", code: "import time; time.sleep(1.5); print('native-result')", background: true, update_interval: progressive ? 0.3 : undefined } },
 						]
 							: rearm ? [{ type: "toolCall", id: "adapt-python", name: "background_status", arguments: { job_id: rearm, update_interval: 3600 } }]
@@ -281,7 +281,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 					assert.equal(adaptedPython, true);
 					const adaptation = session.messages.find(message => message.role === "toolResult" && message.toolCallId === "adapt-python");
 					assert.ok(adaptation?.role === "toolResult");
-					assert.equal(adaptation.isError, false, "Bash status tool must find Python jobs through the real loader");
+					assert.equal(adaptation.isError, false, "Bash status tool must find Python jobs through the real loader: " + JSON.stringify(adaptation.content));
 				}
 				assert.match(JSON.stringify(session.messages.at(-1)), /Handled 2 background results/);
 			} finally {
