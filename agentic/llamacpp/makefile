@@ -6,15 +6,11 @@ WHISPER_COREML_SERVER := $(WHISPER_COREML_DIR)/build/bin/whisper-server
 # llama.cpp v1.1.1-dev with Qwen4 and DFM Mimir PrefixLM support, built with Metal.
 LLAMA_SERVER ?= ./.cache/llama.cpp-mimir/build-qwen4/bin/llama-server
 
-# Resolve through the deployed makefile symlink; no runtime files live in /tmp.
-MLX_DIR := $(abspath $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../mlx)
-MLX_PYTHON := $(HOME)/local-models/.cache/inkling-mlx-env/bin/python
-
 KOKORO_DIR := $(abspath $(dir $(realpath $(lastword $(MAKEFILE_LIST))))../kokoro)
 KOKORO_ENV := $(HOME)/local-models/.cache/kokoro-env
 KOKORO_PYTHON := $(KOKORO_ENV)/bin/python
 
-.PHONY: llamacpp mlx mlx-setup whisper whisper-setup whisper-tiny kokoro kokoro-setup
+.PHONY: llamacpp whisper whisper-setup whisper-tiny kokoro kokoro-setup
 
 llamacpp:
 	@$(LLAMA_SERVER) \
@@ -40,13 +36,6 @@ kokoro-setup:
 	@test -x "$(KOKORO_PYTHON)" || uv venv --python 3.12 "$(KOKORO_ENV)"
 	@uv pip sync --python "$(KOKORO_PYTHON)" "$(KOKORO_DIR)/requirements.lock"
 	@"$(KOKORO_PYTHON)" "$(KOKORO_DIR)/server.py" --download --models-dir "$(CURDIR)"
-
-# Standalone lightweight endpoint; the GPU worker starts only for inference.
-mlx: mlx-setup
-	@node "$(MLX_DIR)/gateway.mjs" --python "$(MLX_PYTHON)"
-
-mlx-setup:
-	@node "$(MLX_DIR)/setup.mjs"
 
 whisper-setup:
 	@if [ ! -d "$(WHISPER_COREML_DIR)/.git" ]; then \
