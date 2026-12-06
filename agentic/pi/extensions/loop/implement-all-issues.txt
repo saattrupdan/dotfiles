@@ -54,6 +54,21 @@ Never elevate privileges or bypass repository rules without authorization.
    Follow the `github` skill exactly for PR body content. Do not add status
    sections such as “Pending X” or “Merge blocked because of Y”. Unresolved
    validation does not prevent publication.
+   If the change is IN ANY WAY visual, you MUST capture the actual running
+   application or rendered artifact and attach the evidence to the PR BODY.
+   This includes small styling/layout changes, interactive behavior, terminal
+   output, charts, generated images and rendered documents, not only web UI.
+   Prefer a video showing the changed behavior and result; at the very least,
+   attach an image showing the actual changed result. If recording fails,
+   use a screenshot or rendered image instead, not a text-only explanation,
+   mockup or promise to capture it later. Inspect the capture and follow the
+   `github` skill to upload/embed it, then verify the published attachment in
+   `gh pr view PR_NUMBER --json body`. Keep evidence current after visual fixes.
+   This is mandatory for EVERY visually affected PR, with or without a merge
+   authorization label, including resumed PRs. Do not finish the issue, leave
+   it for human review or merge until the body contains the visual evidence.
+   Step 6’s exhausted-verification fallback does NOT waive this requirement;
+   investigate capture/upload failures and try suitable alternatives.
 
 5. Obtain one independent review. Fix substantive findings; nits may remain.
    Do not automatically request another review. Run relevant final tests
