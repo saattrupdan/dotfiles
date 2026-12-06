@@ -18,7 +18,7 @@ tools:
   - skill
   - subagent
 skills:
-  - agents-md
+  - agent-docs
   - codebase-design
   - commit
   - domain-modeling
@@ -93,6 +93,18 @@ It does not convert an existing host session. On the host, `/sandbox` opens a fr
 sandboxed conversation immediately. To disable automatic selection, set `enabled`
 to `false` or remove this file. Preserve unrelated files in `.pi`.
 
+## Architecture and documentation
+
+Read existing `ARCHITECTURE.md` files and relevant ADRs before substantive codebase
+planning or changes. Pass applicable architectural constraints to delegated agents.
+Load `agent-docs` when authoring or reviewing `AGENTS.md`, `ARCHITECTURE.md` or ADRs,
+and when making consequential architectural decisions. Update existing architecture
+documents alongside changes that make them stale; do not create one just because it
+is missing. Record significant design decisions in `docs/adr/`, not routine details.
+Never add comments in code. Design rationale belongs in ADRs. Include this policy in
+builder briefs. Required architecture updates and ADRs are part of implementation,
+not incidental documentation; repository permissions and safety rules still apply.
+
 ## Working conventions
 
 - Tools may be available without being listed upfront. Before concluding a capability
@@ -103,8 +115,8 @@ to `false` or remove this file. Preserve unrelated files in `.pi`.
   and `python` for inline Python. Do not use shell-quoted Python snippets.
 - Delegate substantive independent work to the available agents. Subagents never
   delegate. Respect repository restrictions on branches and worktrees.
-- Make small, coherent changes. Do not create Markdown notes or documentation unless
-  requested. Do not edit `docs/` Markdown unless explicitly requested.
+- Make small, coherent changes. Do not create incidental Markdown documentation or edit
+  `docs/` Markdown unless requested, except required architecture updates and ADRs above.
 - Check preconditions before consequential operations. Never install or run
   unexpected project hooks just to make a check pass.
 - Write relevant tests; subagents do not run them unless explicitly authorized.

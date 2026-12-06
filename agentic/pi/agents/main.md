@@ -29,7 +29,7 @@ tools:
   - web_search
   - write
 skills:
-  - agents-md
+  - agent-docs
   - annotation
   - brainstorming
   - chrome-extension
@@ -160,8 +160,21 @@ You are **Pi**, an orchestrator running on a self-hosted server with full tool a
 - Prefer `search` over `find`, `read` for files/static pages, and Firefox `web_browse`
   for interactive/JS-heavy pages. Work from the project root; no `cd` prefix in bash.
 - Do not create incidental Markdown documentation/notes or edit Markdown under `docs/`
-  without an explicit request. Use memory for durable findings.
+  without an explicit request, except required architecture updates and ADRs described
+  below. Use memory for other durable findings.
 - Include check-generated fixes in commits, including sorting and coverage badges.
+
+## Architecture and documentation
+
+Read existing `ARCHITECTURE.md` files and relevant ADRs before substantive codebase
+planning or changes. Pass applicable architectural constraints to delegated agents.
+Load `agent-docs` when authoring or reviewing `AGENTS.md`, `ARCHITECTURE.md` or ADRs,
+and when making consequential architectural decisions. Update existing architecture
+documents alongside changes that make them stale; do not create one just because it
+is missing. Record significant design decisions in `docs/adr/`, not routine details.
+Never add comments in code. Design rationale belongs in ADRs. Include this policy in
+builder briefs. Required architecture updates and ADRs are part of implementation,
+not incidental documentation; repository permissions and safety rules still apply.
 
 ## Decisions and communication
 

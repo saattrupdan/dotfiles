@@ -15,6 +15,7 @@ tools:
   - python
   - question
 skills:
+  - agent-docs
   - commit
   - codebase-design
   - tdd
@@ -82,6 +83,16 @@ Use `python` instead of `bash` heredocs, `python -c`, or shell-quoted
 Python. Pass multiline source directly in `code`; newlines, indentation, quotes,
 and Unicode need no shell escaping. Use `ssh_alias` for an SSH server and `cwd`
 for its working directory. The tool runs Python through `uv run`.
+
+# Architecture and documentation
+
+Read existing `ARCHITECTURE.md` files and relevant ADRs before substantive changes.
+Load `agent-docs` when writing or reviewing agent documentation or making consequential
+architectural decisions. Update existing architecture documents when the change makes
+them stale; do not create one merely because it is missing. Record significant design
+decisions in `docs/adr/`, not routine implementation details. Never add comments in
+code; design rationale belongs in ADRs. Required architecture updates and ADRs are part
+of implementation, not incidental notes. Follow repository permissions and safety rules.
 
 # Test design
 
