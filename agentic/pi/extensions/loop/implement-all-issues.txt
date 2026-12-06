@@ -22,8 +22,11 @@ Never elevate privileges or bypass repository rules without authorization.
    unfinished PRs instead of creating duplicates. Split oversized issues into
    linked sub-issues and select one actionable leaf. Already delivered issues
    need verification and closure, not artificial PRs.
-   Read the issue body and labels for explicit permission to merge without
-   human review; do not infer permission from an ambiguous label.
+   Read the issue body and labels AND any associated PR body and labels for
+   explicit permission to merge without human review. A clear authorization
+   label such as `can-be-automatically-reviewed-and-merged` on EITHER the issue
+   or PR is sufficient: merging is mandatory, not optional. Do not require
+   separate human approval or infer permission from an ambiguous label.
 
 2. Claim exactly one issue in one bash call, replacing ISSUE_NUMBER:
    {{PI_ISSUE_CLAIM_COMMAND}}
@@ -77,18 +80,33 @@ Never elevate privileges or bypass repository rules without authorization.
      Technical verification failures are not decision blockers. Only concrete
      unresolved user/maintainer decisions justify marking an issue
      decision-blocked; document the decision needed.
-   After this CI procedure, leave the PR open for human review without explicit
-   merge permission. With permission, directly squash-merge this same PR
-   before moving on:
+   Re-read the issue and PR labels before deciding whether to merge; a label
+   added to either during the workflow counts as authorization. Without
+   explicit merge permission, leave the PR open for human review. With
+   permission, the required outcome is this same PR confirmed MERGED before
+   moving on, not merely published, approved or ready to merge. Flaky tests,
+   exhausted verification failures, review nits, missing approvals and other
+   minor procedural blockers are NOT reasons to leave an authorized PR open.
+   Resolve them or use the authorized admin override and finish the merge:
    - Recheck the PR head and check results immediately before merging. Use
      `gh pr merge PR_NUMBER --squash --match-head-commit SHA`; add `--admin`
-     when needed for missing approvals or unresolved verification. If the
-     head changes, validate the new head before merging.
+     when needed for missing approvals, unresolved verification or bypassable
+     merge requirements. The explicit merge authorization also authorizes this
+     admin merge; do not ask for redundant permission. If the ordinary merge
+     is rejected by a bypassable requirement, retry with `--admin` rather than
+     reporting it as a blocker. If the head changes, validate the new head
+     before merging. Fix merge conflicts and retry rather than abandoning
+     the PR.
    - Do not use GitHub auto-merge (`--auto`) or hand off completion to a merge
      queue or another GitHub process. Verify with
      `gh pr view PR_NUMBER --json state,mergedAt,mergeCommit` that the PR is
-     actually MERGED. If permissions, a mandatory queue or another blocker
-     prevent a direct merge, report the exact blocker and stop.
+     actually MERGED. Do not stop at an accepted merge command or promise a
+     later merge. Only an explicit repository prohibition, a substantive
+     unresolved user/maintainer decision, or a confirmed external restriction
+     that available authorized actions cannot overcome (such as denied admin
+     permission or a non-bypassable mandatory queue) justifies stopping short.
+     First attempt applicable authorized recovery; then report the exact
+     restriction and failed action, never a generic "merge blocked" status.
 
 7. Cleanup is mandatory on EVERY exit, including an open PR awaiting human
    review, failure, pause or interruption. Never defer cleanup until PR merge
