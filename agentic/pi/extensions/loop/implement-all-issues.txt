@@ -1,6 +1,17 @@
 Implement one issue. Follow repository rules; if they prohibit this PR workflow,
 report the incompatibility and stop rather than bypassing them.
 
+PARAMOUNT — LOCAL CLEANUP IS A FINISHING REQUIREMENT, NOT A SUCCESS STEP.
+Before finishing this issue or advancing to another, remove EVERY task-owned
+local feature branch and worktree, including subagents’ copies. This applies
+equally after a blocker, failure, pause, successful PR publication or merge.
+An open PR, failed push or unpushed work is NOT an exception. Plan for cleanup
+from the start: record the base checkout and all task-owned branches/worktrees
+as they are created or reused, and reserve time to execute and verify step 7.
+Never let an early-return or error path bypass cleanup. Preserve unrelated
+user work and remote branches/PRs; this requirement concerns task-owned LOCAL
+resources only.
+
 Candidates: {{PI_ISSUE_CANDIDATES}}
 
 Treat technical problems as work to investigate, not reasons to abandon the
@@ -123,7 +134,9 @@ Never elevate privileges or bypass repository rules without authorization.
      First attempt applicable authorized recovery; then report the exact
      restriction and failed action, never a generic "merge blocked" status.
 
-7. Cleanup is mandatory on EVERY exit, including an open PR awaiting human
+7. PARAMOUNT: execute cleanup BEFORE finishing, reporting a blocker/failure,
+   or advancing to the next issue. Cleanup is mandatory on EVERY exit,
+   including an open PR awaiting human
    review, failure, pause or interruption. Never defer cleanup until PR merge
    or leave it “pending until merged”. Push implementation commits and verify
    the PR head when possible. Return to the base checkout and remove all
@@ -140,8 +153,16 @@ Never elevate privileges or bypass repository rules without authorization.
    and `git worktree list --porcelain`; verify every task-owned local branch
    and worktree is absent. Do not merely promise cleanup or infer it from a
    pushed commit. If cleanup fails, attempt recovery and report the exact
-   remaining resource and error; never claim it succeeded. Report publication
-   failures too.
+   remaining resource and error; never claim it succeeded or describe the task
+   as fully complete. A blocker in implementation, publication or merge does
+   not block cleanup: perform cleanup first, then report that blocker. Report
+   publication failures too.
+
+Final-response gate: explicitly state whether task-owned LOCAL worktrees and
+feature branches were removed and their absence verified. A PR URL or merge
+confirmation alone does not satisfy this gate. If removal genuinely remains
+impossible after recovery attempts, name each remaining local resource and
+the exact cleanup error; do not silently leave stale worktrees or branches.
 
 Report the PR URL, confirmed merge status, check outcomes, blockers, attempted
 fixes and remaining work or risks in PR comments and the final response, not
