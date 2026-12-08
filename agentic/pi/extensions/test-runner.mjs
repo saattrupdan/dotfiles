@@ -20,6 +20,7 @@ await jiti.import(path.join(root, "code-tree", "index.test.ts"), { default: fals
 await jiti.import(path.join(root, "_tool-display", "expanded-call.test.ts"), { default: false });
 await jiti.import(path.join(root, "_remote_bridge", "progress.test.ts"), { default: false });
 await jiti.import(path.join(root, "generate-audio", "index.test.ts"), { default: false });
+await jiti.import(path.join(root, "generate-totp", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "generate-image", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "generate-video", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "generate-video", "lifecycle.test.ts"), { default: false });

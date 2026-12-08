@@ -15,6 +15,7 @@ tools:
   - edit
   - generate_audio
   - generate_image
+  - generate_totp
   - generate_video
   - isolated_new_branch
   - question
@@ -92,6 +93,7 @@ extensions:
   - final-answer-highlight
   - generate-audio
   - generate-image
+  - generate-totp
   - generate-video
   - git-worktree-isolation
   - incognito
