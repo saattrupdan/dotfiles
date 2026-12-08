@@ -357,6 +357,10 @@ function findMarkdown(dir: string): string | null {
 	return files.length > 0 ? path.join(dir, files[0]!) : null;
 }
 
+function documentText(markdown: string): string {
+	return markdown.replace(/!\[([^\]]*)\]\(data:image\/[^)]*\)/gi, (_image, alt: string) => `[Image omitted${alt ? `: ${alt}` : ""}]`);
+}
+
 /**
  * Convert a document/URL to Markdown via docling, caching the result on disk
  * keyed by `cacheKey`. Returns the Markdown text. Throws on conversion failure.
@@ -372,7 +376,7 @@ async function convertToMarkdown(source: string, cacheKey: string, signal?: Abor
 	const cacheFile = docCachePath(cacheKey);
 	try {
 		const cached = fs.readFileSync(cacheFile, "utf-8");
-		if (cached.length > 0) return cached;
+		if (cached.length > 0) return documentText(cached);
 	} catch {
 		/* cache miss, continue */
 	}
@@ -398,7 +402,7 @@ async function convertToMarkdown(source: string, cacheKey: string, signal?: Abor
 		}
 
 		// For DOCX files, extract and inject inline comments
-		let result = body;
+		let result = documentText(body);
 		if (sourceLower.endsWith(".docx")) {
 			const comments = await extractDocxComments(source);
 			if (comments.length > 0) {
@@ -529,7 +533,7 @@ function listDirectory(absolutePath: string): AgentToolResult<unknown> {
 // ---------------------------------------------------------------------------
 
 const Params = Type.Object({
-	raw: Type.Optional(Type.Boolean({ description: "Return exact text without headers/outlines, suitable for JSON.parse. Cannot be combined with symbol; byte ranges remain bounded." })),
+	raw: Type.Optional(Type.Boolean({ description: "Return text without headers/outlines, suitable for JSON.parse; documents return converted Markdown. Cannot be combined with symbol; byte ranges remain bounded." })),
 	path: Type.String({ description: "Path to the file to read (relative, absolute, or ~/ for the home directory)." }),
 	symbol: Type.Optional(
 		Type.String({
@@ -609,8 +613,8 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			"Read local files, documents, and web pages; view/open local images; or list directories. Supports image inspection for JPEG, PNG, GIF, WebP, and HEIC/HEIF. The `path` may be a local path or an http(s) URL.\n" +
 			"  • Path is a directory → truncated listing of entries (dirs first, then files).\n" +
 			"  • Image (JPEG, PNG, GIF, WebP, HEIC/HEIF) → returned as image content; HEIC/HEIF is converted to an orientation-corrected JPEG.\n" +
-			"  • Document (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP) and HTML URL → converted to Markdown via docling, then rendered exactly like any Markdown file (outline for large ones; read a section with symbol=\"<heading>\"). Conversions are cached, so re-reading the same document/URL is cheap.\n" +
-			"  • raw=true → exact text without headers/outlines for parsing JSON or source. Not for images/directories.\n" +
+			"  • Document (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP) and HTML URL → converted to Markdown via docling, then rendered exactly like any Markdown file (outline for large ones; read a section with symbol=\"<heading>\"). Embedded image payloads are replaced with placeholders. Conversions are cached, so re-reading the same document/URL is cheap.\n" +
+			"  • raw=true → text without headers/outlines for parsing JSON or source; for documents, returns converted Markdown, not binary bytes. Not for images/directories.\n" +
 			"  • No symbol, small file → verbatim contents.\n" +
 			"  • No symbol, moderately large file → outline (module doc, classes/functions with signatures, type hints, and doc-first-line). Use the outline to pick a symbol.\n" +
 			"  • symbol set → body of that symbol only (supports 'Class.method').\n" +
@@ -665,7 +669,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 				let markdown: string;
 				try {
 					const cache = docCachePath(sha);
-					markdown = fs.existsSync(cache) ? fs.readFileSync(cache, "utf8") : await readRemote(filePath, overrides.convertDocument ?? convertToMarkdown, signal);
+					markdown = fs.existsSync(cache) ? documentText(fs.readFileSync(cache, "utf8")) : await readRemote(filePath, async (source, key, signal) => documentText(await (overrides.convertDocument ?? convertToMarkdown)(source, key, signal)), signal);
 				} catch (err) {
 					return { content: [{ type: "text", text: `Could not fetch ${filePath}: ${(err as Error).message}` }], details: undefined, isError: true };
 				}
@@ -725,9 +729,9 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			// fall through
 		}
 
-		if (raw) {
-			if (!fs.statSync(absolutePath).isFile() || isLikelyImage(absolutePath) || ALL_DOCUMENT_EXTENSIONS.has(path.extname(absolutePath).toLowerCase()))
-				return { content: [{ type: "text", text: "raw requires a plain text file, not a directory/image/document." }], details: undefined, isError: true };
+		if (raw && !ALL_DOCUMENT_EXTENSIONS.has(path.extname(absolutePath).toLowerCase())) {
+			if (!fs.statSync(absolutePath).isFile() || isLikelyImage(absolutePath))
+				return { content: [{ type: "text", text: "raw requires text, not a directory/image." }], details: undefined, isError: true };
 			if (ranged) return readLocalBatch(absolutePath, offset ?? 0, limit ?? DEFAULT_BATCH_BYTES, true);
 			if (fs.statSync(absolutePath).size > MAX_RESULT_BYTES)
 				return { content: [{ type: "text", text: "Raw text exceeds 65536 bytes; use bounded offset/limit." }], details: undefined, isError: true };
@@ -806,7 +810,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			if (ALL_DOCUMENT_EXTENSIONS.has(ext)) {
 				let markdown: string;
 				try {
-					markdown = await convertToMarkdown(absolutePath, sha, signal);
+					markdown = documentText(await (overrides.convertDocument ?? convertToMarkdown)(absolutePath, sha, signal));
 				} catch (err) {
 					const converter = OPENDOCUMENT_EXTENSIONS.has(ext) ? "pandoc" : "docling";
 					return { content: [{ type: "text", text: `Could not convert ${path.basename(absolutePath)} via ${converter}: ${(err as Error).message}` }], details: undefined, isError: true };

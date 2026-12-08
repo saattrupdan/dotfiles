@@ -10,7 +10,7 @@ import registerRead from "./index.js";
 type ReadTool = {
 	execute(
 		id: string,
-		params: { path: string; symbol?: string; offset?: number; limit?: number },
+		params: { path: string; symbol?: string; offset?: number; limit?: number; raw?: boolean },
 		signal: AbortSignal,
 		onUpdate: () => void,
 		ctx: { cwd: string },
@@ -24,7 +24,7 @@ function register(): ReadTool {
 	return tool;
 }
 
-async function read(tool: ReadTool, params: { path: string; symbol?: string; offset?: number; limit?: number }): Promise<string> {
+async function read(tool: ReadTool, params: { path: string; symbol?: string; offset?: number; limit?: number; raw?: boolean }): Promise<string> {
 	const result = await tool.execute("test", params, new AbortController().signal, () => undefined, { cwd: process.cwd() });
 	assert.equal(result.content[0]?.type, "text");
 	return result.content[0]?.text ?? "";
@@ -92,5 +92,50 @@ test("cached converted pages refuse huge output and support ranges", async () =>
 		assert.match(await read(tool, { path: url, offset: 0, limit: 10 }), /next offset=10\n# Heading\n$/);
 	} finally {
 		fs.rmSync(cache, { force: true });
+	}
+});
+
+test("cached PDFs and URLs expose text navigation instead of embedded image payloads", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-read-pdf-"));
+	const file = path.join(root, "report.pdf");
+	const url = "https://example.invalid/pi-read-pdf-" + crypto.randomUUID();
+	fs.writeFileSync(file, crypto.randomUUID());
+	const caches = [fs.readFileSync(file), Buffer.from(url)].map((source) =>
+		path.join(os.tmpdir(), "pi-read-doc-cache", crypto.createHash("sha256").update(source).digest("hex") + ".md"));
+	const markdown = "# Introduction\n" + "Context\n".repeat(101)
+		+ "![Chart](data:image/png;base64," + "A".repeat(1_100_000) + ")\n"
+		+ "# 2.3.2 Timestamp training\nWeighted CTC objective.\n";
+	fs.mkdirSync(path.dirname(caches[0]), { recursive: true });
+	for (const cache of caches) fs.writeFileSync(cache, markdown);
+	try {
+		const tool = register();
+		for (const source of [file, url]) {
+			assert.match(await read(tool, { path: source }), /outline of/);
+			assert.match(await read(tool, { path: source, symbol: "2.3.2 Timestamp training" }), /Weighted CTC objective/);
+			const batch = await read(tool, { path: source, offset: 0, limit: 32768 });
+			assert.match(batch, /Weighted CTC objective/);
+			assert.doesNotMatch(batch, /data:image|A{100}/);
+		}
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+		for (const cache of caches) fs.rmSync(cache, { force: true });
+	}
+});
+
+test("raw local PDFs return converted Markdown, including bounded batches", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-read-raw-pdf-"));
+	const file = path.join(root, "report.pdf");
+	fs.writeFileSync(file, "%PDF-" + crypto.randomUUID());
+	let tool: ReadTool | undefined;
+	registerRead({ registerTool(value: unknown) { tool = value as ReadTool; } } as never, {
+		convertDocument: async () => "# Heading\n![Chart](data:image/png;base64,AAAA)\nBody é.\n",
+	});
+	assert.ok(tool);
+	try {
+		assert.equal(await read(tool, { path: file, raw: true }), "# Heading\n[Image omitted: Chart]\nBody é.\n");
+		assert.equal(await read(tool, { path: file, raw: true, offset: 2, limit: 7 }), "Heading");
+		assert.match(await read(tool, { path: file }), /Body é/);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
