@@ -16,8 +16,6 @@ export default function (pi: ExtensionAPI, gws: Google = google, synthesize?: (t
 	const background = observeBackground(pi);
 	let workflow: { controller: AbortController; collectingId?: string; publishingId?: string; publication?: Promise<{ content: { type: "text"; text: string }[]; details: { sources: number } }>; pending?: Promise<Bundle>; bundle?: Bundle; nextCursor?: number | null; complete?: boolean; published?: boolean; failure?: Error } | undefined;
 	const scheduled = process.env.PI_DAILY_DIGEST_SCHEDULED === "1";
-	const deadline = Number(process.env.PI_DAILY_DIGEST_DEADLINE_MS);
-	if (scheduled && (!Number.isFinite(deadline) || deadline <= Date.now() || deadline - Date.now() > 26 * 60 * 60_000)) throw new Error("Invalid scheduled digest deadline");
 	let server: DigestServer | undefined;
 	const ledger: DraftLedger = new Map();
 	function cancel() { workflow?.controller.abort(); workflow = undefined; }
@@ -118,7 +116,7 @@ export default function (pi: ExtensionAPI, gws: Google = google, synthesize?: (t
 				const model = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
 				const outcomes = await reconcileTodoist(run.bundle!, digest, { executeTool: ctx.executeTool.bind(ctx), compare: piTaskComparator(ctx.cwd, model) }, combined);
 				combined.throwIfAborted();
-				const runtime: DigestServer = await startDigestServer(run.bundle!, digest, (source, nextStep, actionSignal) => createReply(source, nextStep, gws, piReplyGenerator(runtime.directory, model), actionSignal), ledger, { tasks: outcomes, synthesize, signal: combined, ...(scheduled ? { idleMs: Infinity, lifetimeMs: Math.max(1, deadline - Date.now()) } : {}) });
+				const runtime: DigestServer = await startDigestServer(run.bundle!, digest, (source, nextStep, actionSignal) => createReply(source, nextStep, gws, piReplyGenerator(runtime.directory, model), actionSignal), ledger, { tasks: outcomes, synthesize, signal: combined });
 				if (workflow !== run || combined.aborted) { await runtime.close(); throw new Error("Digest run cancelled"); }
 				server = runtime; run.published = true;
 				if (scheduled) void runtime.closed.then(() => ctx.shutdown());
@@ -127,7 +125,7 @@ export default function (pi: ExtensionAPI, gws: Google = google, synthesize?: (t
 					const command = process.platform === "darwin" ? "open" : process.platform === "win32" ? "explorer.exe" : "xdg-open";
 					try { await pi.exec(command, [runtime.url], { timeout: 10_000 }); } catch { ctx.ui.notify("Open the digest URL manually.", "warning"); }
 				}
-				return { content: [{ type: "text" as const, text: "Daily digest: " + runtime.url + "\nHTML artifact: " + runtime.fileUrl + "\nKeep this Pi runtime open for action buttons. Drafts are unsent. " + (scheduled ? "The scheduled server expires at local midnight." : "Server expires after one idle hour or four hours total.") + " Server also stops five seconds after the last digest tab closes." + (outcomes.length ? "\nTodoist: " + outcomes.filter(outcome => outcome.status === "created").length + " added; " + outcomes.filter(outcome => outcome.status === "existing").length + " already present; " + outcomes.filter(outcome => !["created", "existing"].includes(outcome.status)).length + " not added (see cards)." : "") }], details: { sources: run.bundle!.sources.length } };
+				return { content: [{ type: "text" as const, text: "Daily digest: " + runtime.url + "\nHTML artifact: " + runtime.fileUrl + "\nKeep this Pi runtime open for action buttons. Drafts are unsent. Server expires twelve hours after generation. Server also stops five seconds after the last digest tab closes." + (outcomes.length ? "\nTodoist: " + outcomes.filter(outcome => outcome.status === "created").length + " added; " + outcomes.filter(outcome => outcome.status === "existing").length + " already present; " + outcomes.filter(outcome => !["created", "existing"].includes(outcome.status)).length + " not added (see cards)." : "") }], details: { sources: run.bundle!.sources.length } };
 			})();
 			try { return await run.publication; }
 			catch (error) { run.publication = undefined; throw error; }

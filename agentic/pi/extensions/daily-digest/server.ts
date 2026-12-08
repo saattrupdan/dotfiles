@@ -15,7 +15,7 @@ export type DraftLedger = Map<string, Promise<ActionResult>>;
 export type DraftAction = (source: Source, nextStep: string, signal: AbortSignal) => Promise<DraftResult>;
 export interface DigestServer { url: string; fileUrl: string; directory: string; closed: Promise<void>; close(): Promise<void> }
 
-export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { idleMs?: number; lifetimeMs?: number; now?: () => Date; synthesize?: typeof synthesizeBriefing; signal?: AbortSignal; speechTimeoutMs?: number; tasks?: TaskOutcome[]; tabCloseMs?: number } = {}): Promise<DigestServer> {
+export async function startDigestServer(bundle: Bundle, digest: Digest, draft: DraftAction, ledger: DraftLedger = new Map(), options: { lifetimeMs?: number; now?: () => Date; synthesize?: typeof synthesizeBriefing; signal?: AbortSignal; speechTimeoutMs?: number; tasks?: TaskOutcome[]; tabCloseMs?: number } = {}): Promise<DigestServer> {
 	validateDigest(bundle, digest);
 	const token = randomBytes(32).toString("hex"), nonce = randomBytes(24).toString("base64");
 	const controller = new AbortController();
@@ -39,8 +39,8 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 	let origin = "", closed = false, active = false;
 	const tabs = new Set<ServerResponse>();
 	let tabTimer: ReturnType<typeof setTimeout> | undefined;
-	let lastInteraction = Date.now(); const started = Date.now();
-	const idleMs = options.idleMs ?? 60 * 60_000, lifetimeMs = options.lifetimeMs ?? 4 * 60 * 60_000;
+	const started = Date.now();
+	const lifetimeMs = options.lifetimeMs ?? 12 * 60 * 60_000;
 	const now = options.now ?? (() => new Date());
 	const server = createServer(async (req, res) => {
 		res.setHeader("Cache-Control", "no-store"); res.setHeader("Referrer-Policy", "no-referrer");
@@ -53,7 +53,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 			const key = req.headers.authorization?.replace(/^Bearer /, "") ?? (req.method === "GET" && ["/", "/presence"].includes(url.pathname) ? url.searchParams.get("key") : "");
 			if (!key || Buffer.byteLength(key) !== Buffer.byteLength(token) || !timingSafeEqual(Buffer.from(key), Buffer.from(token))) { respond(403, { error: "Unauthorised" }); return; }
 			if (closed) { respond(410, { error: "Server expired" }); return; }
-			if (req.method === "GET" && url.pathname === "/") { lastInteraction = Date.now(); res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(html); return; }
+			if (req.method === "GET" && url.pathname === "/") { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(html); return; }
 			if (req.method === "GET" && url.pathname === "/presence") {
 				if (tabTimer) clearTimeout(tabTimer); tabTimer = undefined;
 				tabs.add(res);
@@ -87,7 +87,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 			let pending = ledger.get(threadKey) ?? ledger.get(versionKey);
 			if (!pending) {
 				if (active) { respond(429, { error: "Another draft is being prepared" }); return; }
-				active = true; lastInteraction = Date.now();
+				active = true;
 				pending = Promise.resolve().then(() => draft(action.source, action.nextStep, controller.signal)).then((result) => {
 					ledger.delete(threadKey); // Confirmed success belongs to this message version only.
 					return result;
@@ -95,7 +95,7 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 					if (!(error instanceof UncertainDraftError)) { ledger.delete(threadKey); ledger.delete(versionKey); }
 					// An uncertain save stays locked across all later versions of this thread.
 					return { error: error instanceof UncertainDraftError ? error.message : "Could not prepare this draft. Review the thread in Gmail and regenerate the digest." };
-				}).finally(() => { active = false; lastInteraction = Date.now(); });
+				}).finally(() => { active = false; });
 				ledger.set(threadKey, pending); ledger.set(versionKey, pending);
 			}
 			respond(200, await pending);
@@ -121,8 +121,8 @@ export async function startDigestServer(bundle: Bundle, digest: Digest, draft: D
 		origin = "http://127.0.0.1:" + address.port;
 		timer = setInterval(() => {
 			for (const tab of tabs) tab.write(": keepalive\n\n");
-			if ((!active && Date.now() - lastInteraction >= idleMs) || Date.now() - started >= lifetimeMs) void close();
-		}, Math.min(25_000, idleMs));
+			if (Date.now() - started >= lifetimeMs) void close();
+		}, Math.min(25_000, lifetimeMs));
 		timer.unref(); server.unref();
 		return { url: origin + "/?key=" + token, fileUrl: pathToFileURL(file).href, directory, closed: closedPromise, close };
 	} catch (error) { fs.rmSync(directory, { recursive: true, force: true }); throw error; }

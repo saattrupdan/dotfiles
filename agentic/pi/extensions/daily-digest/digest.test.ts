@@ -44,10 +44,10 @@ function googleFixture() {
 	};
 	return { gws, saved, change(value: Thread) { current = structuredClone(value); }, loseWriteResponse() { failWrite = true; } };
 }
-async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; idleMs?: number; date?: Date; synthesize?: (text: string, signal: AbortSignal) => Promise<Buffer>; speechTimeoutMs?: number; tabCloseMs?: number } = {}) {
+async function pageFixture(options: { action?: Parameters<typeof startDigestServer>[2]; ledger?: DraftLedger; data?: Bundle; view?: Digest; date?: Date; synthesize?: (text: string, signal: AbortSignal) => Promise<Buffer>; speechTimeoutMs?: number; tabCloseMs?: number } = {}) {
 	const google = googleFixture(); let generations = 0;
 	const action = options.action ?? ((s, step, signal) => createReply(s, step, google.gws, async () => { generations++; return "Thanks, Pat. I’ll review the agenda."; }, signal));
-	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, idleMs: options.idleMs, synthesize: options.synthesize ?? (async () => audioFixture), speechTimeoutMs: options.speechTimeoutMs, tabCloseMs: options.tabCloseMs });
+	const server = await startDigestServer(options.data ?? bundle(), options.view ?? digest(), action, options.ledger, { now: () => options.date ?? now, synthesize: options.synthesize ?? (async () => audioFixture), speechTimeoutMs: options.speechTimeoutMs, tabCloseMs: options.tabCloseMs });
 	const url = new URL(server.url); const key = url.searchParams.get("key")!;
 	const response = await fetch(url); const html = await response.text();
 	const actionId = html.match(/data-action="([^"]+)"/)?.[1];
@@ -203,13 +203,23 @@ test("uncertain draft saves stay disabled across refreshes without blind write r
 	assert.equal(google.saved.length, 1);
 });
 
-test("prior-day briefings cannot create drafts and idle servers expire", async () => {
+test("prior-day briefings cannot create drafts", async () => {
 	const f = await pageFixture({ date: new Date(2026, 11, 1, 10) });
 	try { assert.equal((await f.post()).status, 409); assert.equal(f.google.saved.length, 0); } finally { await f.close(); }
-	const idle = await pageFixture({ idleMs: 30 });
-	await delay(100);
-	await assert.rejects(fetch(idle.server.url));
-	await idle.close();
+
+});
+
+test("a digest stays available without interaction for twelve hours, then removes its artifact", async t => {
+	t.mock.timers.enable({ apis: ["Date", "setInterval"] });
+	const f = await pageFixture();
+	try {
+		t.mock.timers.tick(12 * 60 * 60_000 - 25_000);
+		assert.equal((await fetch(f.server.url)).status, 200);
+		t.mock.timers.tick(25_000);
+		await f.server.closed;
+		await assert.rejects(fetch(f.server.url));
+		assert.equal(fs.existsSync(f.server.directory), false);
+	} finally { await f.close(); }
 });
 
 test("the server stops after the last tab disconnects but survives reloads and other open tabs", async () => {

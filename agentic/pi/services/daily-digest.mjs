@@ -1,4 +1,3 @@
-/** Cron entry point: retain a quiet RPC Pi and its dashboard until local midnight. */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import path from "node:path";
@@ -59,13 +58,13 @@ export async function runDailyDigest(options = {}) {
 	};
 	const onSignal = () => stop("stopped");
 	try {
-		const deadline = options.deadline ?? (() => { const date = new Date(); date.setHours(24, 0, 0, 0); return date; })();
-		if (!Number.isFinite(deadline.getTime()) || deadline.getTime() <= Date.now() || deadline.getTime() - Date.now() > 26 * 60 * 60_000) throw new Error("Invalid daily deadline");
+		const deadline = options.deadline;
+		if (deadline && (!Number.isFinite(deadline.getTime()) || deadline.getTime() <= Date.now() || deadline.getTime() - Date.now() > 26 * 60 * 60_000)) throw new Error("Invalid daily deadline");
 		const command = options.command ?? await scheduledCommand();
 		status("generating");
 		child = spawn(command[0], command.slice(1), {
 			cwd: options.cwd ?? os.homedir(), detached: true, stdio: ["pipe", "pipe", "pipe"],
-			env: { ...process.env, ...options.env, PI_DAILY_DIGEST_SCHEDULED: "1", PI_DAILY_DIGEST_DEADLINE_MS: String(deadline.getTime()) },
+			env: { ...process.env, ...options.env, PI_DAILY_DIGEST_SCHEDULED: "1" },
 		});
 		child.stdin.on("error", () => stop("connection-failed"));
 		child.stderr.resume(); // No raw prompts, personal sources or capability URLs in logs.
@@ -74,13 +73,14 @@ export async function runDailyDigest(options = {}) {
 			let event;
 			try { event = JSON.parse(line); } catch { return; }
 			if (event.type === "tool_execution_end" && event.toolName === "publish_daily_digest" && !event.isError) {
+				if (!ready && !deadline) expiry = setTimeout(() => stop("expired"), 12 * 60 * 60_000);
 				ready = true; clearTimeout(startup); status("ready");
 			}
 			if (event.type === "response" && event.command === "prompt" && event.success === false) stop("generation-failed");
 			if (event.type === "agent_end" && !ready) stop("generation-failed");
 		});
 		startup = setTimeout(() => stop("generation-timed-out"), options.startupMs ?? 15 * 60_000);
-		expiry = setTimeout(() => stop(ready ? "expired" : "generation-timed-out"), deadline.getTime() - Date.now());
+		if (deadline) expiry = setTimeout(() => stop(ready ? "expired" : "generation-timed-out"), deadline.getTime() - Date.now());
 		process.on("SIGTERM", onSignal); process.on("SIGINT", onSignal);
 		const exited = new Promise((resolve, reject) => { child.once("error", reject); child.once("close", (code, signal) => resolve({ code, signal })); });
 		child.stdin.write(JSON.stringify({ type: "prompt", id: "daily-digest", message: "/daily-digest" }) + "\n");
