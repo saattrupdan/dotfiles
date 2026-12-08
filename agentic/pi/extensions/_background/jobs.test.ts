@@ -105,7 +105,36 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			assert.equal(result.display, true, "completion remains the visible injected result");
 			await stopped(job.tmux_session); await pause(300); assert.equal(f.messages.length, 1);
 			assert.equal(f.statuses.size, 0);
+			const unknown = await f.call("background_status", { job_id: "missing-id" });
+			const terminal = await f.call("background_status", { job_id: job.job_id });
+			assert.notEqual(terminal.isError, true);
+			assert.deepEqual(JSON.parse((terminal.content[0] as { text: string }).text).output, "background");
+			assert.equal(JSON.parse((terminal.content[0] as { text: string }).text).status, "completed");
+			f.switchSession("unrelated");
+			assert.deepEqual(await f.call("background_status", { job_id: job.job_id }), unknown);
+			f.switchSession(f.session.getSessionId());
+			assert.notEqual((await f.call("background_status", { job_id: job.job_id })).isError, true);
+			assert.equal(f.messages.length, 1);
 			assert.deepEqual(await readdir(root), []);
+		} finally { await f.close(); }
+	});
+
+	await t.test("terminal retention evicts old completions and shutdown clears remaining results", async () => {
+		const f = fixture();
+		try {
+			const ids: string[] = [];
+			for (let index = 0; index < 33; index++) {
+				const job = jobOf(await f.call(index % 2 ? "python" : "bash", index % 2 ? { description: "Check mixed retention", code: "print(" + index + ", end='')", background: true } : { command: "printf " + index, background: true }));
+				ids.push(job.job_id);
+				await f.completion(job.job_id);
+			}
+			assert.equal((await f.call("background_status", { job_id: ids[0] })).isError, true);
+			assert.notEqual((await f.call("background_status", { job_id: ids[1] })).isError, true);
+			const latest = await f.call("background_status", { job_id: ids[32] });
+			assert.equal(JSON.parse((latest.content[0] as { text: string }).text).output, "32");
+			assert.equal(f.messages.length, 33);
+			await f.close();
+			assert.equal((await f.call("background_status", { job_id: ids[32] })).isError, true);
 		} finally { await f.close(); }
 	});
 
@@ -155,7 +184,11 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			await tmux("kill-session", "-t", job.tmux_session);
 			assert.notEqual((await f.completion(job.job_id))!.details.exit_code, 0);
 			await stopped(job.tmux_session);
-			assert.equal((await f.call("background_status", { job_id: job.job_id })).isError, true);
+			const cancelled = await status(job.job_id);
+			assert.equal(cancelled.status, "completed");
+			assert.notEqual(cancelled.exit_code, 0);
+			t.mock.timers.tick(3600001);
+			assert.deepEqual(await f.call("background_status", { job_id: job.job_id }), await f.call("background_status", { job_id: "missing-id" }));
 		} finally { await f.close(); t.mock.timers.reset(); }
 	});
 

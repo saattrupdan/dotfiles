@@ -32,7 +32,7 @@ export const branchRenderers: Record<string, DisplayRenderers> = Object.fromEntr
 			renderShell: "self",
 			renderCall(args, theme, context) {
 				if (!context?.expanded)
-					return codemodeRenderers.renderCall!({ description }, theme, {
+					return codemodeRenderers.renderCall!({ description: args.check_only ? "Check branch removal readiness" : description }, theme, {
 						...context, isPartial: context?.isPartial ?? true,
 					});
 				return new Text(
@@ -44,7 +44,8 @@ export const branchRenderers: Record<string, DisplayRenderers> = Object.fromEntr
 			},
 			renderResult(result, options, theme, context) {
 				if (!options.expanded) return new Container();
-				return renderBranchResult(result, { ...options, isPartial: false }, theme, context.isError, summary!, progress!);
+				const checkOnly = context.args?.check_only === true;
+				return renderBranchResult(result, { ...options, isPartial: false }, theme, context.isError, checkOnly ? "checked branch removal readiness" : summary!, checkOnly ? "checking branch removal readiness" : progress!);
 			},
 		};
 		return [name, renderers];

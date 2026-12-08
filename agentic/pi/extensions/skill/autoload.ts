@@ -59,19 +59,21 @@ function formatAutoloadInjection(
 	return (
 		`${summary}\n\n` +
 		`Relevant skill${skills.length === 1 ? "" : "s"} matched this ${toolName} call for \`${targetLabel}\`. ` +
-		"The original tool call was blocked once so the full skill guidance could be injected directly below. " +
-		(toolName === "bash"
-			? "Read the guidance and reconsider the command before retrying; change it or do prerequisite work if needed. No explicit skill call is needed.\n\n"
-			: "Retry the exact original tool call now; no explicit `skill` tool call is needed for this autoload.\n\n") +
+		"Guidance pause (needs_guidance): this call did not execute. Read and apply the guidance before issuing only the remaining appropriate calls. Do not replay completed mutations from a partially executed batch. No explicit skill call is needed.\n\n" +
 		injected
 	);
 }
 
 export function registerAutoload(pi: ExtensionAPI): void {
 	const pending = new Map<string, Map<string, InjectedSkill>>();
+	const parents = new Map<string, string>();
+	const pauses = new Map<string, { calls: Set<string>; skills: Set<string> }>();
+	const rootOf = (id: string): string => { const seen = new Set<string>(); while (parents.has(id) && !seen.has(id)) { seen.add(id); id = parents.get(id)!; } return id; };
 	pi.on("session_start", async () => {
 		loaded.clear();
 		pending.clear();
+		parents.clear();
+		pauses.clear();
 		currentSessionId = undefined;
 	});
 
@@ -172,9 +174,17 @@ export function registerAutoload(pi: ExtensionAPI): void {
 	});
 
 	pi.on("tool_call", (event, ctx) => {
+		if (event.parentToolCallId) parents.set(event.toolCallId, event.parentToolCallId);
+		const root = rootOf(event.toolCallId);
+		const paused = pauses.get(root);
+		if (paused) {
+			paused.calls.add(event.toolCallId);
+			return { block: true, reason: "Guidance pause (needs_guidance): the batch is paused until skill guidance reaches the model. This call did not execute. Do not replay completed mutations." };
+		}
 		if (event.toolName === "read" || !AUTOLOAD_TOOL_NAMES.has(event.toolName)) return;
 		const prepared = prepareAutoload(ctx, event.toolName, event.input);
 		if (!prepared) return;
+		pauses.set(root, { calls: new Set([event.toolCallId]), skills: new Set(prepared.injected.map(item => item.skill.name)) });
 		if (event.parentToolCallId) queueAutoload(event.parentToolCallId, prepared.injected);
 		else markAutoloaded(ctx, prepared.injected);
 		return { block: true, reason: formatAutoloadInjection(prepared.injected, event.toolName, prepared.target.raw) };
@@ -186,21 +196,37 @@ export function registerAutoload(pi: ExtensionAPI): void {
 			if (prepared) queueAutoload(event.toolCallId, prepared.injected);
 		}
 		const queued = pending.get(event.toolCallId);
-		if (!queued) return;
+		const pause = pauses.get(event.toolCallId);
+		if (!queued && !pause) {
+			if (!event.parentToolCallId) {
+				const children = [...parents.keys()].filter(id => rootOf(id) === event.toolCallId);
+				for (const id of children) parents.delete(id);
+			}
+			return;
+		}
 		pending.delete(event.toolCallId);
-		const injected = [...queued.values()];
-		// Nested results can be filtered by scripts. Deliver at the outermost result
-		// and keep mutations gated until guidance reaches the model there.
+		const injected = queued ? [...queued.values()] : [];
 		if (event.parentToolCallId) {
-			queueAutoload(event.parentToolCallId, injected);
+			parents.set(event.toolCallId, event.parentToolCallId);
+			if (injected.length) queueAutoload(event.parentToolCallId, injected);
+			if (pause) {
+				const root = rootOf(event.parentToolCallId), existing = pauses.get(root);
+				pauses.set(root, { calls: new Set([...(existing?.calls ?? []), ...pause.calls]), skills: new Set([...(existing?.skills ?? []), ...pause.skills]) });
+				pauses.delete(event.toolCallId);
+			}
 			return;
 		}
 		markAutoloaded(ctx, injected);
-		const guidance = formatInjectedSummary(injected.map(({ skill }) => skill)) + "\n\n" +
-			injected.map(({ skill, content }) => formatInjectedSkill(skill, content)).join("\n\n");
+		const guidance = injected.length ? formatInjectedSummary(injected.map(({ skill }) => skill)) + "\n\n" +
+			injected.map(({ skill, content }) => formatInjectedSkill(skill, content)).join("\n\n") : "";
+		const recovery = pause ? "Guidance pause (needs_guidance). Blocked calls did not execute; earlier successful calls remain completed. Do not replay completed mutations. Apply the guidance and issue only remaining appropriate calls." : "";
+		const children = [...parents.keys()].filter(id => rootOf(id) === event.toolCallId);
+		for (const id of children) parents.delete(id);
+		pauses.delete(event.toolCallId);
 		return {
-			content: [...event.content, { type: "text" as const, text: guidance }],
+			content: [...event.content, ...[recovery, guidance].filter(Boolean).map(text => ({ type: "text" as const, text }))],
 			structuredContent: event.structuredContent,
+			...(pause ? { details: { ...(event.details && typeof event.details === "object" ? event.details : {}), status: "needs_guidance", blockedCalls: [...pause.calls], skills: [...pause.skills] } } : {}),
 		};
 	});
 }

@@ -431,3 +431,15 @@ test("mixed question scripts keep image attachments behind expansion without cli
 		setCapabilities(capabilities);
 	}
 });
+
+
+test("native codemode errors keep their cause and explain safe recovery without replay", async () => {
+	const { tool } = registration();
+	for (const code of ["const broken = ;", 'await tools.question({question:"Choice?"}); JSON.parse("{");']) {
+		const result = await tool!.execute("recovery", { description: "Check safe recovery", code }, undefined, undefined, questionContext("recovery", "Keep") as never);
+		assert.equal(result.isError, true);
+		assert.match(JSON.stringify(result.content), /SyntaxError/);
+		assert.match(JSON.stringify(result.content), /Prefer native/);
+		assert.match(JSON.stringify(result.content), /Do not replay completed/);
+	}
+});

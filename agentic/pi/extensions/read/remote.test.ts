@@ -63,9 +63,27 @@ test("HTTP MIME routes JSON/source/diffs directly and downloads documents once b
 	assert.equal(text(await read({ path: base + "/pdf", raw: true })), "# Converted\nBody\n");
 	assert.deepEqual(conversions, [".html", ".pdf"]);
 	assert.deepEqual(JSON.parse(text(await read({ path: base + "/redirect", raw: true }))), { ok: true });
-	const privateResult = await read({ path: base + "/private" }); assert.equal(privateResult.isError, true); assert.match(text(privateResult), /403.*authenticated/);
+	const privateResult = await read({ path: base + "/private" }); assert.equal(privateResult.isError, true); assert.match(text(privateResult), /403.*access permission/);
 	assert.equal((await read({ path: base + "/huge" })).isError, true);
 	assert.equal((await read({ path: base + "/loop" })).isError, true);
 	const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 50);
 	try { assert.equal((await read({ path: base + "/hang" }, controller.signal)).isError, true); } finally { clearTimeout(timer); }
+});
+
+
+test("remote errors distinguish missing resources and host-specific access recovery", async (t) => {
+	const { readRemote } = await import("./remote.ts");
+	let status = 404;
+	t.mock.method(globalThis, "fetch", async () => new Response("Denied", { status }));
+	const convert = async () => "unused";
+	for (const host of ["example.invalid", "huggingface.co", "github.com.attacker.invalid"]) {
+		await assert.rejects(readRemote("https://" + host + "/missing", convert), error => {
+			assert.match(String(error), /HTTP 404.*path/i);
+			assert.doesNotMatch(String(error), /gh commands|GitHub/);
+			return true;
+		});
+	}
+	status = 403;
+	await assert.rejects(readRemote("https://example.invalid/private", convert), /access|permission/i);
+	await assert.rejects(readRemote("https://api.github.com/private", convert), /authenticated.*gh/);
 });

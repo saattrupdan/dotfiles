@@ -1,3 +1,4 @@
+import { resolveReadSymbol, missingPathMessage } from "./navigation.ts";
 import { readRemote } from "./remote.ts";
 import { readToolRenderers } from "../_tool-display/catalog.ts";
 /**
@@ -533,7 +534,7 @@ function listDirectory(absolutePath: string): AgentToolResult<unknown> {
 // ---------------------------------------------------------------------------
 
 const Params = Type.Object({
-	raw: Type.Optional(Type.Boolean({ description: "Return text without headers/outlines, suitable for JSON.parse; documents return converted Markdown. Cannot be combined with symbol; byte ranges remain bounded." })),
+	raw: Type.Optional(Type.Boolean({ description: "Return text without headers/outlines, suitable for JSON.parse; documents return converted Markdown. Raw byte ranges return {type:'raw_batch',text,nextOffset,eof}; follow nextOffset until eof, concatenate text, then parse. Cannot be combined with symbol; byte ranges remain bounded." })),
 	path: Type.String({ description: "Path to the file to read (relative, absolute, or ~/ for the home directory)." }),
 	symbol: Type.Optional(
 		Type.String({
@@ -566,7 +567,6 @@ interface ReadDeps {
 	openIndex: IndexStoreModule["openIndex"];
 	refreshFile: IndexStoreModule["refreshFile"];
 	getFileOutline: IndexStoreModule["getFileOutline"];
-	getSymbol: IndexStoreModule["getSymbol"];
 }
 
 let depsPromise: Promise<ReadDeps> | null = null;
@@ -582,7 +582,6 @@ function loadDeps(): Promise<ReadDeps> {
 				openIndex: indexStore.openIndex,
 				refreshFile: indexStore.refreshFile,
 				getFileOutline: indexStore.getFileOutline,
-				getSymbol: indexStore.getSymbol,
 			}))
 			.catch((err: unknown) => {
 				depsPromise = null;
@@ -625,6 +624,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 		outputSchema: Type.Union([
 			Type.String(),
 			Type.Object({ type: Type.Literal("image"), data: Type.String(), mimeType: Type.String(), note: Type.String() }),
+			Type.Object({ type: Type.Literal("raw_batch"), text: Type.String(), nextOffset: Type.Integer(), eof: Type.Boolean() }),
 		]),
 
 		async execute(toolCallId, params, signal, onUpdate, ctx) {
@@ -654,7 +654,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 					isError: true,
 				};
 			}
-			const { outline, collapsedView, openIndex, refreshFile, getFileOutline, getSymbol } = deps;
+			const { outline, collapsedView, openIndex, refreshFile, getFileOutline } = deps;
 			// 0a. URL → download + convert to Markdown via docling, then render.
 			if (URL_RE.test(filePath)) {
 				const sha = sha256String(filePath);
@@ -712,7 +712,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			}		// 1. Existence check
 		if (!fs.existsSync(absolutePath)) {
 			return {
-				content: [{ type: "text", text: `File not found: ${absolutePath}` }],
+				content: [{ type: "text", text: missingPathMessage(absolutePath) }],
 				details: undefined,
 				isError: true,
 			};
@@ -863,19 +863,10 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 
 			// 5. Symbol body
 			if (symbol) {
-				const sym = getSymbol(db, relPath, symbol);
-				if (!sym) {
-					return {
-						content: [
-							{
-								type: "text",
-								text: `Symbol "${symbol}" not found in ${relPath}. Read the file without \`symbol\` to see the outline, or use \`search\` to locate it.`,
-							},
-						],
-						details: undefined,
-						isError: true,
-					};
-				}
+				const entries = getFileOutline(db, relPath)?.entries ?? outline(absolutePath, content).entries;
+				const resolved = resolveReadSymbol(entries, symbol, /\.md(?:own)?$|\.markdown$/i.test(absolutePath));
+				if (!resolved.found) return { content: [{ type: "text", text: resolved.message }], details: undefined, isError: true };
+				const sym = { line_start: resolved.entry.line, line_end: resolved.entry.lineEnd, kind: resolved.entry.kind };
 				const slice = allLines.slice(sym.line_start - 1, sym.line_end);
 				const symbolHeader = `# ${relPath}::${symbol}  lines ${sym.line_start}-${sym.line_end} (${sym.kind})`;
 				const symbolPreamble = `${symbolHeader}\n`;
@@ -923,10 +914,11 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			if (result.isError) return result;
 			const note = result.content.filter((block) => block.type === "text").map((block) => block.text).join("\n");
 			const image = result.content.find((block) => block.type === "image");
-			return {
-				...result,
-				structuredContent: image ? { type: "image", data: image.data, mimeType: image.mimeType, note } : note,
-			};
+			let structuredContent: NonNullable<AgentToolResult<unknown>["structuredContent"]> = note;
+			if (raw && ranged && result.details && typeof result.details === "object" && "nextOffset" in result.details && typeof result.details.nextOffset === "number")
+				structuredContent = { type: "raw_batch", text: note, nextOffset: result.details.nextOffset, eof: "eof" in result.details && result.details.eof === true };
+			else if (image) structuredContent = { type: "image", data: image.data, mimeType: image.mimeType, note };
+			return { ...result, structuredContent };
 		},
 
 		...readToolRenderers,
@@ -989,25 +981,9 @@ function renderContent(
 
 	if (symbol) {
 		const result = outline(outlinePath, content);
-		// Exact match first (handles dotted entry names like TOML sections).
-		let hit = result.entries.find((e) => e.name === symbol);
-		if (!hit) {
-			const dot = symbol.lastIndexOf(".");
-			if (dot >= 0) {
-				const lookupName = symbol.slice(dot + 1);
-				const lookupParent = symbol.slice(0, dot);
-				hit = result.entries.find(
-					(e) => e.name === lookupName && e.parent === lookupParent,
-				);
-			}
-		}
-		if (!hit) {
-			return {
-				content: [{ type: "text", text: `Symbol "${symbol}" not found in ${displayPath}. Read without symbol to inspect the current outline.` }],
-				details: undefined,
-				isError: true,
-			};
-		}
+		const resolved = resolveReadSymbol(result.entries, symbol, /\.md(?:own)?$|\.markdown$/i.test(outlinePath));
+		if (!resolved.found) return { content: [{ type: "text", text: resolved.message }], details: undefined, isError: true };
+		const hit = resolved.entry;
 		const slice = allLines.slice(hit.line - 1, hit.lineEnd);
 		const header = `# ${displayPath}::${symbol}  lines ${hit.line}-${hit.lineEnd} (${hit.kind})`;
 		const meta: string[] = [];

@@ -92,13 +92,39 @@ the root's direct-on-`main` rule takes precedence; worktree builders are forbidd
   Also reads documents (PDF, DOCX, XLSX, PPTX) and http(s) URLs by converting them to
   Markdown via the `docling` CLI (cached on disk), then rendering them like any Markdown
   file. `agents/main.md` is intercepted and returned as a 300-char preview. Images
-  pass through to the image reader.
+  pass through to the image reader. Missing paths suggest bounded immediate siblings;
+  symbol misses list candidates and duplicates require disambiguation. Markdown
+  heading markers are accepted only for Markdown. Plain `raw=true` reads remain
+  strings; ranged raw reads expose `{type: "raw_batch", text, nextOffset, eof}`
+  through codemode. Follow byte offsets until `eof`, concatenate `text`, then parse
+  JSON once. Existing byte caps remain in place. HTTP recovery advice is specific
+  to the failing host and status.
+- **`edit`** — Exact-only matching after BOM and line-ending handling. Whitespace,
+  smart quotes and dashes are not interchangeable. All edits target the original
+  file, must be unique and disjoint, and validate before any write. Unmatched,
+  duplicate and overlapping edits provide bounded line context without mutation.
+- **`code_tree`** — Git-scoped navigation with ignored files excluded. Outside-repo,
+  symlink-escape and non-repository requests redirect to bounded `read(directory)`
+  listings rather than walking arbitrary directories.
 - **`skill`** — Search metadata with `query`, or load complete instructions with `name`.
-  Use this for skill content; `read` may return an outline.
+  Use this for skill content; `read` may return an outline. Load relevant skills
+  before batching. Autoloaded reads still finish normally. Blocked mutation/command
+  batches carry `details.status = "needs_guidance"`; later calls in that same batch
+  remain blocked until guidance reaches the outer result. Apply it before issuing
+  only unfinished calls; never replay completed mutations automatically.
 - **`subagent`** — Delegates one agent/task per call. Calls require `agent`, a 1–5-word
   `taskName`, and `task`; optional controls are `cwd`, `model`, `skills`, `agentScope`,
   and `confirmProjectAgents`. Use multiple native calls for concurrency and successive
   calls for sequencing.
+- **Background Bash/Python** — Completion is still steered once to its launching
+  conversation. Status queries also retain the last 32 terminal results per runtime
+  instance for one hour, scoped to that conversation and cleared on shutdown.
+  Expired or other-conversation IDs remain unknown.
+- **Branch cleanup/discard** — `check_only=true` returns a bounded local ownership
+  and ignored-artifact report without fetching, checkpointing, deleting or handing
+  off. It is not deletion permission or a readiness guarantee: normal final branch,
+  SHA, integration, lease, background-job and ignored-output guards still run. Save
+  or explicitly remove unknown generated outputs yourself before retrying cleanup.
 - **`_outliner`** — Shared library, imported rather than registered as an extension.
   Tree-sitter-based structural outliner for Python, TS/JS/Vue/Markdown.
 

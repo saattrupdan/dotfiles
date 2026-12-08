@@ -8,7 +8,7 @@ import { codeTreeRenderers } from "../_tool-display/renderers.ts";
  * `depth` explicitly.
  *
  * Source of truth for the file list is `git ls-files` so .gitignore is honored
- * with no extra config. Falls back to a filesystem walk outside a git repo.
+ * with no extra config. Outside-repository paths are redirected to the directory reader.
  */
 
 import * as childProcess from "node:child_process";
@@ -73,50 +73,13 @@ function listGitFiles(root: string): string[] | null {
 	try {
 		const out = childProcess.execFileSync(
 			"git",
-			["ls-files", "--cached", "--others", "--exclude-standard"],
+			["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
 			{ cwd: root, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], maxBuffer: 64 * 1024 * 1024 },
 		);
-		return out.split("\n").filter(Boolean);
+		return out.split("\0").filter(Boolean);
 	} catch {
 		return null;
 	}
-}
-
-const FS_SKIP = new Set([
-	"node_modules",
-	".git",
-	"dist",
-	"build",
-	".next",
-	".turbo",
-	".cache",
-	"target",
-	"venv",
-	".venv",
-	"__pycache__",
-	".pytest_cache",
-	".mypy_cache",
-]);
-
-function listFsFiles(root: string): string[] {
-	const files: string[] = [];
-	const walk = (dir: string, rel: string) => {
-		let entries: fs.Dirent[];
-		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
-		} catch {
-			return;
-		}
-		for (const e of entries) {
-			if (e.name.startsWith(".") && e.name !== ".github") continue;
-			if (FS_SKIP.has(e.name)) continue;
-			const sub = rel ? `${rel}/${e.name}` : e.name;
-			if (e.isDirectory()) walk(path.join(dir, e.name), sub);
-			else if (e.isFile()) files.push(sub);
-		}
-	};
-	walk(root, "");
-	return files;
 }
 
 function buildTree(files: string[]): DirNode {
@@ -181,20 +144,27 @@ export default function (pi: ExtensionAPI) {
 		label: "code tree",
 		description:
 			"Show a minimal directory tree of the repo (.gitignore-honoring). " +
-			"By default prints directories only, with a recursive file count per dir, " +
+			"Includes files by default, with a recursive file count per directory, " +
 			`${DEFAULT_DEPTH} levels deep from the repo root. ` +
 			"Use `path` to drill into a subdirectory, `depth` to go further, `include_files=true` to list files at the deepest shown level. " +
-			"Keep it small: probe one subtree at a time rather than dumping the whole repo.",
+			"Repository paths only; for directories outside the repo use read({path: directory}). Keep it small: probe one subtree at a time.",
 		parameters: Params,
 
 		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
 			const cwd = ctx.cwd;
-			const root = repoRoot(cwd) ?? cwd;
-			const files = listGitFiles(root) ?? listFsFiles(root);
-			const tree = buildTree(files);
-
+			const repo = repoRoot(cwd);
+			const fail = (text: string) => ({ content: [{ type: "text" as const, text }], isError: true, details: undefined });
+			if (!repo) return fail("Not in a Git repository. Use read({path: directory}) for a bounded directory listing.");
+			const root = fs.realpathSync(repo);
 			const requested = params.path ?? "";
-			const abs = requested ? path.resolve(cwd, requested) : root;
+			let abs = requested ? path.resolve(fs.realpathSync(cwd), requested) : root;
+			const outside = (target: string) => { const rel = path.relative(root, target); return rel === ".." || rel.startsWith(".." + path.sep) || path.isAbsolute(rel); };
+			if (outside(abs)) return fail("Path is outside the repository. Use read({path: " + JSON.stringify(abs) + "}) for a bounded directory listing.");
+			try { abs = fs.realpathSync(abs); } catch { return fail("Path is missing or inaccessible. Use read({path: " + JSON.stringify(path.dirname(abs)) + "}) to inspect its parent."); }
+			if (outside(abs)) return fail("Path resolves outside the repository. Use read({path: " + JSON.stringify(abs) + "}) for a bounded directory listing.");
+			const files = listGitFiles(root);
+			if (!files) return fail("Git file enumeration failed; no filesystem traversal was attempted. Use read({path: directory}) for a bounded listing.");
+			const tree = buildTree(files);
 			const relToRoot = path.relative(root, abs);
 			const subtree = resolveSubtree(tree, relToRoot);
 			if (!subtree) {

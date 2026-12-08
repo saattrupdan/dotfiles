@@ -65,3 +65,28 @@ test("codemode read keeps text as a string and rejects read errors", async () =>
 		fs.rmSync(root, { recursive: true, force: true });
 	}
 });
+
+
+test("codemode reassembles large Unicode JSON using raw batch continuation metadata", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-read-pagination-"));
+	try {
+		fs.writeFileSync(path.join(root, "data.json"), JSON.stringify({ payload: "é".repeat(40000) }));
+		const result = await runScript(root, `
+			let raw = "", offset = 0;
+			for (;;) {
+				const batch = await tools.read({ path: "data.json", raw: true, offset, limit: 32768 });
+				if (batch.type !== "raw_batch" || batch.nextOffset <= offset) throw Error("Missing continuation");
+				raw += batch.text;
+				if (batch.eof) break;
+				offset = batch.nextOffset;
+			}
+			text(JSON.parse(raw).payload.length);
+			const end = await tools.read({ path: "data.json", raw: true, offset: 999999, limit: 1 });
+			if (!end.eof || end.text !== "") throw Error("Missing EOF");
+		`);
+		assert.notEqual(result.isError, true, JSON.stringify(result));
+		assert.match(JSON.stringify(result.content), /40000/);
+	} finally {
+		fs.rmSync(root, { recursive: true, force: true });
+	}
+});

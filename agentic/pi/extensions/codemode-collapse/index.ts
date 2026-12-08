@@ -31,10 +31,11 @@ function compactSignatures(loadout: ToolLoadout): string {
 }
 
 function describeInput(description: string): string {
-	return description.replace(
+	const input = description.replace(
 		"The input is raw JavaScript (not JSON, no code fence), run as",
 		"Pass a JSON object with required `description` (brief single-line action label; aim for 1–5 words) and `code` (JavaScript source, no code fence). Code runs as",
 	);
+	return input + "\nReliability: load relevant skills before batching; prefer native read/edit/Python tools and short scripts over nested language escaping. Use String.raw for embedded Python, never literal NULs. Inspect describeTool before unfamiliar calls. Bash returns an object: inspect exit_code/output, do not JSON.parse the object. Unranged raw reads return strings; ranged raw reads return {type: raw_batch,text,nextOffset,eof}. Follow nextOffset, concatenate text until eof, then parse JSON once. A needs_guidance pause did not execute blocked calls; apply guidance before issuing remaining calls. Never replay completed mutations from partial batches.";
 }
 
 export default function (pi: ExtensionAPI): Promise<void> {
@@ -50,8 +51,15 @@ export default function (pi: ExtensionAPI): Promise<void> {
 			});
 			// The native runner consumes code; the extra description stays in the call for rendering.
 			const native = tool as unknown as ToolDefinition<typeof parameters>;
+			const captured = captureQuestionAnswers(native);
 			pi.registerTool({
-				...captureQuestionAnswers(native),
+				...captured,
+				async execute(id, input, signal, onUpdate, ctx) {
+					const result = await captured.execute(id, input, signal, onUpdate, ctx);
+					const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
+					if (!result.isError || !/SyntaxError|literal NUL/.test(output)) return result;
+					return { ...result, content: [...result.content, { type: "text" as const, text: "Recovery: Prefer native read/edit/Python tools or split the script into short calls. Use String.raw for embedded code and escaped NULs, not literal NUL bytes. Inspect returned types before JSON.parse; concatenate raw_batch.text following nextOffset until eof before parsing. Do not replay completed mutations: inspect the native call outcomes above and retry only unfinished work. The original error and completed calls are preserved." }] };
+				},
 				description: describeInput(native.description),
 				parameters,
 				constrainedSampling: false,

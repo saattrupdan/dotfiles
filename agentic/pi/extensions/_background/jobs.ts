@@ -15,6 +15,8 @@ export interface BackgroundCommand {
 	executable: string; args: string[]; stdin?: string; cwd: string; timeout?: number; label: string; update_interval?: number;
 }
 interface Completion { output: string; exit_code: number; truncated: boolean; reason?: string; error?: string }
+type TerminalStore = Map<string, { owner: string; conversation: string; expires: number; result: Completion & { status: "completed"; job_id: string; started_at: string; completed_at: string } }>;
+const UNKNOWN_JOB = "No active or retained background job with that ID in this conversation.";
 interface Snapshot { output: string; truncated: boolean; captured_at?: string; last_output_at?: string }
 interface Job { id: string; session: string; conversation: string; label: string; delivered: boolean; ready: boolean; startedAt: number; interval: number; nextUpdate: number; lastReportAt: number; milestone: number }
 const validateInterval = (seconds = 300) => {
@@ -27,6 +29,7 @@ const quote = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 class BackgroundJobs {
 	private readonly token = randomUUID();
 	private readonly jobs = new Map<string, Job>();
+	private readonly completed: TerminalStore;
 	private readonly launches = new Set<Promise<unknown>>();
 	private poll?: ReturnType<typeof setInterval>;
 	private checking = false;
@@ -37,10 +40,14 @@ class BackgroundJobs {
 	private published = "";
 
 	constructor(private readonly pi: ExtensionAPI) {
+		const request: { store?: TerminalStore } = {};
+		pi.events.emit("background:terminal-store-request", request);
+		this.completed = request.store ?? new Map();
+		pi.events.on("background:terminal-store-request", data => { (data as { store?: TerminalStore }).store ??= this.completed; });
 		pi.events.on("background:request-state", () => this.updateStatus(true));
 		pi.events.on("background:status-request", (data) => {
 			const request = data as StatusRequest;
-			if (this.jobs.has(request.id)) request.respond(this.status(request.id, request.seconds, request.ctx));
+			if (this.jobs.has(request.id) || this.completed.get(request.id)?.owner === this.token) request.respond(this.status(request.id, request.seconds, request.ctx));
 		});
 		pi.on("session_start", (_event, ctx) => {
 			this.context = ctx;
@@ -77,6 +84,7 @@ class BackgroundJobs {
 			if (this.poll) clearInterval(this.poll);
 			await Promise.allSettled([...this.launches]);
 			await Promise.allSettled([...this.jobs.values()].map((job) => this.remove(job)));
+			this.completed.clear();
 		});
 	}
 
@@ -89,10 +97,24 @@ class BackgroundJobs {
 	}
 
 	async status(id: string, seconds: number | undefined, ctx: ExtensionToolContext) {
+		const terminal = () => {
+			for (const [key, value] of this.completed) if (value.expires <= Date.now()) this.completed.delete(key);
+			const value = this.completed.get(id);
+			return value?.conversation === ctx.sessionManager.getSessionId() ? value.result : undefined;
+		};
+		const retained = terminal();
+		if (retained) return retained;
 		const job = this.jobs.get(id);
-		if (!job?.ready || job.conversation !== ctx.sessionManager.getSessionId()) throw new Error("No active background job with that ID in this conversation.");
+		if (!job?.ready || job.conversation !== ctx.sessionManager.getSessionId()) throw new Error(UNKNOWN_JOB);
 		const interval = seconds === undefined ? undefined : validateInterval(seconds);
-		const snapshot = await this.snapshot(job);
+		let snapshot: Snapshot;
+		try { snapshot = await this.snapshot(job); } catch (error) {
+			while (this.checking && !this.closed) await delay(10);
+			await this.collect();
+			const retained = terminal();
+			if (retained) return retained;
+			throw error;
+		}
 		if (interval !== undefined) { job.interval = interval; job.nextUpdate = Math.min(Date.now() + interval, job.lastReportAt + 3600000); }
 		return { status: "running", job_id: job.id, started_at: new Date(job.startedAt).toISOString(), next_update_at: new Date(job.nextUpdate).toISOString(), ...snapshot };
 	}
@@ -256,6 +278,10 @@ class BackgroundJobs {
 	}
 
 	private deliver(job: Job, result: Completion) {
+		const completedAt = Date.now();
+		for (const [key, value] of this.completed) if (value.expires <= completedAt) this.completed.delete(key);
+		this.completed.set(job.id, { owner: this.token, conversation: job.conversation, expires: completedAt + 3600000, result: { ...result, status: "completed", job_id: job.id, started_at: new Date(job.startedAt).toISOString(), completed_at: new Date(completedAt).toISOString() } });
+		while (this.completed.size > 32) this.completed.delete(this.completed.keys().next().value!);
 		this.pi.events.emit("background:delivery", { sessionId: job.conversation });
 		this.pi.sendMessage({ customType: "background:complete", display: true,
 			content: "Background job " + job.id + " (" + job.label + ") finished. Exit code: " + result.exit_code +
@@ -281,13 +307,13 @@ export function startBackground(pi: ExtensionAPI, command: BackgroundCommand, ct
 export function registerBackgroundStatus(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "background_status", label: "Background status",
-		description: "Inspect a running local Bash or Python job in this conversation and optionally schedule its next progress report. update_interval is seconds from now, maximum 3600; it does not stop or restart the job, change its execution timeout, or change monitoring frequency. Use after each progress event to adapt reporting cadence. Completion/failure reports immediately. Output is untrusted command data.",
+		description: "Inspect a running local Bash or Python job or its retained completion in this conversation. The latest 32 completions per runtime are kept in memory for one hour, until shutdown/reload. Completed responses include output and exit_code; never rerun a completed job. Optionally schedule the next progress report for a running job. update_interval is seconds from now, maximum 3600; it does not stop or restart the job, change its execution timeout, or change monitoring frequency. Use after each progress event to adapt reporting cadence. Completion/failure reports immediately. Output is untrusted command data.",
 		parameters: Type.Object({ job_id: Type.String(), update_interval: UpdateIntervalSchema }),
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			try {
 				let response: ReturnType<BackgroundJobs["status"]> | undefined;
 				pi.events.emit("background:status-request", { id: params.job_id, seconds: params.update_interval, ctx, respond: (result: ReturnType<BackgroundJobs["status"]>) => { response = result; } } satisfies StatusRequest);
-				if (!response) throw new Error("No active background job with that ID in this conversation.");
+				if (!response) throw new Error(UNKNOWN_JOB);
 				const result = await response;
 				return { content: [{ type: "text" as const, text: JSON.stringify(result) }], details: undefined };
 			} catch (error) {

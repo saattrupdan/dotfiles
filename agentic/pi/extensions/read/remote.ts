@@ -37,7 +37,14 @@ export async function readRemote(
 		}
 		if (!response?.ok) {
 			await response?.body?.cancel();
-			throw new Error("HTTP " + response?.status + ". For private GitHub resources, ask the orchestrator to use authenticated read-only gh commands.");
+			const status = response?.status;
+			const github = ["github.com", "api.github.com", "raw.githubusercontent.com"].includes(target.hostname.toLowerCase());
+			const advice = github && [401, 403, 404].includes(status ?? 0)
+				? "For missing or private GitHub resources, verify the path and use authenticated read-only gh commands."
+				: status === 404 ? "Resource not found; verify the URL path and revision."
+				: status === 401 || status === 403 ? "Authentication or access permission is required for this host; use its supported authenticated client."
+				: "Check the URL and host response before retrying.";
+			throw new Error("HTTP " + status + ". " + advice);
 		}
 		const size = Number(response.headers.get("content-length"));
 		if (size > MAX_DOWNLOAD) { await response.body?.cancel(); throw new Error("URL exceeds the 20 MiB download limit."); }

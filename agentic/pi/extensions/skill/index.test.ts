@@ -324,3 +324,21 @@ test("skill schema accepts exactly one nonblank selector", async () => {
 		assert.equal(Value.Check(f.parameters, { query: "flaky" }), true);
 	} finally { f.close(); }
 });
+
+
+test("a guidance pause blocks unrelated later calls in the same batch and carries structured recovery", async () => {
+	const f = await fixture();
+	try {
+		await f.runner.emitToolCall({ type: "tool_call", toolCallId: "batch", toolName: "codemode", input: {} });
+		const blocked = await f.runner.emitToolCall({ type: "tool_call", toolCallId: "first", parentToolCallId: "batch", toolName: "write", input: { path: "test.flakytest", content: "no" } });
+		assert.equal(blocked?.block, true);
+		const later = await f.runner.emitToolCall({ type: "tool_call", toolCallId: "later", parentToolCallId: "batch", toolName: "write", input: { path: "unrelated.txt", content: "no" } });
+		assert.equal(later?.block, true);
+		const delivered = await f.runner.emitToolResult({ type: "tool_result", toolCallId: "batch", toolName: "codemode", input: {}, content: [{ type: "text", text: "Earlier calls remain completed." }], details: { calls: [] }, isError: true });
+		assert.equal(delivered?.isError, true);
+		assert.equal((delivered?.details as { status?: string }).status, "needs_guidance");
+		assert.match(JSON.stringify(delivered?.content), /Do not replay completed/);
+		assert.notEqual((await f.runner.emitToolCall({ type: "tool_call", toolCallId: "next-turn", toolName: "write", input: { path: "unrelated.txt", content: "yes" } }))?.block, true);
+		assert.deepEqual(f.errors, []);
+	} finally { f.close(); }
+});

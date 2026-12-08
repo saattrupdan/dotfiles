@@ -31,6 +31,7 @@ import {
 	loadResumeRecord,
 	reapStaleWorktrees,
 	releaseManagedWorktree,
+	inspectBranchRemoval,
 	prepareBranchCleanup,
 	prepareBranchDiscard,
 	prepareBranchReturn,
@@ -293,17 +294,22 @@ function registerReleasedSessionStartup(pi: ExtensionAPI): void {
 	});
 }
 
+const RemovalParams = Type.Object({ check_only: Type.Optional(Type.Boolean({ description: "Return a bounded read-only local ownership/artifact preflight. Does not fetch, delete, checkpoint or hand off. Final destructive checks still apply." })) });
+
 const CLEANUP_UNAVAILABLE = "No eligible isolated feature branch is active. Run this from the worktree created by isolated_new_branch; older managed sessions without recorded branch ownership cannot safely delete a branch.";
 
 function registerUnavailableCleanupTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "discard_isolated_branch",
 		label: "Discard isolated branch",
-		description: "Permanently discard the current Pi-created isolated branch, including unmerged commits and all local files, and remove its worktree. Returns the saved session to main. Requires the original managed branch; never merges or deletes remote branches.",
-		parameters: Type.Object({}),
+		description: "Permanently discard the current Pi-created isolated branch, including unmerged commits and all local files, and remove its worktree. Returns the saved session to main. Requires the original managed branch; never merges or deletes remote branches. Set check_only=true for a read-only preflight.",
+		parameters: RemovalParams,
 		exposure: "model-only",
 		executionMode: "sequential",
-		async execute() { throw new Error(CLEANUP_UNAVAILABLE); },
+		async execute(_id, params) {
+			if (params?.check_only) return { content: [{ type: "text", text: CLEANUP_UNAVAILABLE }], details: { check_only: true, eligible: false } };
+			throw new Error(CLEANUP_UNAVAILABLE);
+		},
 		...branchRenderers["discard_isolated_branch"],
 
 	});
@@ -314,11 +320,12 @@ function registerUnavailableCleanupTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "clean_up_isolated_branch",
 		label: "Clean up isolated branch",
-		description: "Clean up an explicitly created isolated feature branch after its changes are on main. Requires running inside that managed branch; never merges a PR or branch automatically.",
-		parameters: Type.Object({}),
+		description: "Clean up an explicitly created isolated feature branch after its changes are on main. Requires running inside that managed branch; never merges a PR or branch automatically. Set check_only=true for a read-only preflight.",
+		parameters: RemovalParams,
 		exposure: "model-only",
 		executionMode: "sequential",
-		async execute() {
+		async execute(_id, params) {
+			if (params?.check_only) return { content: [{ type: "text", text: CLEANUP_UNAVAILABLE }], details: { check_only: true, eligible: false } };
 			throw new Error(CLEANUP_UNAVAILABLE);
 		},
 		...branchRenderers["clean_up_isolated_branch"],
@@ -336,6 +343,7 @@ function registerTransitionGuard(pi: ExtensionAPI, names: string[], pendingReaso
 	});
 	pi.on("tool_call", (event) => {
 		const reason = pendingReason();
+		if (event && names.includes(event.toolName) && (event.input as { check_only?: unknown } | undefined)?.check_only === true && event.toolName !== "isolated_new_branch") return;
 		if (reason) return { block: true, reason, terminate: true };
 		if (event && names.includes(event.toolName) && event.toolCallId !== standaloneCallId) {
 			const action = event.toolName === "isolated_new_branch" ? "Branch creation" : "Cleanup";
@@ -574,11 +582,17 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 	pi.registerTool({
 		name: "clean_up_isolated_branch",
 		label: "Clean up isolated branch",
-		description: "Return to main and remove this managed worktree after its changes are already on main. Deletes only a feature branch created by isolated_new_branch if it still exists. Fetches and safely fast-forwards main. Never merges a branch or PR automatically. Call this tool directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes on main.",
-		parameters: Type.Object({}),
+		description: "Return to main and remove this managed worktree after its changes are already on main. Deletes only a feature branch created by isolated_new_branch if it still exists. Fetches and safely fast-forwards main. Never merges a branch or PR automatically. Call this tool directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes on main. Set check_only=true to inspect local ownership and artifacts without side effects; preflight may be called in a batch.",
+		parameters: RemovalParams,
 		exposure: "model-only",
 		executionMode: "sequential",
-		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			if (params?.check_only) {
+				const report = await inspectBranchRemoval(manifest, "cleanup");
+				if (background()) report.blockers.push("Background jobs are active.");
+				if (pendingCleanup) report.blockers.push("Cleanup is already in progress.");
+				return { content: [{ type: "text", text: JSON.stringify(report) }], details: { check_only: true }, structuredContent: report };
+			}
 			if (background()) throw new Error("Wait for background jobs before cleaning up or discarding this branch.");
 			if (pendingCleanup) throw new Error("Cleanup is already in progress.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
@@ -593,11 +607,17 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 	pi.registerTool({
 		name: "discard_isolated_branch",
 		label: "Discard isolated branch",
-		description: "Permanently abandon this Pi-created isolated branch: delete unmerged commits, tracked edits, untracked and ignored files, and its worktree, then return the saved sessions to main. Preserves linked targets in the original checkout. Requires the original managed branch. Never merges, changes main, or deletes remote branches. Use only when the work should be abandoned. Call this tool directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes on main.",
-		parameters: Type.Object({}),
+		description: "Permanently abandon this Pi-created isolated branch: delete unmerged commits, tracked edits, untracked and ignored files, and its worktree, then return the saved sessions to main. Preserves linked targets in the original checkout. Requires the original managed branch. Never merges, changes main, or deletes remote branches. Use only when the work should be abandoned. Call this tool directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes on main. Set check_only=true to inspect local ownership and artifacts without side effects; preflight may be called in a batch.",
+		parameters: RemovalParams,
 		exposure: "model-only",
 		executionMode: "sequential",
-		async execute(_toolCallId, _params, _signal, _onUpdate, ctx) {
+		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
+			if (params?.check_only) {
+				const report = await inspectBranchRemoval(manifest, "discard");
+				if (background()) report.blockers.push("Background jobs are active.");
+				if (pendingCleanup) report.blockers.push("Cleanup is already in progress.");
+				return { content: [{ type: "text", text: JSON.stringify(report) }], details: { check_only: true }, structuredContent: report };
+			}
 			if (background()) throw new Error("Wait for background jobs before cleaning up or discarding this branch.");
 			if (pendingCleanup) throw new Error("Cleanup is already in progress.");
 			const sessionFile = ctx.sessionManager.getSessionFile();

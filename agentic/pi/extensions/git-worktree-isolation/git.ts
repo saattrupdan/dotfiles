@@ -651,24 +651,52 @@ export async function checkpointSessionIfPresent(
 
 // Unknown ignored outputs are not published and must remain in their worktree.
 // Refuse release rather than silently deleting or moving experiment results.
+async function ignoredArtifacts(manifest: SessionManifest) {
+	const categories = { linked: [] as string[], copiedEnvironment: [] as string[], disposable: [] as string[], unknown: [] as string[] };
+	for (const relativePath of await listIgnoredPaths(manifest.worktreeRoot)) {
+		if (manifest.linkedIgnoredPaths?.includes(relativePath)) categories.linked.push(relativePath);
+		else if (manifest.copiedEnvFiles?.includes(relativePath)) categories.copiedEnvironment.push(relativePath);
+		else {
+			const stat = await fs.promises.lstat(path.join(manifest.worktreeRoot, relativePath));
+			if ((isDisposableCoverage(relativePath) && stat.isFile()) || (isDisposableDirectory(relativePath) && stat.isDirectory())) categories.disposable.push(relativePath);
+			else categories.unknown.push(relativePath);
+		}
+	}
+	return categories;
+}
+
+export async function inspectBranchRemoval(manifest: SessionManifest, operation: "cleanup" | "discard") {
+	const branch = await currentBranch(manifest.worktreeRoot);
+	const recorded = manifest.createdBranch ?? manifest.targetBranch;
+	const blockers: string[] = [];
+	if (operation === "discard" && (!manifest.createdBranch || manifest.createdBranch === "main" || branch !== manifest.createdBranch)) blockers.push("Discard requires the original Pi-created branch; ownership cannot be inferred.");
+	if (operation === "cleanup" && (!recorded || (manifest.createdBranch && recorded === "main") || (!manifest.createdBranch && manifest.targetRef !== "refs/heads/" + recorded))) blockers.push("No eligible recorded cleanup branch.");
+	if (operation === "cleanup" && manifest.createdBranch && branch !== recorded) {
+		const exists = (await run(manifest.repoRoot, ["show-ref", "--verify", "--quiet", "refs/heads/" + recorded])).code === 0;
+		if (branch !== null || exists) blockers.push("Current branch differs from the original Pi-created branch.");
+	}
+	if (manifest.pendingSync) blockers.push("Checkout synchronization is pending.");
+	if (await hasInProgressOperation(manifest)) blockers.push("A Git operation is in progress.");
+	const status = await run(manifest.worktreeRoot, ["status", "--porcelain=v1"], { GIT_OPTIONAL_LOCKS: "0" });
+	if (status.code !== 0) throw new Error(status.stderr.trim() || "Could not inspect worktree status.");
+	const dirty = Boolean(status.stdout.trim());
+	if (operation === "cleanup" && dirty) blockers.push("The worktree has uncommitted changes.");
+	try { await verifyKnownLinks(manifest); } catch (error) { blockers.push((error instanceof Error ? error.message : String(error)).slice(0, 1000)); }
+	const all = await ignoredArtifacts(manifest);
+	if (operation === "cleanup" && all.unknown.length) blockers.push("Unknown ignored outputs must be saved or explicitly removed before cleanup.");
+	const categories = Object.fromEntries(Object.entries(all).map(([name, paths]) => [name, { count: paths.length, paths: paths.slice(0, 20).map(value => value.slice(0, 80)) }]));
+	return { operation, worktree: manifest.worktreeRoot, recordedBranch: recorded || null, currentBranch: branch, piCreatedBranch: manifest.createdBranch ?? null, dirty, categories, blockers, truncated: Object.values(all).some(paths => paths.length > 20 || paths.some(value => value.length > 80)), finalVerificationRequired: true, note: "Local read-only preflight only. No fetch, checkpoint, deletion or handoff. Final ownership, integration, SHA, lease and background-job checks still apply." };
+}
+
 export async function assertWorktreeReleasable(manifest: SessionManifest): Promise<void> {
 	if (manifest.pendingSync) throw new Error("Checkout synchronization is still pending.");
 	if (await hasInProgressOperation(manifest)) throw new Error("A Git operation is still in progress.");
 	if (await git(manifest.worktreeRoot, ["status", "--porcelain=v1"])) {
 		throw new Error("The managed worktree is not clean.");
 	}
-	const ignored = await listIgnoredPaths(manifest.worktreeRoot);
 	await verifyKnownLinks(manifest);
-	const ephemeral = new Set([...(manifest.copiedEnvFiles ?? []), ...(manifest.linkedIgnoredPaths ?? [])]);
-	for (const relativePath of ignored) {
-		if (ephemeral.has(relativePath)) continue;
-		if (isDisposableCoverage(relativePath) || isDisposableDirectory(relativePath)) {
-			const stat = await fs.promises.lstat(path.join(manifest.worktreeRoot, relativePath));
-			if ((isDisposableCoverage(relativePath) && stat.isFile()) ||
-				(isDisposableDirectory(relativePath) && stat.isDirectory())) continue;
-		}
-		throw new Error(`Ignored path ${relativePath} is not ephemeral session configuration; worktree was preserved.`);
-	}
+	const { unknown } = await ignoredArtifacts(manifest);
+	if (unknown.length) throw new Error("Ignored path " + unknown.slice(0, 20).join(", ").slice(0, 3000) + (unknown.length > 20 ? " (more omitted)" : "") + " is not ephemeral session configuration; worktree was preserved. Save or explicitly remove these outputs, then retry; use check_only=true for a read-only preflight.");
 }
 
 export async function checkpointWorktreeSessions(
