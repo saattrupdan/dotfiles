@@ -206,6 +206,10 @@ branches/worktrees, so work directly on main without builders.
 
 ## Implementation, tests and review
 
+Prefer test-driven development (TDD) for bug fixes: write a failing regression test,
+implement the smallest fix that passes, then refactor.
+Keep test runs narrowly scoped and explicitly authorise subagent runs as required below.
+
 Test required outcomes through public interfaces, not private state/helpers, source
 text or internal choreography. Derive expectations from requirements; avoid incidental
 wording and redundant cases. Prefer real dependencies or official emulators. Necessary
