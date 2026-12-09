@@ -43,3 +43,14 @@ Refresh needs local macOS dialogues; the helper also runs directly in Terminal.
 Python dependencies are resolved with uv. Tests use synthetic QR images and an
 isolated Keychain double, never the user’s real vault. The lock coordinates this
 helper across processes, not the earlier temporary importer or unrelated writers.
+
+## Naming refinement (2026-12-09)
+
+User feedback replaced mandatory per-account naming with automatic key names derived
+from embedded issuer/account labels. Keys use lowercase ASCII letters, digits,
+hyphens and underscores; collisions get numeric suffixes. Missing labels get an
+explicitly generic numbered key rather than a guessed service name. The local save
+dialogue shows the original labels and generated keys together. A single-account
+`name` override remains available. One confirmation covers the import and clearly
+identifies replacements. Google migration versions 1 and 2 are supported; unknown
+versions and incomplete batches remain rejected.

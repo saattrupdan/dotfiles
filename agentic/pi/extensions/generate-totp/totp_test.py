@@ -81,7 +81,7 @@ def binary(field: int, value: bytes) -> bytes:
     return varint((field << 3) | 2) + varint(len(value)) + value
 
 
-def migration(index: int, size: int = 2, otp_type: int = 2) -> str:
+def migration(index: int, size: int = 2, otp_type: int = 2, version: int = 1) -> str:
     account = (
         binary(1, b"12345678901234567890")
         + binary(2, f"synthetic-{index}".encode())
@@ -92,7 +92,7 @@ def migration(index: int, size: int = 2, otp_type: int = 2) -> str:
     )
     payload = (
         binary(1, account)
-        + numeric(2, 1)
+        + numeric(2, version)
         + numeric(3, size)
         + numeric(4, index)
         + numeric(5, 123)
@@ -207,6 +207,52 @@ class TotpCLI(unittest.TestCase):
                 )
         self.assertEqual(self.keychain.writes, 0)
 
+    def test_embedded_service_and_account_names_need_only_one_confirmation(
+        self,
+    ) -> None:
+        prompts: list[str] = []
+
+        def confirm(kind: str, prompt: str) -> dict[str, object]:
+            self.assertEqual(kind, "confirm")
+            prompts.append(prompt)
+            return {"confirmed": True}
+
+        with patch.object(totp, "dialog", side_effect=confirm):
+            self.assertEqual(
+                self.invoke(["--refresh-secret", "--screenshot", self.image(URI)]),
+                {"status": "saved", "names": ["example-synthetic"]},
+            )
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("Example", prompts[0])
+        self.assertIn("synthetic", prompts[0])
+        self.assertNotIn(SECRET, prompts[0])
+        with patch.object(totp.time, "time", return_value=59):
+            self.assertEqual(self.invoke(["example-synthetic"])["code"], "94287082")
+
+    def test_colliding_embedded_names_keep_both_accounts(self) -> None:
+        files = [
+            self.image(URI),
+            self.image(URI.replace("synthetic", "synthetic%21"), "collision.png"),
+        ]
+        with patch.object(totp, "dialog", return_value={"confirmed": True}):
+            self.assertEqual(
+                self.invoke(
+                    [
+                        "--refresh-secret",
+                        "--screenshot",
+                        files[0],
+                        "--screenshot",
+                        files[1],
+                    ]
+                )["names"],
+                ["example-synthetic", "example-synthetic-2"],
+            )
+        self.assertEqual(
+            self.invoke(["--list"])["names"],
+            ["example-synthetic", "example-synthetic-2"],
+        )
+        self.assertEqual(len(json.loads(self.keychain.raw)), 2)
+
     def test_file_picker_and_private_naming_support_multiple_sources(self) -> None:
         files = [
             self.image(URI),
@@ -214,16 +260,16 @@ class TotpCLI(unittest.TestCase):
         ]
         responses = [
             {"paths": files},
-            {"answer": "email"},
-            {"answer": "work"},
             {"confirmed": True},
         ]
         with patch.object(totp, "dialog", side_effect=responses):
             self.assertEqual(
                 self.invoke(["--refresh-secret"]),
-                {"status": "saved", "names": ["email", "work"]},
+                {"status": "saved", "names": ["example-synthetic", "example-second"]},
             )
-        self.assertEqual(set(json.loads(self.keychain.raw)), {"email", "work"})
+        self.assertEqual(
+            set(json.loads(self.keychain.raw)), {"example-synthetic", "example-second"}
+        )
 
     def test_complete_google_export_is_imported_as_totp(self) -> None:
         files = [self.image(migration(i), f"batch{i}.png") for i in range(2)]
@@ -231,8 +277,6 @@ class TotpCLI(unittest.TestCase):
             totp,
             "dialog",
             side_effect=[
-                {"answer": "first"},
-                {"answer": "second"},
                 {"confirmed": True},
             ],
         ):
@@ -246,10 +290,63 @@ class TotpCLI(unittest.TestCase):
                         files[1],
                     ]
                 )["names"],
-                ["first", "second"],
+                ["example-synthetic-0", "example-synthetic-1"],
             )
         with patch.object(totp.time, "time", return_value=59):
-            self.assertEqual(self.invoke(["first"])["code"], "94287082")
+            self.assertEqual(self.invoke(["example-synthetic-0"])["code"], "94287082")
+
+    def test_version_two_google_export_imports_all_three_parts(self) -> None:
+        files = [
+            self.image(migration(i, size=3, version=2), f"v2-{i}.png") for i in range(3)
+        ]
+        args = ["--refresh-secret"]
+        for file in files:
+            args.extend(["--screenshot", file])
+        with patch.object(
+            totp,
+            "dialog",
+            side_effect=[
+                {"confirmed": True},
+            ],
+        ):
+            self.assertEqual(
+                self.invoke(args),
+                {
+                    "status": "saved",
+                    "names": [
+                        "example-synthetic-0",
+                        "example-synthetic-1",
+                        "example-synthetic-2",
+                    ],
+                },
+            )
+        with patch.object(totp.time, "time", return_value=59):
+            for name in [
+                "example-synthetic-0",
+                "example-synthetic-1",
+                "example-synthetic-2",
+            ]:
+                self.assertEqual(self.invoke([name])["code"], "94287082")
+
+    def test_unrecognised_google_versions_never_write(self) -> None:
+        for version in [0, 3]:
+            with (
+                self.subTest(version=version),
+                patch.object(
+                    totp, "dialog", side_effect=AssertionError("Must not prompt")
+                ),
+            ):
+                result = self.runner.invoke(
+                    totp.main,
+                    [
+                        "--refresh-secret",
+                        "--screenshot",
+                        self.image(migration(0, size=1, version=version)),
+                        "work",
+                    ],
+                )
+                self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(self.keychain.writes, 0)
 
     def test_invalid_or_incomplete_qrs_never_write(self) -> None:
         cases = [

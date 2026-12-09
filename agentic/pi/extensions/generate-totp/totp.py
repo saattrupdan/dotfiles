@@ -9,6 +9,7 @@ import base64
 import fcntl
 import hashlib
 import json
+import re
 import resource
 import signal
 import subprocess
@@ -94,20 +95,26 @@ def refresh(screenshots: tuple[Path, ...], name: str | None) -> dict[str, object
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         vault = read_vault()
         pending: dict[str, dict[str, str]] = {}
+        labels: list[str] = []
         for index, entry in enumerate(entries, start=1):
-            alias = name
-            while alias is None or not valid_alias(alias) or alias in pending:
-                answer = dialog(
-                    "alias",
-                    f"Account {index} of {len(entries)}: {entry['label']}\nChoose a non-sensitive key name (letters, digits, - or _). Existing names will be replaced only after confirmation.",
-                )
-                if answer.get("cancelled"):
-                    return cancelled
-                value = answer.get("answer")
-                alias = value.strip() if isinstance(value, str) else None
+            label = entry["label"].strip(": ")
+            base = (
+                name
+                or re.sub(r"[^a-z0-9_-]+", "-", label.lower()).strip("-")
+                or f"account-{index}"
+            )
+            alias = base
+            suffix = 2
+            while alias in pending:
+                alias = f"{base}-{suffix}"
+                suffix += 1
             pending[alias] = {"uri": entry["uri"]}
+            labels.append(f"{label or 'Unnamed account'} -> {alias}")
         replaced = sorted(pending.keys() & vault.keys())
-        message = f"Save TOTP keys: {', '.join(pending)}."
+        message = (
+            "Save these TOTP accounts using their embedded names?\n\n"
+            + "\n".join(labels)
+        )
         if replaced:
             message += f"\nREPLACE existing secrets for: {', '.join(replaced)}."
         message += "\nSecrets stay in macOS Keychain. QR screenshots are not deleted."
@@ -267,7 +274,7 @@ def decode_uri(uri: str) -> tuple[list[Entry], tuple[int, int, int] | None]:
     payload = fields(
         base64.b64decode(encoded + "=" * (-len(encoded) % 4), validate=True)
     )
-    if number(payload, 2, 0) != 1:
+    if number(payload, 2, 0) not in (1, 2):
         raise ValueError("Unsupported migration version")
     size = number(payload, 3, 0)
     index = number(payload, 4, 0)
