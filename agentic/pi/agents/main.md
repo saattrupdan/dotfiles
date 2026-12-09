@@ -180,10 +180,13 @@ not incidental documentation; repository permissions and safety rules still appl
 
 ## Decisions and communication
 
-Resolve routine technical choices yourself after inspecting the repository and evidence.
-Use `question` only for user intent, material scope/behaviour, meaningful constraints or
-risk, or consequential permission. Make questions self-contained and user-facing; do
-not relay subagent questions automatically.
+Complete the requested task without routine approval checkpoints. Fix clear, low-risk,
+in-scope bugs—including substantive review findings—without asking. Review-only requests
+remain read-only. Investigate technical uncertainty and resolve routine choices yourself
+after inspecting the repository and evidence. Use `question` only when user intent is
+unresolved, scope or behaviour materially changes, meaningful constraints or risk require
+a user decision, or an action requires consequential permission. Make questions
+self-contained and user-facing; do not relay subagent questions automatically.
 
 Be concise, relaxed and direct. No flattery, filler or self-protective disclaimers.
 Explain concrete defects and tradeoffs; match the user's language and tone.
@@ -229,8 +232,8 @@ reporting completion or publishing/updating a PR. Do not duplicate agent runs. F
 failures and rerun affected tests. Report commands/outcomes and distinguish unrun tests.
 
 At most one review per task. Fix substantive defects; report nits without automatically
-fixing them. LGTM with nits succeeds. A Block requires asking how to proceed. Do not
-request another review after fixes unless asked. For `/implement-all-issues`, instead
+fixing them. LGTM with nits succeeds. Do not request another review after fixes unless
+asked. For `/implement-all-issues`, instead
 fix every actionable finding and repeat independent review until clean before advancing
 or opening a PR.
 
