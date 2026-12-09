@@ -88,6 +88,30 @@ const answer = ref("");
 const multi = ref<string[]>([]);
 const provider = ref("");
 const model = ref("");
+const availableModels = computed(() => {
+  const models = [...(session.value?.availableModels ?? [])];
+  const [currentProvider, ...parts] = (session.value?.model ?? "").split("/");
+  const currentModel = parts.join("/");
+  if (
+    currentProvider &&
+    currentModel &&
+    !models.some(
+      (item) => item.provider === currentProvider && item.id === currentModel,
+    )
+  )
+    models.push({ provider: currentProvider, id: currentModel, name: currentModel });
+  return models;
+});
+const providers = computed(() =>
+  [...new Set(availableModels.value.map((item) => item.provider))].sort(),
+);
+const providerModels = computed(() =>
+  availableModels.value.filter((item) => item.provider === provider.value),
+);
+watch(providerModels, (models) => {
+  if (!models.some((item) => item.id === model.value))
+    model.value = models[0]?.id ?? "";
+});
 const slash = ref("");
 const args = ref("");
 const name = ref("");
@@ -505,8 +529,21 @@ async function action(command: Command) {
   }
   error.value = "";
   acting.value = true;
+  const target = id.value;
   try {
-    return await store.command(id.value, command);
+    const commandId = await store.command(target, command);
+    if (
+      command.action === "stop_session" &&
+      !disposed &&
+      target === id.value &&
+      ["received", "forwarded", "accepted_by_owner", "persisted"].includes(
+        store.statuses[commandId] ?? "",
+      )
+    ) {
+      store.folder = undefined;
+      await router.replace("/");
+    }
+    return commandId;
   } catch (e) {
     error.value = (e as Error).message;
   } finally {
@@ -681,9 +718,50 @@ async function upload(event: Event) {
         >
           <label>Name<input v-model="name" /></label
           ><button @click="action({ action: 'rename', name })">Rename</button
-          ><label>Provider<input v-model="provider" /></label
-          ><label>Model<input v-model="model" /></label
-          ><button @click="action({ action: 'model', provider, model })">
+          ><label
+            >Provider<select v-model="provider">
+              <option
+                v-if="!providers.length"
+                value=""
+              >
+                No providers available
+              </option>
+              <option
+                v-for="item in providers"
+                :key="item"
+                :value="item"
+              >
+                {{ item }}
+              </option>
+            </select></label
+          ><label
+            >Model<select v-model="model">
+              <option
+                v-if="!providerModels.length"
+                value=""
+              >
+                No models available
+              </option>
+              <option
+                v-for="item in providerModels"
+                :key="item.id"
+                :value="item.id"
+              >
+                {{ item.name }}
+              </option>
+            </select></label
+          >
+          <p
+            v-if="!session?.availableModels"
+            class="small muted"
+            role="status"
+          >
+            Reload Pi on your Mac to load all available models.
+          </p>
+          <button
+            :disabled="!provider || !model"
+            @click="action({ action: 'model', provider, model })"
+          >
             Set model</button
           ><label
             >Thinking<select

@@ -59,6 +59,7 @@ for (const nativeId of [randomUUID(), "nvim-native-session-fixture"])
         name: "Fixture",
         managed: false,
         model: "fixture/model",
+        availableModels: [{ provider: "fixture", id: "model", name: "Fixture model" }],
         thinking: "off",
         capabilities: [],
         idle: true,
@@ -67,6 +68,10 @@ for (const nativeId of [randomUUID(), "nvim-native-session-fixture"])
       send({ type: "register", data: registration });
       assert.equal((await wait("registered")).epoch, 1);
       sessionId = store.sessions()[0]!.sessionId;
+      assert.deepEqual(
+        store.session(sessionId)!.availableModels,
+        registration.availableModels,
+      );
       assert.match(sessionId, /^[0-9a-f-]{36}$/);
       assert.equal(sessionId, sessionReference(file, nativeId));
       assert.equal(

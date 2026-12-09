@@ -185,6 +185,7 @@ export default function (pi: ExtensionAPI) {
 				managed: Boolean(process.env.PI_REMOTE_MANAGED),
 				tmux: process.env.PI_REMOTE_MANAGED,
 				model: ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : "",
+				availableModels: ctx.modelRegistry.getAvailable().map(({ provider, id, name }) => ({ provider, id, name })),
 				thinking: pi.getThinkingLevel(),
 				capabilities: capabilities(),
 				idle: isIdle(),

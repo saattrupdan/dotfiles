@@ -283,6 +283,7 @@ function harness(
 	const ctx = {
 		hasUI: true,
 		mode: options.mode ?? "tui",
+		modelRegistry: { getAvailable: () => [{ provider: "fixture", id: "chat", name: "Fixture chat" }] },
 		cwd: options.cwd ?? process.cwd(),
 		sessionManager: { getSessionId: () => options.sessionId ?? "loop-fixture", getSessionFile: () => "/tmp/pi-loop-handoff-session.jsonl", buildSessionProjection: () => ({ messages: [] }) },
 		ui: { setStatus: (_key: string, value?: string) => { statuses.push(value); } },
@@ -1678,6 +1679,7 @@ test("native bridge marks iterations and replays only the terminal loop verdict 
 		h = harness(async () => new Promise<Verdict>((resolve) => { verdict = resolve; }), { sessionId: "bridge-loop-fixture", plugins: [remoteControl], contextTokens: 2_000 });
 		await h.emit("session_start", { reason: "startup" });
 		await wait(() => rows.some((row) => row.kind === "snapshot"));
+		assert.deepEqual(rows.find((row) => row.type === "register")?.data?.availableModels, [{ provider: "fixture", id: "chat", name: "Fixture chat" }]);
 		await h.command("work --until complete");
 		await h.finish();
 		await wait(() => rows.some((row) => row.kind === "agent_settled"));

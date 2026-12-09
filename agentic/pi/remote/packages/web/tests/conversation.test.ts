@@ -40,6 +40,7 @@ const router = createRouter({ history: createMemoryHistory(), routes: [
   { path: '/settings', component: Settings },
   { path: '/new', component: NewSession },
 ] });
+window.__goBack = () => router.back();
 window.__paths = [];
 router.afterEach(to => window.__paths.push(to.fullPath));
 await router.push('/session/${id}');
@@ -149,6 +150,12 @@ test(
         sessionId: id,
         nativeSessionId: native ? "nvim-phone-resume-fixture" : undefined,
         name: "Phone layout fixture",
+        model: "anthropic/claude-sonnet",
+        availableModels: [
+          { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet" },
+          { provider: "anthropic", id: "claude-opus", name: "Claude Opus" },
+          { provider: "openai", id: "gpt-5", name: "GPT-5" },
+        ],
         cwd: "/Users/fixture",
         capabilities: [
           { name: "review", supported: true },
@@ -2154,6 +2161,59 @@ test(
         },
       );
       await t.test(
+        "model dropdowns only offer models from the chosen provider",
+        async () => {
+          await page.reload();
+          await page.locator('summary[aria-label="Conversation settings"]').click();
+          const provider = page.getByRole("combobox", {
+            name: "Provider",
+            exact: true,
+          });
+          const model = page.getByRole("combobox", { name: "Model", exact: true });
+          await expect(provider).toHaveValue("anthropic");
+          await expect(model).toHaveValue("claude-sonnet");
+          await model.selectOption("claude-opus");
+          await page.getByRole("button", { name: "Set model", exact: true }).click();
+          await expect
+            .poll(() => submissions.at(-1))
+            .toEqual({
+              action: "model",
+              provider: "anthropic",
+              model: "claude-opus",
+            });
+          await provider.selectOption("openai");
+          await expect(model.locator("option")).toHaveText(["GPT-5"]);
+          await expect(model).toHaveValue("gpt-5");
+          await page.getByRole("button", { name: "Set model", exact: true }).click();
+          await expect
+            .poll(() => submissions.at(-1))
+            .toEqual({
+              action: "model",
+              provider: "openai",
+              model: "gpt-5",
+            });
+        },
+      );
+      await t.test(
+        "stopping a session returns Home without waiting for a stopped event",
+        async () => {
+          actionStatus = "rejected";
+          await page.getByRole("button", { name: "Stop session", exact: true }).click();
+          await expect.poll(() => submissions.at(-1)?.action).toBe("stop_session");
+          await expect(page.getByRole("textbox", { name: "Message Pi" })).toBeVisible();
+          actionStatus = "forwarded";
+          await page.getByRole("button", { name: "Stop session", exact: true }).click();
+          await expect(
+            page.getByRole("heading", { name: "Active sessions" }),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("heading", { name: "Folders", exact: true }),
+          ).toBeVisible();
+          actionStatus = "persisted";
+          await page.reload();
+        },
+      );
+      await t.test(
         "minimal navigation keeps the cog accessible and mobile screens usable",
         async () => {
           await page.setViewportSize({ width: 402, height: 874 });
@@ -2251,6 +2311,20 @@ test(
             page.getByRole("heading", { name: session().name }),
           ).toBeVisible();
           assert.equal(starts, 1);
+          await page.evaluate(() =>
+            (window as unknown as { __goBack: () => void }).__goBack(),
+          );
+          await expect(
+            page.getByRole("heading", { name: "Active sessions" }),
+          ).toBeVisible();
+          await expect(
+            page.getByRole("heading", { name: "Folders", exact: true }),
+          ).toBeVisible();
+          await page
+            .getByRole("link", { name: /Phone layout fixture/ })
+            .first()
+            .click();
+          await expect(page.getByRole("textbox", { name: "Message Pi" })).toBeEnabled();
           stopped = true;
           await page.waitForLoadState("networkidle");
           await page.reload();
@@ -2552,31 +2626,75 @@ test(
           );
         },
       );
-      await t.test("background jobs share compact expandable laptop rows in history and live updates", async () => {
-        const completion = (label: string, exit_code: number) => ({
-          role: "custom", customType: "background:complete", display: true,
-          timestamp: Date.now() + exit_code,
-          content: "Background job pi-job-browser (" + label + ") finished. Exit code: " + exit_code + "\nBACKGROUND_OUTPUT_<b>literal</b>",
-          details: { label, exit_code, job_id: "pi-job-browser" },
-        });
-        extraHistory = [completion("Saved checks", 0)];
-        await page.evaluate(() => localStorage.clear());
-        await page.goto(`http://127.0.0.1:${address.port}/`);
-        const saved = page.getByRole("button", { name: "Expand tool output: Background: Saved checks (success)", exact: true });
-        await expect(saved).toBeVisible();
-        await expect(page.getByText("BACKGROUND_OUTPUT_<b>literal</b>", { exact: false })).toHaveCount(0);
-        await saved.click();
-        await expect(page.locator(".tool-output pre").filter({ hasText: "BACKGROUND_OUTPUT_<b>literal</b>" })).toBeVisible();
-        await page.getByRole("button", { name: "Collapse tool output: Background: Saved checks (success)", exact: true }).click();
-        const [live] = await toolDisplay.messages([completion("Live checks", 7)], "/Users/fixture", id);
-        socket!.send(JSON.stringify({ version: 1, sessionId: id, type: "message_end", data: live }));
-        const failed = page.getByRole("button", { name: "Expand tool output: Background: Live checks (error)", exact: true });
-        await expect(failed).toBeVisible();
-        await expect(page.getByText("BACKGROUND_OUTPUT_<b>literal</b>", { exact: false })).toHaveCount(0);
-        await failed.click();
-        await expect(page.locator(".tool-output pre").filter({ hasText: "BACKGROUND_OUTPUT_<b>literal</b>" })).toBeVisible();
-        await expect(page.locator(".tool-output b")).toHaveCount(0);
-      });
+      await t.test(
+        "background jobs share compact expandable laptop rows in history and live updates",
+        async () => {
+          const completion = (label: string, exit_code: number) => ({
+            role: "custom",
+            customType: "background:complete",
+            display: true,
+            timestamp: Date.now() + exit_code,
+            content:
+              "Background job pi-job-browser (" +
+              label +
+              ") finished. Exit code: " +
+              exit_code +
+              "\nBACKGROUND_OUTPUT_<b>literal</b>",
+            details: { label, exit_code, job_id: "pi-job-browser" },
+          });
+          extraHistory = [completion("Saved checks", 0)];
+          await page.evaluate(() => localStorage.clear());
+          await page.goto(`http://127.0.0.1:${address.port}/`);
+          const saved = page.getByRole("button", {
+            name: "Expand tool output: Background: Saved checks (success)",
+            exact: true,
+          });
+          await expect(saved).toBeVisible();
+          await expect(
+            page.getByText("BACKGROUND_OUTPUT_<b>literal</b>", { exact: false }),
+          ).toHaveCount(0);
+          await saved.click();
+          await expect(
+            page
+              .locator(".tool-output pre")
+              .filter({ hasText: "BACKGROUND_OUTPUT_<b>literal</b>" }),
+          ).toBeVisible();
+          await page
+            .getByRole("button", {
+              name: "Collapse tool output: Background: Saved checks (success)",
+              exact: true,
+            })
+            .click();
+          const [live] = await toolDisplay.messages(
+            [completion("Live checks", 7)],
+            "/Users/fixture",
+            id,
+          );
+          socket!.send(
+            JSON.stringify({
+              version: 1,
+              sessionId: id,
+              type: "message_end",
+              data: live,
+            }),
+          );
+          const failed = page.getByRole("button", {
+            name: "Expand tool output: Background: Live checks (error)",
+            exact: true,
+          });
+          await expect(failed).toBeVisible();
+          await expect(
+            page.getByText("BACKGROUND_OUTPUT_<b>literal</b>", { exact: false }),
+          ).toHaveCount(0);
+          await failed.click();
+          await expect(
+            page
+              .locator(".tool-output pre")
+              .filter({ hasText: "BACKGROUND_OUTPUT_<b>literal</b>" }),
+          ).toBeVisible();
+          await expect(page.locator(".tool-output b")).toHaveCount(0);
+        },
+      );
     } finally {
       await browser?.close();
       await server.close();

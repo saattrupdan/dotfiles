@@ -71,7 +71,8 @@ async function create() {
       );
     await sessions.detail(result.sessionId);
     if (!auth.unlocked || expected !== generation) return;
-    await router.push(`/session/${result.sessionId}`);
+    sessions.folder = undefined;
+    await router.replace(`/session/${result.sessionId}`);
   } catch (e) {
     error.value = (e as Error).message;
     uncertain.value =

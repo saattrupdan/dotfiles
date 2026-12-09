@@ -77,6 +77,15 @@ export const Registration = z.object({
   managed: z.boolean(),
   tmux: z.string().optional(),
   model: z.string(),
+  availableModels: z
+    .array(
+      z.object({
+        provider: z.string(),
+        id: z.string(),
+        name: z.string(),
+      }),
+    )
+    .optional(),
   thinking: z.string(),
   capabilities: z.array(
     z.object({
