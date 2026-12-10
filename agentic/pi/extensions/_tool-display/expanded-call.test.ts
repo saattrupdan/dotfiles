@@ -3,7 +3,6 @@ import test from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { type ExtensionAPI, type SessionShutdownEvent, initTheme } from "@earendil-works/pi-coding-agent";
 
-import registerCodeTree from "../code-tree/index.ts";
 import registerGenerateImage from "../generate-image/index.ts";
 import registerGenerateVideo from "../generate-video/index.ts";
 import registerMemory from "../memory-handoff/index.ts";
@@ -64,7 +63,6 @@ test("registered custom tools expose submitted arguments and full results when e
 	delete process.env.PI_SUBAGENT_CHILD;
 	try {
 		for (const register of [
-			registerCodeTree,
 			registerGenerateImage,
 			registerGenerateVideo,
 			registerMemory,
@@ -79,14 +77,13 @@ test("registered custom tools expose submitted arguments and full results when e
 			await register(pi as never);
 		}
 		const fixtures: Record<string, Record<string, unknown>> = {
-			code_tree: { path: "src", depth: 3, include_files: false },
 			generate_image: { prompt: longText, size: "1024x768", num: 2 },
 			generate_video: { prompt: longText, seconds: 5, aspect_ratio: "16:9", steps: 2, seed: 0 },
 			store_memory: { text: longText },
 			recall_memory: { text: longText },
 			question: { question: longText, options: ["Keep", "Replace"], multiSelect: true },
 			write: { path: "file.py", content: longText },
-			read: { path: "src/main.ts", offset: 0, limit: 8192 },
+			read: { path: "src", depth: 3, hide_gitignored_files: false },
 			search: { query: longText, kind: "ref", regex: false, maxResults: 42 },
 			skill: { name: "codebase-design" },
 			subagent: {

@@ -42,6 +42,9 @@ computation for exact execution without private package imports. Only file-leadi
 BOM handling and line-ending normalization are allowed; candidate context never
 authorizes matching.
 
+The repository-only code-tree navigation decision below was replaced by
+[0005](0005-unify-directory-navigation-under-read.md); other decisions remain active.
+
 Keep code trees repository-only and redirect other directories to bounded reads.
 Cleanup `check_only` is a local read-only report, not a deletion plan or authority.
 Reuse artifact classification without widening disposable-path or ownership rules;

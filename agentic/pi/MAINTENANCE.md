@@ -26,7 +26,6 @@ agentic/pi/
 ├── extensions/        # Tool plugins (TypeScript)
 │   ├── read/          # Index-backed reader (files, docs, URLs; outline + symbol modes)
 │   ├── search/        # Repo-wide search + outline index
-│   ├── code-tree/     # Structural project tree navigation
 │   ├── subagent/      # One agent/task delegation per call
 │   ├── memory/        # Librarian-only OKF concept tools and local search
 │   ├── memory-handoff/ # Main-only store/recall subprocess bridge
@@ -62,8 +61,8 @@ The `librarian` profile has only five concept tools and the tool-free
   No. Tools: `read`, `skill`, `question`.
 - `builder`: Implements one scoped code change. Commits before exiting. Worktree:
   **Yes**. Tools: `search`, `read`, `write`, `edit`, `skill`, `bash`, `question`.
-- `explorer`: Read-only code and web navigation. Worktree: No. Tools: `code_tree`,
-  `search`, `read`, `skill`, `web_browse`, `web_search`, `question`.
+- `explorer`: Read-only code and web navigation. Worktree: No. Tools: `search`,
+  `read`, `skill`, `web_browse`, `web_search`, `question`.
 - `reviewer`: Audits recent commits and produces a verdict. Worktree: No. Tools: `read`,
   `search`, `skill`, `bash`, `question`.
 
@@ -105,14 +104,15 @@ direct. See `docs/adr/0004-defer-codemode-tool-documentation.md` at the reposito
   strings; ranged raw reads expose `{type: "raw_batch", text, nextOffset, eof}`
   through codemode. Follow byte offsets until `eof`, concatenate `text`, then parse
   JSON once. Existing byte caps remain in place. HTTP recovery advice is specific
-  to the failing host and status.
+  to the failing host and status. Directory reads return bounded trees (default
+  depth 2, maximum 6), hiding Git-ignored files by default;
+  `hide_gitignored_files=false` includes them. Repository trees include recursive
+  file counts; outside Git, depth/entry limits apply and child symlinks are not
+  followed. Explicit file reads are unaffected by ignore rules.
 - **`edit`** — Exact-only matching after BOM and line-ending handling. Whitespace,
   smart quotes and dashes are not interchangeable. All edits target the original
   file, must be unique and disjoint, and validate before any write. Unmatched,
   duplicate and overlapping edits provide bounded line context without mutation.
-- **`code_tree`** — Git-scoped navigation with ignored files excluded. Outside-repo,
-  symlink-escape and non-repository requests redirect to bounded `read(directory)`
-  listings rather than walking arbitrary directories.
 - **`skill`** — Search metadata with `query`, or load complete instructions with `name`.
   Use this for skill content; `read` may return an outline. Load relevant skills
   before batching. Autoloaded reads still finish normally. Blocked mutation/command

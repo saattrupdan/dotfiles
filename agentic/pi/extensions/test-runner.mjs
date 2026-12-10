@@ -16,7 +16,7 @@ await jiti.import(path.join(root, "pdf-sign", "focus.test.ts"), { default: false
 await jiti.import(path.join(root, "conversation-name", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "codemode-collapse", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "edit", "index.test.ts"), { default: false });
-await jiti.import(path.join(root, "code-tree", "index.test.ts"), { default: false });
+await jiti.import(path.join(root, "read", "directory.test.ts"), { default: false });
 await jiti.import(path.join(root, "_tool-display", "expanded-call.test.ts"), { default: false });
 await jiti.import(path.join(root, "_remote_bridge", "progress.test.ts"), { default: false });
 await jiti.import(path.join(root, "generate-audio", "index.test.ts"), { default: false });

@@ -9,7 +9,6 @@ tools:
   - clean_up_isolated_branch
   - discard_isolated_branch
   - codemode
-  - code_tree
   - collect_daily_digest
   - publish_daily_digest
   - edit
@@ -81,7 +80,6 @@ extensions:
   - bash-output
   - run-python-code
   - caffeinate
-  - code-tree
   - codemode-collapse
   - context-limit
   - conversation-name

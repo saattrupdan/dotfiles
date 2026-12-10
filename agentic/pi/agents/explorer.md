@@ -6,7 +6,6 @@ model:
   - openai-codex/gpt-6-luna
 thinkingLevel: low
 tools:
-  - code_tree
   - search
   - read
   - skill

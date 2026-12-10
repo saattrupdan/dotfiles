@@ -149,7 +149,7 @@ No finding is assigned to the owner for manual triage.
 Each subdirectory under `extensions/` is a self-contained pi extension. They
 fall into three categories:
 
-- **Tools the agent calls** — `read`, `skill`, `search`, `code-tree`,
+- **Tools the agent calls** — `read`, `skill`, `search`,
   `web-browse`, `web-search`, `subagent`. `web_search` uses the private local
   SearXNG service described below.
 - **Behavioural guardrails** (no tools registered) — `caffeinate`.
@@ -209,14 +209,15 @@ to the top. The index refreshes incrementally on every call.
 `gc.ts` handles index garbage collection; `index-store.ts` is the storage
 layer reused by `read`.
 
-### `code-tree`
+### Directory trees (`read`)
 
-Directory tree of the repo (or a subdirectory). Token-efficient defaults:
-directories only, depth-limited (default 2, max 6), with recursive file
-counts per directory. The agent probes deeper by passing `path` and/or
-`depth` explicitly. Uses `git ls-files` as the source of truth so
-`.gitignore` is honoured automatically; falls back to a filesystem walk
-outside a git repo.
+Use `read({path: "."})` for a directory tree with files and directories,
+limited to two levels by default (`depth`: 1–6). Repository trees include
+recursive file counts and honour Git ignore rules; set
+`hide_gitignored_files: false` to include ignored files. Tracked files remain
+visible, and Git metadata is excluded. Explicit file reads are unaffected.
+Outside Git, traversal is depth- and entry-bounded without following child
+symlinks. Output is capped at 200 entries; narrow `path` to drill down.
 
 ### Web search (`web_search`, SearXNG)
 

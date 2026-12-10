@@ -8,7 +8,6 @@ tools:
   - write
   - edit
   - search
-  - code_tree
   - codemode
   - isolated_new_branch
   - clean_up_isolated_branch
@@ -34,7 +33,6 @@ extensions:
   - sandbox-guest
   - bash-output
   - run-python-code
-  - code-tree
   - codemode-collapse
   - context-limit
   - conversation-name

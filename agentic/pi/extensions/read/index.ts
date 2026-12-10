@@ -1,3 +1,4 @@
+import { listDirectory } from "./directory.ts";
 import { resolveReadSymbol, missingPathMessage } from "./navigation.ts";
 import { readRemote } from "./remote.ts";
 import { readToolRenderers } from "../_tool-display/catalog.ts";
@@ -424,7 +425,6 @@ async function convertToMarkdown(source: string, cacheKey: string, signal?: Abor
 }
 
 const SMALL_FILE_LINES = 100;
-const DIR_ENTRY_LIMIT = 200;
 const MAX_SOURCE_BYTES = 1024 * 1024;
 const MAX_RESULT_BYTES = 64 * 1024;
 const DEFAULT_BATCH_BYTES = 16 * 1024;
@@ -497,45 +497,15 @@ const OUTLINE_FOOTER =
 	`To see content, read again with symbol="<name>" for a function/class/section body (names above), ` +
 	`symbol="__preamble__" for imports/constants, or use \`search\` to locate something specific.`;
 
-function listDirectory(absolutePath: string): AgentToolResult<unknown> {
-	let entries: fs.Dirent[];
-	try {
-		entries = fs.readdirSync(absolutePath, { withFileTypes: true });
-	} catch (err) {
-		return {
-			content: [{ type: "text", text: `Could not read directory ${absolutePath}: ${(err as Error).message}` }],
-			details: undefined,
-			isError: true,
-		};
-	}
-	const dirs: string[] = [];
-	const files: string[] = [];
-	for (const e of entries) {
-		if (e.isDirectory()) dirs.push(`${e.name}/`);
-		else files.push(e.name);
-	}
-	dirs.sort();
-	files.sort();
-	const all = [...dirs, ...files];
-	const total = all.length;
-	const shown = all.slice(0, DIR_ENTRY_LIMIT);
-	const header = `# directory ${absolutePath} (${total} entries${total > DIR_ENTRY_LIMIT ? `, showing ${DIR_ENTRY_LIMIT}` : ""})`;
-	const footer = total > DIR_ENTRY_LIMIT
-		? `\n# … ${total - DIR_ENTRY_LIMIT} more entries truncated — use \`search\` to find specific files.`
-		: "";
-	return {
-		content: [{ type: "text", text: `${header}\n${shown.join("\n")}${footer}` }],
-		details: undefined,
-	};
-}
-
 // ---------------------------------------------------------------------------
 // Schema
 // ---------------------------------------------------------------------------
 
 const Params = Type.Object({
 	raw: Type.Optional(Type.Boolean({ description: "Return text without headers/outlines, suitable for JSON.parse; documents return converted Markdown. Raw byte ranges return {type:'raw_batch',text,nextOffset,eof}; follow nextOffset until eof, concatenate text, then parse. Cannot be combined with symbol; byte ranges remain bounded." })),
-	path: Type.String({ description: "Path to the file to read (relative, absolute, or ~/ for the home directory)." }),
+	path: Type.String({ description: "Path to a file or directory (relative, absolute, or ~/ for home), or an http(s) URL. Use path=. for the current directory." }),
+	depth: Type.Optional(Type.Integer({ minimum: 1, maximum: 6, default: 2, description: "Directory tree levels to display (1–6, default 2). Ignored for files/URLs." })),
+	hide_gitignored_files: Type.Optional(Type.Boolean({ default: true, description: "Exclude Git-ignored files from directory trees (default true); false includes them. Tracked files remain visible; Git metadata is excluded. No effect outside Git or on explicit file reads." })),
 	symbol: Type.Optional(
 		Type.String({
 			description:
@@ -611,7 +581,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 		label: "read",
 		description:
 			"Read local files, documents, and web pages; view/open local images; or list directories. Supports image inspection for JPEG, PNG, GIF, WebP, and HEIC/HEIF. The `path` may be a local path or an http(s) URL.\n" +
-			"  • Path is a directory → truncated listing of entries (dirs first, then files).\n" +
+			"  • Path is a directory → bounded tree (default depth=2, max 6), dirs first with files at each level. Git repositories show recursive file counts and hide ignored files by default; set hide_gitignored_files=false to include them. Outside Git, traversal is bounded and does not follow child symlinks.\n" +
 			"  • Image (JPEG, PNG, GIF, WebP, HEIC/HEIF) → returned as image content; HEIC/HEIF is converted to an orientation-corrected JPEG.\n" +
 			"  • Document (PDF, DOCX, XLSX, PPTX, ODT, ODS, ODP) and HTML URL → converted to Markdown via docling, then rendered exactly like any Markdown file (outline for large ones; read a section with symbol=\"<heading>\"). Embedded image payloads are replaced with placeholders. Conversions are cached, so re-reading the same document/URL is cheap.\n" +
 			"  • raw=true → text without headers/outlines for parsing JSON or source; for documents, returns converted Markdown, not binary bytes. Not for images/directories.\n" +
@@ -724,7 +694,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 			const stat = fs.statSync(absolutePath);
 			if (stat.isDirectory()) {
 				if (raw) return { content: [{ type: "text", text: "raw requires a plain text file, not a directory." }], details: undefined, isError: true };
-				return listDirectory(absolutePath);
+				return listDirectory(absolutePath, params.depth, params.hide_gitignored_files);
 			}
 		} catch {
 			// fall through
