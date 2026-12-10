@@ -20,6 +20,7 @@ export default function (pi: ExtensionAPI) {
 	let running = false;
 	pi.registerTool({
 		name: "generate_video",
+		exposure: "codemode",
 		label: "generate video",
 		description: "Generate one video with native audio using MiniMaxAI/MiniMax-H3 with the installed model_download LoRA on Sparkie. Provide a complete prompt, an explicit duration estimated from its action and dialogue, and optionally a local starting-frame image; no prompt-enhancement model is called. Duration is required (4–15 seconds), with no default. Defaults: 16:9, 24 fps, 50 steps. Returns a local MP4 file URL in a unique directory under /tmp/media. Starts MiniMax-H3 on demand and keeps it warm until 30 minutes after the last request finishes, or until image generation needs its memory; active jobs prevent shutdown. Polls for up to one hour and cancels the remote job on abort or timeout. The router is shared and unauthenticated: do not submit private images, briefs or sensitive input.",
 		parameters: Params,

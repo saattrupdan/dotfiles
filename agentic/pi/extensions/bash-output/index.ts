@@ -10,7 +10,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerMessageRenderer("background:progress", backgroundMessageRenderer);
 	registerBackgroundStatus(pi);
 	const native = createBashToolDefinition(process.cwd());
-	pi.registerTool({ ...native, ...bashToolRenderers,
+	pi.registerTool({ ...native, ...bashToolRenderers, exposure: "codemode",
 		description: native.description + " Set background=true to run locally in an owned tmux job and return immediately. Completion (exit code and bounded output) arrives as a steering message. Jobs are killed when this Pi session closes/reloads or its process crashes. No job files or full-output log are retained. timeout remains seconds; omitted means no timeout. update_interval chooses the next progress report (default 300 seconds, maximum 3600); this is not an execution timeout or monitoring interval. Use background_status to adapt it while running. Print newline-terminated PI_PROGRESS: milestone descriptions for earlier meaningful updates (coalesced to at most one per 30 seconds), not on every monitoring poll. Cancel using tmux kill-session -t the returned tmux_session.",
 		parameters: Type.Object({ ...native.parameters.properties,
 			update_interval: UpdateIntervalSchema,

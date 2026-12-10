@@ -16,6 +16,7 @@ export default function (pi: ExtensionAPI) {
 	let running = false;
 	pi.registerTool({
 		name: "generate_audio",
+		exposure: "codemode",
 		label: "generate audio",
 		description: "Speak text aloud through this Mac's current audio output using the local Kokoro server at 127.0.0.1:8082 and the Lily (bf_lily) voice. This is text-to-speech, not music or sound-effect generation. Plays immediately and waits for playback to finish. No audio is retained or returned: a private temporary WAV is deleted after playback, failure or cancellation. Does not start or stop the server. Synthesis times out after 3 minutes, playback after 10 minutes.",
 		parameters: Params,

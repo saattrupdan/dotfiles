@@ -264,6 +264,7 @@ async function paceSearch(signal?: AbortSignal): Promise<void> {
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "web_search",
+		exposure: "codemode",
 		label: "web search",
 		description: "Search the web through the private local SearXNG service. Returns compact HTTP(S) results with snippets, metadata, and engine warnings. The service must be running first.",
 		parameters: Params,

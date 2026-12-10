@@ -36,6 +36,7 @@ export default function (pi: ExtensionAPI) {
 	const renderBase = createEditToolDefinition(process.cwd());
 	pi.registerTool({
 		...renderBase,
+		exposure: "codemode",
 		description: renderBase.description + " Matching is exact after BOM/line-ending handling; whitespace, quotes and dashes are not interchangeable. Failures provide bounded candidate line context without modifying the file.",
 		async execute(id, input, signal, onUpdate, ctx: ExtensionToolContext) {
 			const nativeEdits = input.edits.map(edit => ({ ...edit }));

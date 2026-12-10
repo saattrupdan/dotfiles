@@ -43,6 +43,9 @@ export default function (pi: ExtensionAPI): Promise<void> {
 					const description = describeInput(changes.descriptions?.codemode ?? native.description);
 					return {
 						...changes,
+						hiddenDeclarations: pi.getSettings().codemode?.mode === "only"
+							? [...(changes.hiddenDeclarations ?? []), ...loadout.declared.filter(tool => loadout.getExposure(tool.name) === "codemode").map(tool => tool.name)]
+							: changes.hiddenDeclarations,
 						descriptions: {
 							...changes.descriptions,
 							codemode: description,

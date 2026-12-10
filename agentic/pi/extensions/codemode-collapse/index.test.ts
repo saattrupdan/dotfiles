@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CustomMessageComponent, AssistantMessageComponent, UserMessageComponent, ExtensionRunner, SessionManager, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver } from "@earendil-works/pi-coding-agent";
+import { CustomMessageComponent, AssistantMessageComponent, UserMessageComponent, ExtensionRunner, SessionManager, createExtensionRuntime, initTheme, ToolExecutionComponent, type ExtensionAPI, type ToolLoadout, type ToolRendererResolver, DefaultResourceLoader, SettingsManager, ModelRuntime, createAgentSession } from "@earendil-works/pi-coding-agent";
 import { Container, Spacer, Text, getCapabilities, setCapabilities } from "@earendil-works/pi-tui";
 import { installCompactToolSpacing } from "./layout.ts";
 import { backgroundMessageRenderer } from "../_background/messages.ts";
@@ -12,6 +12,11 @@ import { toolRenderers } from "../_tool-display/catalog.ts";
 import { stripVTControlCharacters } from "node:util";
 
 import codemodeCollapse from "./index.ts";
+import registerRead from "../read/index.ts";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { createAssistantMessageEventStream, type Model, type AssistantMessage } from "@earendil-works/pi-ai";
 
 type Tool = Parameters<ExtensionAPI["registerTool"]>[0];
 const theme = {
@@ -260,6 +265,76 @@ test("codemode leaves tool declarations in Pi's section without duplicating them
 	assert.match(event.systemPromptOptions.sections.codemode, /@maximum 86400/);
 	assert.doesNotMatch(event.systemPromptOptions.sections.codemode, /private_only|privateArgument/);
 });
+
+test("only mode hides explicitly selected codemode tools while retaining direct-only transitions", () => {
+	const read = catalogueTool("read", Type.Object({ path: Type.String() }));
+	const transition = catalogueTool("transition", Type.Object({}));
+	const loadout: ToolLoadout = { ...catalogueLoadout([read]), declared: [read, transition],
+		getExposure: name => name === "read" ? "codemode" : "model-only" };
+	const { tool } = registration();
+	const changes = tool!.prepareLoadout!(loadout);
+	assert.ok(changes?.hiddenDeclarations?.includes("read"));
+	assert.ok(!changes?.hiddenDeclarations?.includes("transition"));
+});
+
+for (const withCodemode of [true, false]) {
+	test("native profile selection preserves read access and excludes unrelated codemode tools" + (withCodemode ? " with codemode" : " without codemode"), async () => {
+		const root = mkdtempSync(path.join(tmpdir(), "pi-exposure-"));
+		const settingsManager = SettingsManager.inMemory({ codemode: { mode: "only", inlineBudget: 0 }, cacheWarming: "off" });
+		const resourceLoader = new DefaultResourceLoader({
+			cwd: root, agentDir: root, settingsManager, noExtensions: true, noSkills: true,
+			noPromptTemplates: true, noThemes: true, noContextFiles: true,
+			extensionFactories: [registerRead, codemodeCollapse, pi => {
+				pi.registerTool({ ...catalogueTool("private_only", Type.Object({})), exposure: "codemode" });
+			}],
+		});
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			writeFileSync(path.join(root, "sample.txt"), "Read access is preserved");
+			await resourceLoader.reload();
+			assert.deepEqual(resourceLoader.getExtensions().errors, []);
+			const modelRuntime = await ModelRuntime.create({ authPath: path.join(root, "auth.json"), modelsPath: null, modelsStorePath: path.join(root, "models"), refreshOnCreate: false });
+			const model: Model<"openai-completions"> = { id: "exposure-test", name: "Exposure test", api: "openai-completions", provider: "openai",
+				baseUrl: "https://example.invalid", input: ["text"], reasoning: false, contextWindow: 128000, maxTokens: 1000,
+				cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+			await modelRuntime.setRuntimeApiKey("openai", "fixture-not-a-credential");
+			({ session } = await createAgentSession({ cwd: root, agentDir: root, resourceLoader, settingsManager, modelRuntime, model,
+				tools: withCodemode ? ["read", "codemode"] : ["read"], noTools: "builtin", sessionManager: SessionManager.inMemory(root) }));
+			await session.bindExtensions({ mode: "print" });
+			assert.equal(session.getAllTools().find(tool => tool.name === "read")?.exposure, "codemode");
+			assert.ok(!session.getAllTools().some(tool => tool.name === "private_only"));
+			let requests = 0;
+			session.agent.streamFunction = (_model, context) => {
+				const systemMessages = context.messages.filter(message => message.role === "system");
+				assert.deepEqual(systemMessages.flatMap(message => message.toolsAdded ?? []).map(tool => tool.name), withCodemode ? ["codemode"] : ["read"]);
+				if (withCodemode) {
+					const prompt = systemMessages.map(message => JSON.stringify(message.sections)).join("\n");
+					assert.match(prompt, /Tools scripts can call: read/);
+					assert.doesNotMatch(prompt, /raw_batch|private_only/);
+				}
+				const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+					content: ++requests === 1 ? [{ type: "toolCall", id: "exposure-test", name: withCodemode ? "codemode" : "read",
+						arguments: withCodemode ? { description: "Check deferred read", code: 'return { documentation: await api("read"), result: await tools.read({ path: "sample.txt", raw: true }) };' } : { path: "sample.txt", raw: true } }]
+						: [{ type: "text", text: "Complete" }], stopReason: requests === 1 ? "toolUse" : "stop",
+					usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+				const stream = createAssistantMessageEventStream();
+				stream.push({ type: "done", reason: message.stopReason, message });
+				stream.end();
+				return stream;
+			};
+			await session.prompt("Read the sample file.");
+			const result = session.messages.find(message => message.role === "toolResult" && message.toolCallId === "exposure-test");
+			assert.ok(result?.role === "toolResult", JSON.stringify(session.messages));
+			assert.equal(result.isError, false, JSON.stringify(result));
+			const output = JSON.stringify(result.content);
+			assert.match(output, /Read access is preserved/);
+			if (withCodemode) assert.match(output, /raw_batch/);
+		} finally {
+			session?.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
 
 test("api returns full tool documentation and structured return schemas on demand", async () => {
 	const bash = { ...catalogueTool("bash", Type.Object({ command: Type.String() })),

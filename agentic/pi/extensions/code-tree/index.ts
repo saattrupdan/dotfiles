@@ -141,6 +141,7 @@ function resolveSubtree(root: DirNode, relPath: string): DirNode | null {
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "code_tree",
+		exposure: "codemode",
 		label: "code tree",
 		description:
 			"Show a minimal directory tree of the repo (.gitignore-honoring). " +

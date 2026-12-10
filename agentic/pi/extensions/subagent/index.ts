@@ -803,6 +803,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerTool({
 		name: "subagent",
+		exposure: "codemode",
 		label: "Subagent",
 		description: buildSubagentDescription(),
 		parameters: SubagentParams,

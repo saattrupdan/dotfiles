@@ -26,6 +26,7 @@ export default function pdfSigning(pi: ExtensionAPI, overrides: Partial<SignerDe
 	pi.on("session_shutdown", () => lifecycle.abort());
 	pi.registerTool<typeof parameters, { status: string }>({
 		name: "sign_pdf",
+		exposure: "codemode",
 		label: "Sign PDF",
 		description: "Open a PDF in a local macOS signing editor. The user clicks the page to place signature locations, presses Sign, draws with the whole trackpad, adjusts by dragging, and presses Export to save a flattened copy through a save dialog. To add printed text (name, location, date, or other text), click Add text, click its location on the page, and type; double-click existing text to edit it. Text-only export is supported (default filename: original-signed.pdf). Returns only completion status and saved path, never document contents or signature images. Requires interactive Pi running locally on a Mac; first use builds the native helper with Xcode Command Line Tools.",
 		promptSnippet: "Open a local PDF editor for manual trackpad signatures or printed text; document, signature, and text stay on the Mac.",

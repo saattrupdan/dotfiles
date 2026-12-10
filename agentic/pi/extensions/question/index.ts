@@ -287,6 +287,7 @@ export async function dispatchAsk(
 export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "question",
+		exposure: "codemode",
 		label: "question",
 		description:
 			"Ask the user one material, user-level question and wait for their answer. Use this for " +

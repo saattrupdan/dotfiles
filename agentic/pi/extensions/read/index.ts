@@ -607,6 +607,7 @@ export default function (pi: ExtensionAPI, overrides: ReadExtensionOverrides = {
 	const imageResizer = overrides.resizeImage ?? resizeImage;
 	pi.registerTool({
 		name: "read",
+		exposure: "codemode",
 		label: "read",
 		description:
 			"Read local files, documents, and web pages; view/open local images; or list directories. Supports image inspection for JPEG, PNG, GIF, WebP, and HEIC/HEIF. The `path` may be a local path or an http(s) URL.\n" +

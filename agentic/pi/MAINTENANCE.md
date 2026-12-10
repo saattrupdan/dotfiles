@@ -85,6 +85,13 @@ successive calls and carry the relevant result into the next task. Keep planning
 parallel-friendly and give each worktree builder a disjoint scope. In this repository,
 the root's direct-on-`main` rule takes precedence; worktree builders are forbidden.
 
+Public script-callable tools use `exposure: "codemode"`. With Codemode-only mode
+and an inline budget of zero, their names are listed upfront; `api("tool")` returns
+full documentation. Keep explicit profile tool allow-lists: exposure is not an
+authorization boundary. The Codemode wrapper hides explicitly activated script-tool
+declarations without changing those lists. Model-only session transitions remain
+direct. See `docs/adr/0004-defer-codemode-tool-documentation.md` at the repository root.
+
 **Critical extensions:**
 
 - **`read`** — Custom reader backed by SQLite outline index. Three modes: verbatim (≤100

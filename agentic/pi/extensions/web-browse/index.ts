@@ -100,6 +100,7 @@ export default function (pi: ExtensionAPI) {
 
 	pi.registerTool({
 		name: "web_browse",
+		exposure: "codemode",
 		label: "web browse",
 		description:
 			"Drive native Firefox through a constrained, persistent automation session. Use `help` to list commands. " +

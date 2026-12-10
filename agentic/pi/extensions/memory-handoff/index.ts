@@ -20,6 +20,7 @@ export default function (pi: ExtensionAPI): void {
 	});
 	pi.registerTool({
 		name: "store_memory",
+		exposure: "codemode",
 		label: "store_memory",
 		description: "Durably queue this text for the isolated librarian to create or update a concept. " +
 			"Returns a job ID immediately, NOT confirmation that the memory was stored. " +
@@ -38,6 +39,7 @@ export default function (pi: ExtensionAPI): void {
 	});
 	pi.registerTool({
 		name: "recall_memory",
+		exposure: "codemode",
 		label: "recall_memory",
 		description: "Ask the isolated librarian to search and read concepts in ~/memory. " +
 			"Returns a cited answer. This read-only handoff cannot register write tools.",

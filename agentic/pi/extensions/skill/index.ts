@@ -16,6 +16,7 @@ const Params = Type.Object({
 function registerSkillTool(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "skill",
+		exposure: "codemode",
 		label: "skill",
 		description:
 			"Search skill metadata with query, or load full instructions and their directory with name. " +

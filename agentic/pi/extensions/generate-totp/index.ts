@@ -22,6 +22,7 @@ export default function generateTotp(pi: ExtensionAPI, overrides: { platform?: s
 	pi.on("session_shutdown", () => lifecycle.abort());
 	pi.registerTool({
 		name: "generate_totp",
+		exposure: "codemode",
 		label: "Generate TOTP",
 		description: "Generate the current TOTP code for a saved key name using macOS Keychain. Use list:true to list names. Use refresh_secret:true with optional local screenshot paths to import standard TOTP or Google Authenticator export QRs. A local file picker opens if paths are omitted. Optional name assigns a single imported account; otherwise key names are automatically derived from embedded service/account labels, with numeric suffixes for duplicates and one local review/save confirmation. Adding or replacing secrets always requires local confirmation. QR contents and long-lived secrets never enter tool output; generated one-time codes do enter the conversation. Requires macOS, uv, and an interactive local Pi session for refresh. Existing private_totp.py Keychain entries are reused.",
 		promptSnippet: "Generate a current TOTP by key name, list names, or privately refresh secrets from local QR screenshots.",
