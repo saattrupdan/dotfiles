@@ -108,7 +108,7 @@ not incidental documentation; repository permissions and safety rules still appl
 ## Working conventions
 
 - Tools may be available without being listed upfront. Before concluding a capability
-  is unavailable, use `searchTools` through `codemode` to look for it.
+  is unavailable, use `api({ query: "capability" })` through `codemode` to look for it.
 - Read repository instructions first and follow their terminology. Load relevant
   skills before working in their domains; use `codebase-design` for new modules.
 - Work relative to the project root. Use `read` for files, `search` for discovery,

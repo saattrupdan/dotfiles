@@ -242,72 +242,39 @@ function catalogueLoadout(callable: ToolLoadout["callable"], registered = callab
 		getPromptGuidelines: () => [] };
 }
 
-test("codemode exposes enum choices, nested edit fields and timeout units before calls", () => {
-	const { tool } = registration();
-	const search = catalogueTool("search", Type.Object({
-		query: Type.String(), kind: Type.Optional(Type.Union([Type.Literal("def"), Type.Literal("ref"), Type.Literal("any")])),
-	}));
-	const edit = catalogueTool("edit", Type.Object({ path: Type.String(), edits: Type.Array(
-		Type.Object({ oldText: Type.String(), newText: Type.String() })),
-	}));
-	const python = catalogueTool("python", Type.Object({
-		code: Type.String({ description: "Lengthy code guidance must stay out" }),
-		description: Type.String({ description: "Status label guidance must stay out" }),
-		timeout: Type.Optional(Type.Number({ description: "Timeout in seconds, default 120.", maximum: 86400 })),
-	}));
-	const description = tool!.prepareLoadout!(catalogueLoadout([search, edit, python]))?.descriptions?.codemode ?? "";
-	assert.match(description, /kind\?: "def" \| "ref" \| "any"/);
-	assert.match(description, /edits: Array<\{[^}]*newText: string;[^}]*oldText: string;/);
-	assert.match(description, /description: string;/);
-	assert.match(description, /Timeout in seconds/);
-	assert.match(description, /@maximum 86400/);
-	assert.doesNotMatch(description, /Lengthy code guidance|Status label guidance/);
-});
-
-test("codemode declares structured return objects instead of encouraging double parsing", () => {
-	const { tool } = registration();
-	const bash = { ...catalogueTool("bash", Type.Object({ command: Type.String() })),
-		outputSchema: Type.Object({ output: Type.String(), exit_code: Type.Number() }) };
-	const description = tool!.prepareLoadout!(catalogueLoadout([bash]))?.descriptions?.codemode ?? "";
-	assert.match(description, /bash\(args: .*\): Promise<\{.*exit_code: number;.*output: string;/);
-});
-
-test("codemode lists typed callable inputs without prose or private tools", () => {
-	const { tool } = registration();
+test("codemode leaves tool declarations in Pi's section without duplicating them in its description", () => {
 	const read = catalogueTool("read-source", Type.Object({
-		path: Type.String({ description: "Verbose argument description must stay out" }),
-		symbol: Type.Optional(Type.String()), limit: Type.Optional(Type.Number()),
+		path: Type.String(), timeout: Type.Optional(Type.Number({ description: "Timeout in seconds.", maximum: 86400 })),
 	}));
-	const edit = catalogueTool("edit", Type.Object({ path: Type.String(), edits: Type.Array(
-		Type.Object({ oldText: Type.String(), newText: Type.String() })),
-	}));
-	const ping = catalogueTool("ping", Type.Object({}));
-	const remote = catalogueTool("mcp__fixture__operation", Type.Object({ secretArgument: Type.String() }));
 	const hidden = catalogueTool("private_only", Type.Object({ privateArgument: Type.String() }));
-	const callable = [read, edit, ping, remote];
-	const result = tool!.prepareLoadout!(catalogueLoadout(callable, [...callable, hidden]));
+	const { tool, handlers } = registration([read]);
+	const result = tool!.prepareLoadout!(catalogueLoadout([read], [read, hidden]));
 	const description = result?.descriptions?.codemode ?? "";
-	assert.match(description, /read_source\(args: \{[^}]*path: string;[^}]*symbol\?: string;/);
-	assert.match(description, /edit\(args: \{[^\n]*edits: Array</);
-	assert.match(description, /ping\(args: \{/);
-	const { handlers } = registration(callable);
+	assert.match(description, /api\(/);
+	assert.doesNotMatch(description, /read_source|Timeout in seconds|private_only|privateArgument|describeTool|Nested tools:/);
+	assert.ok(result?.hiddenDeclarations?.includes("read-source"));
 	const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
 	handlers.get("before_agent_start")!(event);
-	assert.match(event.systemPromptOptions.sections.codemode, /fixture_server/);
+	assert.match(event.systemPromptOptions.sections.codemode, /read_source/);
+	assert.match(event.systemPromptOptions.sections.codemode, /Timeout in seconds/);
+	assert.match(event.systemPromptOptions.sections.codemode, /@maximum 86400/);
 	assert.doesNotMatch(event.systemPromptOptions.sections.codemode, /private_only|privateArgument/);
-	assert.doesNotMatch(description, /Verbose|private_only|privateArgument|mcp__fixture__operation|secretArgument/);
-	assert.ok(result?.hiddenDeclarations?.includes("read-source"));
-	assert.match(description, /describeTool/);
 });
 
-test("compact signatures track the current callable tools and their argument schemas", () => {
-	const { tool } = registration();
-	const first = catalogueTool("first", Type.Object({ oldArgument: Type.String() }));
-	const second = catalogueTool("second", Type.Object({ currentArgument: Type.Optional(Type.String()) }));
-	assert.match(tool!.prepareLoadout!(catalogueLoadout([first]))?.descriptions?.codemode ?? "", /first\(args: \{ oldArgument: string;/);
-	const description = tool!.prepareLoadout!(catalogueLoadout([second], [first, second]))?.descriptions?.codemode ?? "";
-	assert.match(description, /second\(args: \{ currentArgument\?: string;/);
-	assert.doesNotMatch(description, /first\(|oldArgument/);
+test("api returns full tool documentation and structured return schemas on demand", async () => {
+	const bash = { ...catalogueTool("bash", Type.Object({ command: Type.String() })),
+		description: "Run a shell command. Detailed shell usage guidance.",
+		outputSchema: Type.Object({ output: Type.String(), exit_code: Type.Number() }) };
+	const { tool } = registration([bash]);
+	const result = await tool!.execute("api-documentation", {
+		description: "Inspect tool documentation", code: 'return await api("bash");',
+	}, undefined, undefined, { ...questionContext("api-documentation", ""), tools: [bash] } as never);
+	assert.notEqual(result.isError, true, JSON.stringify(result));
+	const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
+	assert.match(output, /Detailed shell usage guidance/);
+	assert.match(output, /command: string/);
+	assert.match(output, /exit_code: number/);
+	assert.match(output, /output: string/);
 });
 
 // Shell zones may start on the question rather than its leading blank; keep style escapes.
