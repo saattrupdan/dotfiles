@@ -14,6 +14,7 @@ async function runScript(root: string, code: string) {
 	let codemode: Tool | undefined;
 	registerRead({ registerTool: (tool: Tool) => { read = tool; } } as unknown as ExtensionAPI);
 	await createCodemodeExtension()({
+		on: () => {},
 		registerTool: (tool: Tool) => { codemode = tool; },
 		getSettings: () => ({}),
 		getAllTools: () => [],

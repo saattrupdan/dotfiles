@@ -31,7 +31,7 @@ function compactSignatures(loadout: ToolLoadout): string {
 }
 
 function describeInput(description: string): string {
-	const input = description.replace(
+	const input = description.replace("the input is the raw body of an async function (not JSON, no code fence)", "Pass a JSON object with required `description` (brief single-line action label; aim for 1–5 words) and `code` (JavaScript source, no code fence). Code runs as an async function body").replace(
 		"The input is raw JavaScript (not JSON, no code fence), run as",
 		"Pass a JSON object with required `description` (brief single-line action label; aim for 1–5 words) and `code` (JavaScript source, no code fence). Code runs as",
 	);
@@ -65,7 +65,7 @@ export default function (pi: ExtensionAPI): Promise<void> {
 				constrainedSampling: false,
 				prepareLoadout(loadout) {
 					const changes = native.prepareLoadout!(loadout)!;
-					let description = describeInput(changes.descriptions!.codemode);
+					let description = describeInput(changes.descriptions?.codemode ?? native.description);
 					const signatures = compactSignatures(loadout);
 					if (signatures) {
 						description = description.includes("Nested tools:")

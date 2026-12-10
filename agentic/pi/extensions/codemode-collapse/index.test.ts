@@ -23,16 +23,19 @@ function lines(component: { render(width: number): string[] }): string[] {
 	return component.render(200).map((line) => line.trimEnd());
 }
 
-function registration() {
+function registration(tools: Tool[] = []) {
 	let tool: Tool | undefined;
 	let resolve: ToolRendererResolver | undefined;
+	const handlers = new Map<string, (event: unknown) => unknown>();
 	codemodeCollapse({
+		on: (name: string, handler: (event: unknown) => unknown) => { handlers.set(name, handler); },
 		registerTool: (value: Tool) => { tool = value; },
 		registerToolRenderer: (value: ToolRendererResolver) => { resolve = value; },
 		getSettings: () => ({ codemode: { mode: "only", inlineBudget: 0 } }),
-		getAllTools: () => [],
+		getAllTools: () => tools.map(tool => ({ ...tool, exposure: "direct", namespace: tool.name.startsWith("mcp__") ? { name: "fixture_server" } : undefined })),
+		getActiveTools: () => ["codemode", ...tools.map(tool => tool.name)],
 	} as unknown as ExtensionAPI);
-	return { tool, resolve: resolve! };
+	return { tool, resolve: resolve!, handlers };
 }
 
 function renderer() {
@@ -92,8 +95,8 @@ test("codemode keeps native discovery guidance and executes scripts with options
 	});
 	const description = changes?.descriptions?.codemode ?? "";
 	assert.match(description, /description.*1–5 words/);
-	assert.match(description, /searchTools/);
-	assert.doesNotMatch(description, /input is raw JavaScript/);
+	assert.match(description, /api\(/);
+	assert.doesNotMatch(description, /input is (?:raw JavaScript|the raw body)/);
 	const result = await tool.execute("described-script", {
 		description: "Checking script execution",
 		code: '// @options: {"max_output_tokens": 200, "timeout_ms": 5000}\ntext("answer");\nreturn 42;',
@@ -102,6 +105,12 @@ test("codemode keeps native discovery guidance and executes scripts with options
 	const output = result.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
 	assert.match(output, /answer/);
 	assert.match(output, /42/);
+	const discovery = await tool.execute("discover-script", {
+		description: "Checking tool discovery",
+		code: 'return await api("question");',
+	}, undefined, undefined, questionContext("discover-script", "Keep") as never);
+	assert.notEqual(discovery.isError, true, JSON.stringify(discovery));
+	assert.match(JSON.stringify(discovery.content), /question/);
 });
 
 test("codemode shows its description while hiding code and output until expanded", () => {
@@ -281,7 +290,11 @@ test("codemode lists typed callable inputs without prose or private tools", () =
 	assert.match(description, /read_source\(args: \{[^}]*path: string;[^}]*symbol\?: string;/);
 	assert.match(description, /edit\(args: \{[^\n]*edits: Array</);
 	assert.match(description, /ping\(args: \{/);
-	assert.match(description, /fixture_server/);
+	const { handlers } = registration(callable);
+	const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
+	handlers.get("before_agent_start")!(event);
+	assert.match(event.systemPromptOptions.sections.codemode, /fixture_server/);
+	assert.doesNotMatch(event.systemPromptOptions.sections.codemode, /private_only|privateArgument/);
 	assert.doesNotMatch(description, /Verbose|private_only|privateArgument|mcp__fixture__operation|secretArgument/);
 	assert.ok(result?.hiddenDeclarations?.includes("read-source"));
 	assert.match(description, /describeTool/);
