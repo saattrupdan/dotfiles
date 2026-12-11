@@ -14,9 +14,6 @@
  *     a release-driven one where key releases arrive (iTerm2), and an OS
  *     auto-repeat fallback where they don't (Neovim's :terminal reports the
  *     Kitty protocol active but forwards only bare press bytes).
- *   • Stopping is robust: the held key's auto-repeats act as a keep-alive, and
- *     when they cease (you let go) a watchdog stops recording — this is also how
- *     dictation ends in terminals that never send a release event.
  *   • Auto-send: transcription is automatically sent after PI_PTT_AUTO_SEND_DELAY_MS
  *     (default 500ms). Cancel by clearing the editor during the delay.
  *   • PI_PTT_BACKEND=whisper (default): pseudo-streams through voice-stream.mjs
@@ -97,9 +94,6 @@ export const KEY_IS_TYPING = CONFIG.key === "space" || CONFIG.key.length === 1;
 /** Debounce for legacy toggle mode: auto-repeat is fast (~30-60ms); a deliberate
  *  second tap is far slower, so anything within this window is treated as repeat. */
 const TOGGLE_DEBOUNCE_MS = 350;
-/** How long after the last held-key event (repeat) with no further activity we
- *  treat the key as released and stop — the safety net for dropped/batched
- *  release events. Must exceed the OS key-repeat interval. */
 const HOLD_WATCHDOG_MS = 700;
 /** Delay before auto-sending the transcription (ms). Configurable via PI_PTT_AUTO_SEND_DELAY_MS. */
 const AUTO_SEND_DELAY_MS = Number(process.env.PI_PTT_AUTO_SEND_DELAY_MS) || 500;
@@ -187,8 +181,6 @@ let lastContinuationGap = 0;
 let continuationRepeatCount = 0;
 let bufferedSpaceRepeats = 0;
 let spaceRepeatFlushTimer: ReturnType<typeof setTimeout> | null = null;
-// Repeat-gap watchdog: while recording from a hold, the held key keeps firing;
-// when it stops, this fires and stops recording (covers dropped release events).
 let holdWatchdog: ReturnType<typeof setTimeout> | null = null;
 let livePi: ExtensionAPI | null = null;
 
@@ -592,7 +584,7 @@ function armHoldWatchdog(ctx: VoiceContext): void {
 	clearHoldWatchdog();
 	holdWatchdog = setTimeout(() => {
 		holdWatchdog = null;
-		if (state === "recording") {
+		if (state === "recording" && !releasesAvailable()) {
 			void stopAndTranscribe(ctx);
 		}
 	}, HOLD_WATCHDOG_MS);
