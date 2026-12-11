@@ -24,6 +24,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import { wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { incognitoRequested } from "../_incognito_state/state.js";
+import { displayedContextUsage } from "../_context-usage/usage.ts";
 import { installPromptAnchor } from "./prompt-anchor.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname } from "path";
@@ -192,7 +193,7 @@ export default function (pi: ExtensionAPI) {
 				},
 				invalidate() {},
 				render(width: number): string[] {
-					const line = buildStatusline(ctx, theme, footerData, branch);
+					const line = buildStatusline(ctx, pi, theme, footerData, branch);
 					return [...wrapStatusline(line, width), ""];
 				},
 			};
@@ -291,14 +292,15 @@ export function wrapStatusline(line: string, width: number): string[] {
 
 function buildStatusline(
 	ctx: ExtensionContext,
+	pi: ExtensionAPI,
 	theme: ExtensionContext["ui"]["theme"],
 	footerData: ReadonlyFooterDataProvider,
 	branch?: string,
 ): string {
 	const model = ctx.model;
 	const modelName = model?.name || model?.id || "no model";
-	const contextWindow = model?.contextWindow ?? ctx.getContextUsage()?.contextWindow;
-	const context = ctx.getContextUsage();
+	const context = displayedContextUsage(ctx, pi);
+	const contextWindow = context?.contextWindow ?? model?.contextWindow;
 	const contextPercent = context?.percent ?? undefined;
 	const contextText = `${formatTokens(context?.tokens)} / ${formatTokens(contextWindow)}`;
 	const contextPercentText = contextPercent !== undefined ? ` ${theme.fg("dim", `(${Math.round(contextPercent)}%)`)}` : "";

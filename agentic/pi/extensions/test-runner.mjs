@@ -73,6 +73,7 @@ await jiti.import(path.join(root, "subagent", "transcript.test.ts"), { default: 
 await jiti.import(path.join(root, "subagent", "display.test.ts"), { default: false });
 await jiti.import(path.join(root, "thinking-default", "index.test.ts"), { default: false });
 await import(path.join(root, "thinking-status", "index.test.mjs"));
+await jiti.import(path.join(root, "_context-usage", "usage.test.ts"), { default: false });
 await jiti.import(path.join(root, "statusline", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "statusline", "prompt-anchor.test.ts"), { default: false });
 await jiti.import(path.join(root, "splash", "index.test.ts"), { default: false });

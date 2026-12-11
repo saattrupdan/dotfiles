@@ -21,6 +21,7 @@
 import { CustomEditor, type ExtensionAPI, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import type { TUI, Component } from "@earendil-works/pi-tui";
 import { visibleWidth, truncateToWidth } from "@earendil-works/pi-tui";
+import { displayedContextUsage } from "../_context-usage/usage.ts";
 
 // Use the shared push-to-talk editor as the splash input box, so hold-to-talk
 // works on the splash screen too. This soft-couples splash to the voice-input
@@ -291,7 +292,7 @@ function createSplashEditorFactory(): SplashEditorFactory {
 	};
 }
 
-function installStatusFooter(ctx: ExtensionContext): void {
+function installStatusFooter(ctx: ExtensionContext, pi: ExtensionAPI): void {
 	if (!ctx.hasUI) return;
 	ctx.ui.setFooter((_tui, theme, footerData) => ({
 		dispose() {},
@@ -299,8 +300,8 @@ function installStatusFooter(ctx: ExtensionContext): void {
 		render(width: number): string[] {
 			const model = ctx.model;
 			const modelName = model?.name || model?.id || "no model";
-			const contextWindow = model?.contextWindow ?? ctx.getContextUsage()?.contextWindow;
-			const context = ctx.getContextUsage();
+			const context = displayedContextUsage(ctx, pi);
+			const contextWindow = context?.contextWindow ?? model?.contextWindow;
 			const contextPercent = context?.percent ?? undefined;
 			const contextText = `${formatTokens(context?.tokens)} / ${formatTokens(contextWindow)}`;
 			const contextPercentText = contextPercent !== undefined
@@ -496,7 +497,7 @@ export default function (pi: ExtensionAPI) {
 			// the assistant starts processing. The statusline extension also
 			// installs on agent_start/turn_end/message_end, but we set it here
 			// to ensure it appears as soon as the splash is dismissed.
-			installStatusFooter(ctx);
+			installStatusFooter(ctx, pi);
 		}
 		return undefined;
 	});
