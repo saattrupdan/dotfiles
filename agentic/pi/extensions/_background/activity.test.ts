@@ -5,7 +5,6 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import { observeBackground } from "./activity.ts";
 import incognito from "../incognito/index.ts";
 import sandbox from "../sandbox/index.ts";
-import dailyDigest from "../daily-digest/index.ts";
 
 test("background observation recovers owners and distinguishes conversation idle from process idle", () => {
 	const events = new EventEmitter();
@@ -25,7 +24,7 @@ test("background observation recovers owners and distinguishes conversation idle
 });
 
 
-for (const name of ["incognito", "sandbox", "daily-digest"]) {
+for (const name of ["incognito", "sandbox"]) {
 	test("background work blocks unsafe command admission: " + name, async () => {
 		const events = new EventEmitter();
 		let command: (args: string, ctx: unknown) => Promise<void>;
@@ -36,8 +35,7 @@ for (const name of ["incognito", "sandbox", "daily-digest"]) {
 			sendUserMessage: () => { effects++; },
 		} as unknown as ExtensionAPI;
 		if (name === "incognito") incognito(pi);
-		else if (name === "sandbox") sandbox(pi, async () => { effects++; return { status: "restart" }; });
-		else dailyDigest(pi);
+		else sandbox(pi, async () => { effects++; return { status: "restart" }; });
 		const ctx = { cwd: "/tmp", sessionManager: { getSessionId: () => "command", getSessionDir: () => "/tmp" }, isIdle: () => true,
 			waitForIdle: async () => {}, newSession: async () => { effects++; return { cancelled: true }; }, shutdown: () => { effects++; },
 			ui: { notify: (text: string) => notices.push(text) },

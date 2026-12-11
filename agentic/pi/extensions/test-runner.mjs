@@ -36,11 +36,6 @@ await jiti.import(path.join(root, "search", "index-store.test.ts"), { default: f
 await jiti.import(path.join(root, "skill", "discovery.test.ts"), { default: false });
 await jiti.import(path.join(root, "skill", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "usage-tracker", "index.test.ts"), { default: false });
-await jiti.import(path.join(root, "daily-digest", "digest.test.ts"), { default: false });
-await jiti.import(path.join(root, "daily-digest", "google.test.ts"), { default: false });
-await jiti.import(path.join(root, "daily-digest", "speech.test.ts"), { default: false });
-await jiti.import(path.join(root, "daily-digest", "page.test.ts"), { default: false });
-await jiti.import(path.join(root, "daily-digest", "todoist.test.ts"), { default: false });
 await jiti.import(path.join(root, "skills-update", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "mcp-collapse", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "memory", "store.test.ts"), { default: false });
