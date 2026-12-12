@@ -37,6 +37,7 @@ export function watcherShell(
 		// Bound shell integer input; out-of-range telemetry is unavailable,
 		// never permission to continue closed-lid work without monitoring.
 		'[ "${#temp}" -le 6 ] || temp=unknown',
+		'if [ "$temp" != unknown ]; then temp=$((temp * 10 - 27315)); fi',
 		`lid=$(${lidReading})`,
 		'case "$lid" in Yes|No) ;; *) lid=unknown ;; esac',
 		'latch="$dir/pi-caffeinate-thermal-latch"',
@@ -46,8 +47,8 @@ export function watcherShell(
 		'if [ "$held" = 1 ]; then',
 		'  if [ "$lid" = unknown ]; then status=lid-unavailable',
 		'  elif [ "$temp" = unknown ]; then status=temperature-unavailable',
-		'  elif [ "$temp" -ge 3500 ]; then status=hot-open; fi',
-		'  if [ "$lid" = Yes ] && { [ "$temp" = unknown ] || [ "$temp" -ge 3500 ]; }; then',
+		'  elif [ "$temp" -ge 4000 ]; then status=hot-open; fi',
+		'  if [ "$lid" = Yes ] && { [ "$temp" = unknown ] || [ "$temp" -ge 4000 ]; }; then',
 		'    printf "1\\n" > "$latch"',
 		'  fi',
 		'  if [ -f "$latch" ]; then status=latched; fi',
@@ -59,7 +60,7 @@ export function watcherShell(
 		'  actual=${actual:-unknown}',
 		"else actual=unknown; fi",
 		`if [ "$actual" != "$wanted" ]; then ${sudo} -n ${pmset} -a disablesleep "$wanted" >/dev/null 2>&1 || setting_failed=1; fi`,
-		'if [ "$held" = 1 ] && [ "$lid" = Yes ] && { [ -f "$latch" ] || [ "$temp" = unknown ] || [ "$temp" -ge 3500 ]; }; then',
+		'if [ "$held" = 1 ] && [ "$lid" = Yes ] && { [ -f "$latch" ] || [ "$temp" = unknown ] || [ "$temp" -ge 4000 ]; }; then',
 		'  now=$(/bin/date +%s); last=$(/bin/cat "$attempt" 2>/dev/null)',
 		"  case \"$last\" in ''|*[!0-9]*) last=0 ;; esac",
 		'  [ "${#last}" -le 12 ] || last=0',
@@ -108,7 +109,7 @@ export function watcherMessage(status: string): string {
 		case "setting-failed":
 			return "Caffeinate could not change the sleep setting. It will retry; check passwordless pmset permission and put the Mac to sleep manually.";
 		case "hot-open":
-			return "Battery temperature reached 35 °C. Lid-close protection is off; an open laptop will not be forced to sleep.";
+			return "Battery temperature reached 40 °C. Lid-close protection is off; an open laptop will not be forced to sleep.";
 		case "temperature-unavailable":
 			return "Battery temperature could not be read. Lid-close protection is off until temperature monitoring recovers.";
 		case "lid-unavailable":

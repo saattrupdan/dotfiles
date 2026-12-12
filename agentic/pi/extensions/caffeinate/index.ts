@@ -32,7 +32,7 @@ import { markGuard } from "../_remote_bridge/guards.ts";
  * Pi state files under a shared lock. This keeps one session's cleanup from
  * releasing another's hold, and restores normal sleep after the last active
  * session ends or dies. It rechecks the actual pmset setting each second in
- * case another process or a power transition changed it. At the 35 °C battery
+ * case another process or a power transition changed it. At the 40 °C battery
  * cutoff it disables the hold and explicitly requests sleep when the lid is
  * closed. Unreadable sensors inhibit the hold. A shared latch prevents another
  * session from restoring it until the lid is opened; failed requests are retried.

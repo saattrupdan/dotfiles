@@ -86,14 +86,16 @@ printf '  |   "AppleClamshellState" = %s\\n' "$(/bin/cat '${file("lid-state")}')
 	return { dir, file, write, read, start };
 }
 
-test("thermal cutoff explicitly requests sleep for a hot closed laptop", async (t) => {
-	const f = fixture(t);
-	f.write("lid-state", "Yes");
-	f.write("temperature", "3500");
-	f.start();
-	await until(() => f.read("log").includes("sleep-requested"));
-	assert.equal(f.read("setting"), "0");
-});
+for (const [reading, celsius] of [["3132", "40.05"], ["3138", "40.65"]]) {
+	test(`${celsius} °C battery reading requests sleep for a closed laptop`, async (t) => {
+		const f = fixture(t);
+		f.write("lid-state", "Yes");
+		f.write("temperature", reading);
+		f.start();
+		await until(() => f.read("log").includes("sleep-requested"));
+		assert.equal(f.read("setting"), "0");
+	});
+}
 
 test("watchers coordinate holds and recover external power-setting resets", async (t) => {
 	const f = fixture(t);
@@ -117,10 +119,10 @@ test("watchers coordinate holds and recover external power-setting resets", asyn
 	await until(() => f.read("setting") === "0");
 });
 
-test("3499 is below the cutoff and does not request sleep", async (t) => {
+test("39.95 °C is below the cutoff and does not request sleep", async (t) => {
 	const f = fixture(t);
 	f.write("lid-state", "Yes");
-	f.write("temperature", "3499");
+	f.write("temperature", "3131");
 	f.start();
 	await until(() => f.read("setting") === "1");
 	assert.equal(f.read("log"), "");
