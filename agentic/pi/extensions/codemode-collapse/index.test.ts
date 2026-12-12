@@ -39,6 +39,7 @@ function registration(tools: Tool[] = []) {
 		getSettings: () => ({ codemode: { mode: "only", inlineBudget: 0 } }),
 		getAllTools: () => tools.map(tool => ({ ...tool, exposure: "direct", namespace: tool.name.startsWith("mcp__") ? { name: "fixture_server" } : undefined })),
 		getActiveTools: () => ["codemode", ...tools.map(tool => tool.name)],
+		getPendingNamespaces: () => [],
 	} as unknown as ExtensionAPI);
 	return { tool, resolve: resolve!, handlers };
 }
