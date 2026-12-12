@@ -27,7 +27,8 @@ import {
 	createWorktree,
 	findRepoRoot,
 	mergeAndCleanup,
-	preserveWorktree,
+	discardWorktree,
+	spawnWorktreeChild,
 	sweepOrphanedSubagentArtifacts,
 } from "./worktree.ts";
 import {
@@ -332,9 +333,6 @@ async function runSingleAgent(
 						return currentResult;
 					}
 				}
-				// If the agent declares worktree: true, spin up a fresh git worktree on a
-				// new branch for this model attempt. Failed attempts are retained below;
-				// only a successful child run is merged back into the parent worktree.
 				if (agent.worktree) {
 					const worktreeCwd = cwd ?? defaultCwd;
 					const repoRoot = await findRepoRoot(worktreeCwd);
@@ -343,7 +341,7 @@ async function runSingleAgent(
 					} else {
 						await sweepOrphanedSubagentArtifacts(repoRoot);
 						try {
-							worktreeHandle = await createWorktree(worktreeCwd, agent.name);
+							worktreeHandle = await createWorktree(worktreeCwd, agent.name, signal);
 							effectiveCwd = worktreeHandle.worktreePath;
 							currentResult.worktreePath = worktreeHandle.worktreePath;
 							currentResult.worktreeBranch = worktreeHandle.branchName;
@@ -355,6 +353,7 @@ async function runSingleAgent(
 								exitCode: 1,
 								messages: [],
 								stderr: `Failed to create worktree: ${(err as Error).message}`,
+								stopReason: signal?.aborted ? "aborted" : undefined,
 								usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
 								errorMessage: (err as Error).message,
 							};
@@ -415,13 +414,17 @@ async function runSingleAgent(
 					} else {
 						delete childEnv.PI_SUBAGENT_SESSION_NAME;
 					}
-					const proc = spawn(invocation.command, invocation.args, {
+					const spawnChild = (options: import("node:child_process").SpawnOptions) => worktreeHandle
+						? spawnWorktreeChild(worktreeHandle, invocation, options)
+						: spawn(invocation.command, invocation.args, options);
+					const proc = spawnChild({
 						cwd: effectiveCwd ?? defaultCwd,
 						shell: false,
 						detached: true,
 						stdio: ["ignore", "pipe", "pipe", "pipe"],
 						env: childEnv,
 					});
+
 
 					const terminate = (signal: NodeJS.Signals) => {
 						try { if (proc.pid) process.kill(-proc.pid, signal); } catch { /* Process group already gone. */ }
@@ -636,11 +639,11 @@ async function runSingleAgent(
 				if (worktreeHandle) {
 					try {
 						const cleanup = modelAttemptFailed || parentAborted
-							? await preserveWorktree(
+							? await discardWorktree(
 								worktreeHandle,
-								`Preserved worktree ${worktreeHandle.branchName} after failed model attempt.`,
+								"Subagent attempt failed or was cancelled.",
 							)
-							: await mergeAndCleanup(worktreeHandle, agentName, taskName);
+							: await mergeAndCleanup(worktreeHandle, agentName, taskName, signal);
 						currentResult.worktreeCleanup = cleanup;
 						if (!modelAttemptFailed && !parentAborted && !cleanup.merged && !cleanup.skipped) {
 							currentResult.stderr = `${currentResult.stderr}\n[worktree] ${cleanup.message}`.trim();
@@ -675,12 +678,12 @@ async function runSingleAgent(
 			} catch (err) {
 				if (worktreeHandle) {
 					try {
-						currentResult.worktreeCleanup = await preserveWorktree(
+						currentResult.worktreeCleanup = await discardWorktree(
 							worktreeHandle,
-							`Preserved worktree ${worktreeHandle.branchName} after failed model attempt.`,
+							"Subagent attempt failed or was cancelled.",
 						);
-					} catch {
-						/* ignore; surface the original failure */
+					} catch (cleanupError) {
+						currentResult.stderr = `${currentResult.stderr}\n[worktree] cleanup failed: ${(cleanupError as Error).message}`.trim();
 					}
 				}
 				currentResult.exitCode = 1;
@@ -795,7 +798,10 @@ export default function (pi: ExtensionAPI) {
 	const labelCounter = createSubagentLabelCounter();
 	const labelsByToolCallId = new Map<string, string>();
 	const { dispose: disposeDisplay, ...renderers } = createSubagentRenderers(labelsByToolCallId);
-	pi.on("session_shutdown", (event) => {
+	const activeRuns = new Set<{ controller: AbortController; finished: Promise<unknown> }>();
+	pi.on("session_shutdown", async (event) => {
+		for (const run of activeRuns) run.controller.abort();
+		await Promise.allSettled([...activeRuns].map((run) => run.finished));
 		disposeDisplay();
 		if (event.reason === "quit" || event.reason === "new" || event.reason === "resume") transcripts.clearPrivate();
 	});
@@ -867,14 +873,16 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 
-			const result = await runSingleAgent(
+			const controller = new AbortController();
+			const runSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal;
+			const finished = runSingleAgent(
 				ctx.cwd,
 				agents,
 				params.agent,
 				params.task,
 				params.taskName,
 				params.cwd,
-				signal,
+				runSignal,
 				onUpdate,
 				fulfillQuestion,
 				sessionModel,
@@ -885,6 +893,11 @@ export default function (pi: ExtensionAPI) {
 				ctx.sessionManager.getSessionFile() === undefined || process.env.PI_SUBAGENT_PRIVATE === "1",
 				ctx.modelRegistry,
 			);
+			const run = { controller, finished };
+			activeRuns.add(run);
+			let result: SingleResult;
+			try { result = await finished; }
+			finally { activeRuns.delete(run); }
 			// Covers the early-return paths inside runSingleAgent, which build their
 			// own SingleResult before any of them knows about the label.
 			result.sessionLabel = sessionLabel;

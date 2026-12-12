@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, copyFileSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -194,6 +195,53 @@ for (const scenario of ["intermediate", "resumed", "hung"]) {
 			process.argv[1] = script;
 			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
 			if (timeout === undefined) delete process.env.PI_SUBAGENT_EXIT_TIMEOUT_MS; else process.env.PI_SUBAGENT_EXIT_TIMEOUT_MS = timeout;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+}
+
+for (const scenario of ["error", "cancel", "shutdown"]) {
+	test("worktree subagent cleans up on " + scenario, { timeout: 15000 }, async () => {
+		const root = mkdtempSync(path.join(os.tmpdir(), "pi-subagent-discard-"));
+		const previous = process.env.PI_CODING_AGENT_DIR, script = process.argv[1];
+		process.env.PI_CODING_AGENT_DIR = root;
+		const controller = new AbortController();
+		try {
+			const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+			git("init", "-b", "main"); git("config", "user.name", "Fixture"); git("config", "user.email", "fixture@example.invalid");
+			writeFileSync(path.join(root, "file"), "parent"); git("add", "."); git("commit", "-m", "test: seed");
+			mkdirSync(path.join(root, "agents"));
+			writeFileSync(path.join(root, "agents", "fixture.md"),
+				"---\nname: fixture\ndescription: Check cleanup\nsubagent: true\nworktree: true\nmodel: local/fixture\ntools: []\nskills: []\nextensions: []\n---\nReport readiness.\n");
+			const cli = path.join(root, "node_modules/@earendil-works/pi-coding-agent/dist/cli.js");
+			mkdirSync(path.dirname(cli), { recursive: true });
+			writeFileSync(cli, "require('node:fs').writeFileSync('unfinished', 'discard');\n" +
+				"console.log(JSON.stringify({type:'message_end',message:{role:'assistant',content:[{type:'text',text:'Ready'}],stopReason:" + JSON.stringify(scenario === "error" ? "error" : "stop") + ",errorMessage:" + JSON.stringify(scenario === "error" ? "Fixture failed" : undefined) + "}}));\n" +
+				(scenario === "error" ? "process.exitCode=1;" : "setInterval(()=>{},1000);"));
+			process.argv[1] = cli;
+			let tool!: Tool;
+			let shutdown!: (event: { reason: string }) => Promise<void>;
+			registerSubagent({ registerTool: (value: Tool) => { tool = value; }, on: (name: string, handler: typeof shutdown) => { if (name === "session_shutdown") shutdown = handler; } } as unknown as ExtensionAPI);
+			let shutdownResult: Promise<void> | undefined;
+			let triggered = false;
+			const result = await tool.execute("cleanup", { agent: "fixture", task: "Report readiness.", taskName: "Check exit cleanup" }, controller.signal,
+				(update) => {
+					if (triggered || !(update.details as { messages?: unknown[] }).messages?.length) return;
+					triggered = true;
+					if (scenario === "cancel") controller.abort();
+					if (scenario === "shutdown") shutdownResult = shutdown({ reason: "quit" });
+				}, { cwd: root, hasUI: false, sessionManager: { getSessionFile: () => undefined } } as never);
+			await shutdownResult;
+			assert.equal(result.isError, true);
+			const details = result.details as { worktreePath: string; worktreeBranch: string; stopReason: string };
+			assert.equal(existsSync(details.worktreePath), false);
+			assert.throws(() => git("rev-parse", "--verify", details.worktreeBranch));
+			assert.equal(git("worktree", "list", "--porcelain").split("worktree ").length - 1, 1);
+			assert.equal(readFileSync(path.join(root, "file"), "utf8"), "parent");
+			if (scenario !== "error") assert.equal(details.stopReason, "aborted");
+		} finally {
+			controller.abort(); process.argv[1] = script;
+			if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = previous;
 			rmSync(root, { recursive: true, force: true });
 		}
 	});
