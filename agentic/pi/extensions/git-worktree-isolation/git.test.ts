@@ -2144,14 +2144,38 @@ test("cleanup refuses to delete a branch advanced after verification", async () 
 	assert.equal(fs.existsSync(plan.childCwd), true);
 });
 
-test("refuses invalid, duplicate and dirty branch launches without changing the checkout", async () => {
+test("refuses invalid and duplicate branch launches without changing the checkout", async () => {
 	const { root, agentDir } = createRepo();
 	await assert.rejects(createLaunchPlan(root, agentDir, "bad name"), /Invalid branch name/);
 	await assert.rejects(createLaunchPlan(root, agentDir, "main"), /already exists/);
-	fs.writeFileSync(path.join(root, "scratch.txt"), "experiment\n");
-	await assert.rejects(createLaunchPlan(root, agentDir, "feat/experiment"), /clean checkout|Commit or remove/);
+
 	assert.equal(command(root, ["branch", "--show-current"]), "main");
 	assert.throws(() => command(root, ["rev-parse", "--verify", "refs/heads/feat/experiment"]));
+});
+
+test("creates a named branch from HEAD while preserving staged, unstaged and untracked launch changes", async () => {
+	const { root, agentDir } = createRepo();
+	const head = command(root, ["rev-parse", "HEAD"]);
+	fs.writeFileSync(path.join(root, "base.txt"), "staged\n");
+	command(root, ["add", "base.txt"]);
+	fs.writeFileSync(path.join(root, "base.txt"), "unstaged\n");
+	fs.writeFileSync(path.join(root, "scratch.txt"), "experiment\n");
+	const status = command(root, ["status", "--porcelain=v1"]);
+	const index = command(root, ["write-tree"]);
+
+	const plan = await createLaunchPlan(root, agentDir, "feat/experiment");
+
+	assert.equal(command(plan.childCwd, ["branch", "--show-current"]), "feat/experiment");
+	assert.equal(command(plan.childCwd, ["rev-parse", "HEAD"]), head);
+	assert.equal(command(plan.childCwd, ["status", "--porcelain=v1"]), "");
+	assert.equal(fs.readFileSync(path.join(plan.childCwd, "base.txt"), "utf8"), command(root, ["show", "HEAD:base.txt"]) + "\n");
+	assert.equal(fs.existsSync(path.join(plan.childCwd, "scratch.txt")), false);
+	assert.equal(command(root, ["branch", "--show-current"]), "main");
+	assert.equal(command(root, ["rev-parse", "HEAD"]), head);
+	assert.equal(command(root, ["status", "--porcelain=v1"]), status);
+	assert.equal(command(root, ["write-tree"]), index);
+	assert.equal(fs.readFileSync(path.join(root, "base.txt"), "utf8"), "unstaged\n");
+	assert.equal(fs.readFileSync(path.join(root, "scratch.txt"), "utf8"), "experiment\n");
 });
 
 test("creates a named branch from a clean checkout with ignored links", async () => {

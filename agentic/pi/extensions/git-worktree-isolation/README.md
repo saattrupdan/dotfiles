@@ -7,9 +7,11 @@ untracked files. Subagents retain their own separate worktree policy.
 ## Create a feature branch
 
 The `isolated_new_branch` tool takes a `name`, such as `feat/search`. It requires a
-saved Pi session in a clean Git checkout and creates that branch in a new managed
-worktree at the current `HEAD`. Existing local branches, invalid names, and tracked
-or non-ignored untracked changes are rejected. Commit or remove such changes first.
+saved Pi session and creates that branch in a new managed worktree at the committed
+`HEAD`, even when the original checkout is dirty. Staged, unstaged, and untracked
+changes stay untouched in the original checkout; they are not copied or committed
+into the new branch. Existing local branches and invalid names are rejected. Never
+switch branches in the original checkout as a workaround.
 After its result is saved, the tool relaunches the same session in the new
 worktree without aborting the agent run. Later tool calls in the same batch are
 blocked so they cannot run in the original checkout. A hidden extension message

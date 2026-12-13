@@ -851,9 +851,6 @@ export async function createLaunchPlan(cwd: string, agentDir?: string, newBranch
 		if ((await run(repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${newBranch}`])).code === 0) {
 			throw new Error(`Branch ${newBranch} already exists.`);
 		}
-		if (await git(repoRoot, ["status", "--porcelain=v1"])) {
-			throw new Error("Commit or remove non-ignored checkout changes before creating an isolated branch.");
-		}
 	}
 
 	let targetBranch = "";
@@ -862,6 +859,16 @@ export async function createLaunchPlan(cwd: string, agentDir?: string, newBranch
 	for (let attempt = 0; attempt < 10; attempt++) {
 		targetBranch = await git(repoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "");
 		baseSha = await git(repoRoot, ["rev-parse", "HEAD"]);
+		if (newBranch) {
+			const verifiedBranch = await git(repoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "");
+			const verifiedSha = await git(repoRoot, ["rev-parse", "HEAD"]);
+			if (verifiedBranch === targetBranch && verifiedSha === baseSha) {
+				snapshot = { startSha: baseSha };
+				break;
+			}
+			await new Promise((resolve) => setTimeout(resolve, 25));
+			continue;
+		}
 		const candidate = await createLaunchSnapshot(repoRoot, baseSha);
 		const verifiedBranch = await git(repoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "");
 		const verifiedSha = await git(repoRoot, ["rev-parse", "HEAD"]);
@@ -881,9 +888,6 @@ export async function createLaunchPlan(cwd: string, agentDir?: string, newBranch
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 	if (!snapshot) throw new Error("The launch checkout kept changing while Pi prepared its isolated worktree.");
-	if (newBranch && (snapshot.workingTree || await git(repoRoot, ["status", "--porcelain=v1"]))) {
-		throw new Error("The checkout changed while preparing the isolated branch; retry from a clean checkout.");
-	}
 	const commonRaw = await git(repoRoot, ["rev-parse", "--git-common-dir"]);
 	const commonGitDir = resolveGitPath(repoRoot, commonRaw);
 	const lexicalCwd = path.resolve(cwd);

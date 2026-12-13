@@ -812,7 +812,7 @@ export default async function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "isolated_new_branch",
 		label: "Create isolated branch",
-		description: "Create a named feature branch in an isolated worktree and continue this saved Pi session there. Requires a clean Git checkout; ignored configuration is linked as usual. Call directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes in the new worktree.",
+		description: "Create a named feature branch in an isolated worktree and continue this saved Pi session there. Starts from committed HEAD even in a dirty checkout. Staged, unstaged and untracked changes stay untouched in the original checkout and are not copied; never switch branches there as a workaround. Ignored configuration is linked as usual. Call directly and alone, not alongside other tools or inside codemode; this ends the current run and resumes in the new worktree.",
 		parameters: Type.Object({ name: Type.String({ description: "Name of the new feature branch" }) }),
 		exposure: "model-only",
 		executionMode: "sequential",
