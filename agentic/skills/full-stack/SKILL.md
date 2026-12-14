@@ -16,7 +16,9 @@ work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
 
 ## Preferred choices by needed role
 
-- Frontend: Vue; follow the **vue** skill's preferences.
+- Frontend: Vue; follow the **vue** skill's preferences. For any frontend stack,
+  follow Pi's shared **Frontend and UI** instructions in `AGENTS.md` for minimal
+  copy and accessible icon-only buttons.
 - Python HTTP API: FastAPI; follow the **fastapi** and **python** skills.
 - Relational persistence: PostgreSQL with SQLModel; follow the **sqlmodel** skill.
 - Reverse proxy: NGINX when a separate proxy is needed.

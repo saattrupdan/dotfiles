@@ -34,6 +34,10 @@ work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
 
 ## Styling and UI components
 
+Follow Pi's shared **Frontend and UI** instructions in `AGENTS.md`: show, don't
+tell, minimise visible copy, and default to accessible icon-only buttons. Apply
+this when editing existing screens as well as building new ones.
+
 - Prefer regular CSS classes over Tailwind in a new project. Continue using
   Tailwind when the repository already uses it.
 - UI component libraries are allowed; a preference for CSS classes is not a ban
