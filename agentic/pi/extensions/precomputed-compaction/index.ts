@@ -209,7 +209,24 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_before_fork", suspend);
 	pi.on("input", () => clearTimer());
 	pi.on("before_agent_start", () => clearTimer());
-	pi.on("turn_end", (_event, ctx) => { suspended = false; prepare(ctx); });
+	pi.on("turn_end", (event, ctx) => {
+		suspended = false;
+		if (!closed && !compacting && !proactive && event.outcome !== "aborted" && event.outcome !== "error"
+			&& !(event.message.role === "assistant" && event.message.stopReason === "length") && !event.entries?.length) {
+			const state = inspect(ctx);
+			const tokens = ctx.getContextUsage()?.tokens ?? state?.history.tokens ?? 0;
+			const result = state?.checkpoint && ctx.model && tokens >= state.config.compactAtTokens
+				? checkpointCompaction(state.history, state.checkpoint, tokens, ctx.model.contextWindow, state.native.reserveTokens)
+				: undefined;
+			if (result) {
+				invalidate();
+				status(ctx);
+				return { entries: [{ type: "compaction" as const, summary: result.summary,
+					firstKeptEntryId: result.firstKeptEntryId, details: result.details }] };
+			}
+		}
+		prepare(ctx);
+	});
 	pi.on("agent_settled", (_event, ctx) => { prepare(ctx); scheduleSwap(ctx); });
 	pi.on("session_before_compact", (event, ctx) => {
 		const ours = proactive !== undefined && event.customInstructions === proactive;

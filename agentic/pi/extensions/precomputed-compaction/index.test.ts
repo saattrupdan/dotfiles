@@ -4,7 +4,9 @@ import { mkdtempSync, rmSync, readFileSync, mkdirSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
-import type { ExtensionAPI, ExtensionContext, SessionEntry } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager, type ExtensionAPI, type ExtensionContext, type SessionEntry } from "@earendil-works/pi-coding-agent";
+import { createAssistantMessageEventStream, type AssistantMessage, type Model } from "@earendil-works/pi-ai";
+import { Type } from "typebox";
 import extension from "./index.ts";
 import { CHECKPOINT_TYPE, latestCheckpoint, projectHistory } from "./checkpoints.ts";
 import { checkpointFor, conversation, entry, storedCheckpoint, summary, linkEntries } from "./fixtures.ts";
@@ -55,7 +57,7 @@ function setup(t: TestContext, initial = conversation(), ignoreAbort = false) {
 	const event = (name: string, value: unknown = {}) => {
 		const listener = listeners.get(name);
 		assert.ok(listener, `listener ${name}`);
-		return listener(value, ctx);
+		return listener(name === "turn_end" ? { message: { role: "assistant", stopReason: "stop" }, ...(value as object) } : value, ctx);
 	};
 	t.after(async () => { event("session_shutdown"); await tick(); rmSync(cwd, { recursive: true, force: true }); });
 	return {
@@ -273,6 +275,127 @@ test("truncated, failed and malformed summaries leave originals and native fallb
 	}
 });
 
+test("active turns compact before the native threshold despite pending messages and background work", t => {
+	const branch = conversation();
+	const checkpoint = checkpointFor(branch);
+	const app = setup(t, [...branch, storedCheckpoint(checkpoint)]);
+	app.tokens = 210_000;
+	app.idle = false;
+	app.pending = true;
+	app.events.emit("background:state", { owner: "bash", sessionId: "session-one", count: 1, totalCount: 1 });
+	app.event("session_start");
+	const result = app.event("turn_end", { outcome: "completed", entries: [] }) as {
+		entries?: { type: string; summary: string; firstKeptEntryId: string }[]; continue?: boolean;
+	} | undefined;
+	assert.ok(result?.entries);
+	assert.equal(result.entries.length, 1);
+	assert.equal(result.entries[0].type, "compaction");
+	assert.equal(result.entries[0].summary, checkpoint.summary);
+	assert.equal(result.entries[0].firstKeptEntryId, checkpoint.firstKeptEntryId);
+	assert.notEqual(result.continue, true, "compaction must not create an extra agent turn");
+	assert.equal(app.compactCalls.length, 0, "active compaction must use the turn result, not idle-only ctx.compact");
+});
+
+for (const mode of ["active", "length", "staged"] as const) {
+	const lengthRecovery = mode === "length";
+	test(lengthRecovery ? "length-stopped responses retain native compact-and-retry recovery"
+		: mode === "staged" ? "other extensions retain staged state and model-visible messages"
+		: "native agent continues with the checkpoint and complete tool exchange before automatic compaction", async () => {
+		const root = mkdtempSync(path.join(tmpdir(), "pi-active-compaction-"));
+		const settingsManager = SettingsManager.inMemory({ compaction: { enabled: true }, cacheWarming: "off" });
+		const resourceLoader = new DefaultResourceLoader({ cwd: root, agentDir: root, settingsManager,
+			noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+			extensionFactories: [pi => {
+				if (mode === "staged") pi.on("turn_end", () => ({ entries: [
+					{ type: "custom", customType: "fixture-state", data: { retained: true } },
+					{ type: "custom_message", customType: "fixture-message", content: "retained-staged-message", display: false },
+				] }));
+			}, extension, pi => {
+				pi.registerTool({ name: "fixture_tool", label: "Fixture", description: "Return the fixture result", parameters: Type.Object({}),
+					execute: async () => ({ content: [{ type: "text" as const, text: "retained-tool-result" }], details: {} }) });
+			}],
+		});
+		let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+		try {
+			await resourceLoader.reload();
+			assert.deepEqual(resourceLoader.getExtensions().errors, []);
+			const modelRuntime = await ModelRuntime.create({ authPath: path.join(root, "auth.json"), modelsPath: null,
+				modelsStorePath: path.join(root, "models"), refreshOnCreate: false });
+			await modelRuntime.setRuntimeApiKey("openai", "fixture-not-a-credential");
+			const model: Model<"openai-completions"> = { id: "compaction-test", name: "Compaction test", api: "openai-completions",
+				provider: "openai", baseUrl: "https://example.invalid", input: ["text"], reasoning: false,
+				contextWindow: 256_000, maxTokens: 1000, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } };
+			const manager = SessionManager.inMemory(root);
+			for (const item of conversation(20, 16_000)) {
+				assert.ok(item.type === "message");
+				manager.appendMessage(item.message);
+			}
+			const checkpoint = checkpointFor(manager.getBranch());
+			manager.appendCustomEntry(CHECKPOINT_TYPE, checkpoint);
+			({ session } = await createAgentSession({ cwd: root, agentDir: root, model, modelRuntime, resourceLoader,
+				settingsManager, noTools: "builtin", sessionManager: manager }));
+			await session.bindExtensions({ mode: "print" });
+			let requests = 0;
+			let nativeCompactions = 0;
+			session.subscribe(event => { if (event.type === "compaction_start") nativeCompactions++; });
+			session.agent.streamFunction = (_model, context) => {
+				requests++;
+				if (requests === 2 && !lengthRecovery) {
+					if (mode === "staged") {
+						assert.ok(manager.getBranch().some(item => item.type === "custom" && item.customType === "fixture-state"));
+						assert.ok(JSON.stringify(context.messages).includes("retained-staged-message"));
+					}
+					assert.equal(manager.getBranch().filter(item => item.type === "compaction").length, 1);
+					assert.ok(JSON.stringify(context.messages).includes(checkpoint.summary.trim()));
+					assert.ok(context.messages.some(message => message.role === "assistant"
+						&& message.content.some(block => block.type === "toolCall" && block.id === "retained-call")));
+					assert.ok(context.messages.some(message => message.role === "toolResult"
+						&& message.toolCallId === "retained-call" && JSON.stringify(message.content).includes("retained-tool-result")));
+				}
+				const message: AssistantMessage = { role: "assistant", api: model.api, provider: model.provider, model: model.id, timestamp: Date.now(),
+					content: requests === 1 && !lengthRecovery ? [{ type: "toolCall", id: "retained-call", name: "fixture_tool", arguments: {} }]
+						: [{ type: "text", text: requests === 1 ? "Truncated answer" : "Complete" }],
+					stopReason: requests === 1 ? lengthRecovery ? "length" : "toolUse" : "stop",
+					usage: { input: requests === 1 ? 250_000 : 90_000, output: 10, cacheRead: 0, cacheWrite: 0,
+						totalTokens: requests === 1 ? 250_010 : 90_010, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+				const stream = createAssistantMessageEventStream();
+				stream.push({ type: "done", reason: message.stopReason, message });
+				stream.end();
+				return stream;
+			};
+			await session.prompt("Use the fixture tool and finish.");
+			assert.equal(requests, 2);
+			assert.equal(nativeCompactions, mode === "active" ? 0 : 1, mode === "active"
+				? "even a turn crossing the native threshold must compact through the checkpoint first"
+				: "native recovery must remain available when early replacement is unsafe");
+		} finally {
+			await session?.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+			session?.dispose();
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+}
+
+test("active turns retain native fallback below threshold, without safe coverage, or during recovery", t => {
+	for (const mode of ["below", "missing", "changed", "unsafe", "disabled", "aborted", "error", "edited", "custom", "custom_message", "length"] as const) {
+		const branch = conversation();
+		const app = setup(t, mode === "missing" ? branch : [...branch, storedCheckpoint(checkpointFor(branch))]);
+		app.tokens = mode === "below" ? 205_999 : mode === "unsafe" ? 400_000 : 210_000;
+		app.idle = false;
+		if (mode === "changed") app.branch[0] = entry("message-0", "user", "changed");
+		if (mode === "disabled") app.setNativeEnabled(false);
+		const result = app.event("turn_end", {
+			outcome: mode === "aborted" || mode === "error" ? mode : "completed",
+			entries: mode === "edited" ? [{ type: "context_edit" }]
+				: mode === "custom" || mode === "custom_message" ? [{ type: mode }] : [],
+			message: { role: "assistant", stopReason: mode === "length" ? "length" : "stop" },
+		});
+		assert.equal(result, undefined, mode);
+		assert.equal(app.compactCalls.length, 0, mode);
+	}
+});
+
 test("proactive idle swaps use an identifiable marker, not the manual /compact path", async t => {
 	const branch = conversation();
 	const checkpoint = checkpointFor(branch);
@@ -331,8 +454,8 @@ test("native auto-compaction settings refresh without a reload, abort preparatio
 	assert.equal(app.compactCalls.length, 0);
 	assert.equal(app.branch.filter(item => item.type === "custom" && item.customType === CHECKPOINT_TYPE).length, 1);
 	app.setNativeEnabled(true);
-	app.event("turn_end");
-	assert.equal(app.calls.length, 2, "re-enabling does not need /reload");
+	const result = app.event("turn_end") as { entries?: { type: string }[] } | undefined;
+	assert.equal(result?.entries?.[0].type, "compaction", "re-enabling immediately restores early compaction without /reload");
 });
 
 test("the background source includes full tool outputs rather than Pi's native truncated serialization", t => {
