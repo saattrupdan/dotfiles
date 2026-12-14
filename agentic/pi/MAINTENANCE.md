@@ -1,7 +1,8 @@
 # Pi maintenance
 
 Read the source checkout's root `AGENTS.md` first. This guide is loaded on demand
-when changing Pi; the deployed `AGENTS.md` is only a global routing stub.
+when changing Pi. Shared top-level instructions belong in `agents/main.md`, the
+active main prompt, not in a deployed `~/.pi/agent/AGENTS.md`.
 
 This directory is the **runtime config + state root** for **Pi**, a local agentic CLI
 harness. Equivalent of `~/.claude/` — Pi reads it on startup to discover models, agents,

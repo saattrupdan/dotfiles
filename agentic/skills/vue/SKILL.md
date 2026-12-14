@@ -34,9 +34,12 @@ work; do not add unrelated tooling, dependencies, cleanup, or restructuring.
 
 ## Styling and UI components
 
-Follow Pi's shared **Frontend and UI** instructions in `AGENTS.md`: show, don't
-tell, minimise visible copy, and default to accessible icon-only buttons. Apply
-this when editing existing screens as well as building new ones.
+Show, don't tell, on existing screens and new ones alike. Remove unnecessary copy
+before shortening it; prefer visual hierarchy, previews, and direct feedback over
+explanatory text. Default to icon-only buttons in roughly 95% of cases, with
+accessible names and hover/focus tooltips. Keep visible labels when icons would be
+ambiguous or consequential actions need explicit wording. Preserve essential
+errors and recovery guidance; usability and accessibility beat the percentage.
 
 - Prefer regular CSS classes over Tailwind in a new project. Continue using
   Tailwind when the repository already uses it.
