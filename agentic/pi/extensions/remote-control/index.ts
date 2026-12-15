@@ -18,10 +18,11 @@ import { missingGuards, clearGuards } from "../_remote_bridge/guards.ts";
 import { isIncognito, incognitoRequested } from "../_incognito_state/state.ts";
 import { currentLoopCompletion, isLoopActive, onLoopCompletion, suspendLoopForHandoff } from "../_loop_state/state.ts";
 
-const MARKER = /<!-- pi-remote-command:([0-9a-f-]{36}) -->/;
+import { captureDelivery, PersistenceVerifier, type Delivery } from "./persistence.ts";
+import { createLatencyLog, LatencyTelemetry } from "./telemetry.ts";
 
 const required = ["file-protection", "caffeinate", "question", "conversation-name", "incognito"];
-type Journal = Record<string, { fingerprint: string; status: CommandStatus }>;
+type Journal = Record<string, { fingerprint: string; status: CommandStatus; delivery?: Delivery }>;
 export default function (pi: ExtensionAPI) {
 	if (
 		process.env.PI_SUBAGENT_CHILD === "1" ||
@@ -40,6 +41,7 @@ export default function (pi: ExtensionAPI) {
 	let commands = Promise.resolve();
 	let epoch = 0;
 	let stopped = false;
+	let lifecycle = 0;
 	let stopping = false;
 	let settled = true;
 	const background = new Map<string, number>();
@@ -50,6 +52,8 @@ export default function (pi: ExtensionAPI) {
 	let registered = false;
 	let privateSession = "";
 	const dir = dataDirectory();
+	const latencyLog = createLatencyLog(path.join(dir, "latency"), instanceId);
+	const telemetry = new LatencyTelemetry(record => latencyLog.write(record));
 	const journalDir = path.join(dir, "commands");
 	fs.mkdirSync(journalDir, { recursive: true, mode: 0o700 });
 	const journalFile = path.join(journalDir, `${instanceId}.json`);
@@ -67,14 +71,17 @@ export default function (pi: ExtensionAPI) {
 		}
 		journals.set(instanceId, journal);
 	}
-	const save = () => {
+	const save = (next = journal) => {
+		if (stopped) throw new Error("session_stopped");
 		const temp = journalFile + ".tmp";
-		fs.writeFileSync(temp, JSON.stringify(journal), { mode: 0o600 });
+		fs.writeFileSync(temp, JSON.stringify(next), { mode: 0o600 });
 		fs.renameSync(temp, journalFile);
+		journal = next;
+		journals.set(instanceId, next);
 	};
 	let resync = false;
 	const send = (data: unknown) => {
-		if (!socket || socket.destroyed) return;
+		if (stopped || !socket || socket.destroyed) return;
 		if (socket.writableLength > 16 * 1024 * 1024) {
 			resync = true;
 			return;
@@ -102,15 +109,14 @@ export default function (pi: ExtensionAPI) {
 	const unsubscribeCompletion = onLoopCompletion("remote-control", publishLoopCompletion);
 	const progress = new ToolProgressQueue((block) => event("tool_progress", block));
 	const ack = (id: string, status: CommandStatus, error?: string) => {
+		if (stopped) return;
 		if (journal[id]?.status === "persisted") {
 			status = "persisted";
 			error = undefined;
 		}
+		if (!journal[id]) return;
+		save({ ...journal, [id]: { ...journal[id]!, status } });
 		if (status === "persisted" || status === "rejected") inFlight.delete(id);
-		if (journal[id]) {
-			journal[id]!.status = status;
-			save();
-		}
 		send({ type: "ack", commandId: id, status, error });
 	};
 	const capabilities = () => {
@@ -194,28 +200,30 @@ export default function (pi: ExtensionAPI) {
 			},
 		});
 	};
-	const persisted = () => {
-		const file = ctx.sessionManager.getSessionFile();
-		if (!file || !fs.existsSync(file)) return;
-		// Native history contains a unique marker in the normal user input. Matching
-		// plain text alone would confuse identical concurrent local and phone messages.
-		const entries = ctx.sessionManager.getEntries();
-		for (const entry of entries) {
-			if (entry.type !== "message" || entry.message.role !== "user") continue;
-			const content = entry.message.content;
-			const text =
-				typeof content === "string"
-					? content
-					: content
-							.filter((p) => p.type === "text")
-							.map((p) => p.text)
-							.join("\n");
-			const match = MARKER.exec(text);
-			if (match && journal[match[1]!]?.status !== "persisted") {
-				const disk = fs.readFileSync(file, "utf8");
-				if (disk.includes(match[0])) ack(match[1]!, "persisted");
-			}
-		}
+	const verifier = new PersistenceVerifier();
+	let verification: Promise<void> | undefined;
+	let verifyAgain = false;
+	const persisted = (): Promise<void> => {
+		if (verification) { verifyAgain = true; return verification; }
+		verification = (async () => {
+			do {
+				verifyAgain = false;
+				if (stopped || !ctx || !visible()) return;
+				const generation = lifecycle;
+				const pending = Object.entries(journal).flatMap(([id, entry]) =>
+					entry.delivery?.session === ctx.sessionManager.getSessionId() &&
+					entry.delivery.file === ctx.sessionManager.getSessionFile() &&
+					(entry.status === "delivery_unknown" || entry.status === "accepted_by_owner")
+						? [{ id, delivery: entry.delivery }] : []);
+				const started = performance.now();
+				const result = await verifier.verify(pending);
+				if (stopped || generation !== lifecycle || !visible()) return;
+				if (pending.length) telemetry.persistence(performance.now() - started, result.bytesRead);
+				for (const id of result.persisted) ack(id, "persisted");
+				drain();
+			} while (verifyAgain);
+		})().catch(() => { if (!stopped && ctx && visible()) telemetry.persistence(0); }).finally(() => { verification = undefined; });
+		return verification;
 	};
 	const expire = (prompt: { id: string; title: string }) => {
 		suspendLoopForHandoff();
@@ -245,11 +253,19 @@ export default function (pi: ExtensionAPI) {
 		)
 			ctx.shutdown();
 	};
-	const inject = async (id: string, input: string, images: unknown = []) => {
+	const inject = async (id: string, input: string, session: string, images: unknown = []) => {
+		const generation = lifecycle;
+		const file = ctx.sessionManager.getSessionFile();
+		if (!file || session !== ctx.sessionManager.getSessionId()) throw new Error("session_changed");
 		if (!ctx.model) throw new Error("no_model_selected");
-		if (!(await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model)).ok)
-			throw new Error("model_authentication_missing");
-		if (stopped || !visible()) throw new Error("session_changed");
+		const finishAuth = telemetry.remoteAuth();
+		let authenticated: boolean;
+		try { authenticated = (await ctx.modelRegistry.getApiKeyAndHeaders(ctx.model)).ok; }
+		finally { if (!stopped && generation === lifecycle && visible()) finishAuth(); }
+		if (!authenticated) throw new Error("model_authentication_missing");
+		const delivery = await captureDelivery(file, session);
+		if (stopped || generation !== lifecycle || !visible() || session !== ctx.sessionManager.getSessionId()) throw new Error("session_changed");
+		save({ ...journal, [id]: { ...journal[id]!, delivery } });
 		const text = `<!-- pi-remote-command:${id} -->\n${input}`;
 		const parsedImages = Array.isArray(images)
 			? images.filter((p): p is { type: "image"; data: string; mimeType: string } =>
@@ -263,6 +279,7 @@ export default function (pi: ExtensionAPI) {
 		});
 	};
 	const dispatch = async (raw: unknown, images: unknown) => {
+		if (stopped) return;
 		const envelope = NativeEnvelope.parse(raw);
 		const id = envelope.commandId;
 		if (!visible() || envelope.sessionId !== ctx.sessionManager.getSessionId()) {
@@ -273,18 +290,18 @@ export default function (pi: ExtensionAPI) {
 			send({ type: "ack", commandId: id, status: "rejected", error: "stale_epoch" });
 			return;
 		}
+		telemetry.remoteDispatch();
 		const fingerprint = createHash("sha256").update(JSON.stringify(envelope)).digest("hex");
 		if (journal[id]) {
 			if (journal[id]!.fingerprint !== fingerprint) {
 				send({ type: "ack", commandId: id, status: "rejected", error: "command_id_conflict" });
 				return;
 			}
-			persisted();
+			await persisted();
 			send({ type: "ack", commandId: id, status: journal[id]!.status });
 			return;
 		}
-		journal[id] = { fingerprint, status: "delivery_unknown" };
-		save();
+		save({ ...journal, [id]: { fingerprint, status: "delivery_unknown" } });
 		const command = envelope.command;
 		if (stopping && !["stop_run", "answer"].includes(command.action)) {
 			ack(id, "rejected", "session_stopping");
@@ -294,7 +311,7 @@ export default function (pi: ExtensionAPI) {
 		try {
 			switch (command.action) {
 				case "message":
-					await inject(id, command.text, images);
+					await inject(id, command.text, envelope.sessionId, images);
 					break;
 				case "stop_run":
 					suspendLoopForHandoff();
@@ -343,7 +360,7 @@ export default function (pi: ExtensionAPI) {
 					if (!hasRemoteCommand(command.name)) {
 						const input = await expandCommandInput(pi, ctx, command.name, command.args);
 						if (input === undefined) throw new Error("unsupported_command");
-						await inject(id, input);
+						await inject(id, input, envelope.sessionId);
 						break;
 					}
 					if (
@@ -477,6 +494,12 @@ export default function (pi: ExtensionAPI) {
 	heartbeat.unref();
 	pi.on("session_start", (_e, next) => {
 		ctx = next;
+		lifecycle++;
+		telemetry.reset();
+		inFlight.clear();
+		for (const [id, entry] of Object.entries(journal)) {
+			if (entry.delivery?.session === ctx.sessionManager.getSessionId() && (entry.status === "delivery_unknown" || entry.status === "accepted_by_owner")) inFlight.add(id);
+		}
 		settled = true;
 		background.clear();
 		pi.events.emit("background:request-state", undefined);
@@ -502,8 +525,14 @@ export default function (pi: ExtensionAPI) {
 			registered = false;
 		}
 	});
+	pi.on("before_agent_start", (event) => { if (visible()) telemetry.preflight(event.messageType === "user"); else telemetry.reset(); });
+	pi.on("before_provider_request", () => { if (visible()) telemetry.request(); else telemetry.reset(); });
+	pi.on("before_provider_headers", () => { if (visible()) telemetry.headers(); else telemetry.reset(); });
+	pi.on("after_provider_response", (event) => { if (visible()) telemetry.response(event.status); else telemetry.reset(); });
+	pi.on("provider_stream_event", () => { if (visible()) telemetry.providerEvent(); else telemetry.reset(); });
 	pi.on("input", (event) => {
-		if (!visible()) return;
+		if (!visible()) { telemetry.reset(); return; }
+		telemetry.input(event.source, event.streamingBehavior !== undefined || !ctx.isIdle());
 		if (stopping && event.source !== "extension") return { action: "handled" };
 		// Input observation precedes native model/auth validation; it is not acceptance.
 	});
@@ -512,13 +541,16 @@ export default function (pi: ExtensionAPI) {
 		settled = false;
 		loopIteration = isLoopActive();
 		progress.clear();
+		if (visible()) telemetry.started();
 		event("agent_start", null);
 	});
-	pi.on("agent_settled", (_e, next) => {
+	pi.on("agent_settled", async (_e, next) => {
 		ctx = next;
 		settled = true;
 		progress.clear();
-		persisted();
+		await persisted();
+		if (stopped || next !== ctx) return;
+		telemetry.settled();
 		event("agent_settled", { loopIteration, backgroundJobs: hasBackgroundJobs() });
 		event("snapshot", next.sessionManager.buildSessionProjection().messages);
 		drain();
@@ -535,11 +567,14 @@ export default function (pi: ExtensionAPI) {
 			data && typeof data === "object" ? (data as { label?: unknown }).label : undefined;
 		event("working_override", { label: typeof label === "string" ? label : null });
 	});
-	pi.on("message_update", (eventData) => event("message_update", eventData.message));
+	pi.on("message_update", (eventData) => {
+		if (visible()) telemetry.delta(eventData.assistantMessageEvent.type); else telemetry.reset();
+		event("message_update", eventData.message);
+	});
 	pi.on("message_end", (eventData) => {
 		event("message_end", eventData.message);
 		setImmediate(() => {
-			if (!stopped && ctx && visible()) persisted();
+			if (!stopped && ctx && visible()) void persisted();
 		});
 	});
 	pi.on("tool_execution_start", (e) =>
@@ -574,8 +609,9 @@ export default function (pi: ExtensionAPI) {
 		register();
 	});
 	pi.on("session_info_changed", (e) => event("session_info_changed", e));
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", async () => {
 		stopped = true;
+		lifecycle++;
 		unsubscribeCompletion();
 		progress.clear();
 		clearGuards();
@@ -585,5 +621,7 @@ export default function (pi: ExtensionAPI) {
 		configurePrompts();
 		socket?.destroy();
 		ctx?.ui.setStatus("remote-control", undefined);
+		await verification;
+		await latencyLog.flush();
 	});
 }
