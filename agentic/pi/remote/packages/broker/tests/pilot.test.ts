@@ -348,7 +348,7 @@ test("pilot IPC rejects unmanaged and out-of-scope connections but accepts authe
 });
 
 for (const deploymentPolicy of ["pilot", "release"] as const)
-  test(`CLI ${deploymentPolicy} install does not create session locks`, () => {
+  test(`CLI ${deploymentPolicy} deployments preserve data without backups or session locks`, () => {
     const f = fixture();
     try {
       f.config.deploymentPolicy = deploymentPolicy;
@@ -398,8 +398,23 @@ for (const deploymentPolicy of ["pilot", "release"] as const)
             encoding: "utf8",
           },
         );
+      const store = new Store(f.config.dataDir);
+      store.close();
+      const database = path.join(f.config.dataDir, "broker.sqlite");
+      const saved = fs.readFileSync(database);
+      const assertData = () => {
+        assert.deepEqual(fs.readFileSync(database), saved);
+        assert.deepEqual(
+          fs.readdirSync(f.config.dataDir).filter((name) => name.endsWith(".bak")),
+          [],
+        );
+      };
       const result = run("install");
       assert.equal(result.status, 0, result.stderr);
+      assertData();
+      const update = run("update");
+      assert.equal(update.status, 0, update.stderr);
+      assertData();
       const current = fs.realpathSync(path.join(f.config.dataDir, "current"));
       assertInstalledRelease(f.config, current);
       fs.writeFileSync(
@@ -413,6 +428,7 @@ for (const deploymentPolicy of ["pilot", "release"] as const)
       fs.writeFileSync(path.join(f.config.dataDir, "previous"), previous);
       const rollback = run("rollback");
       assert.equal(rollback.status, 0, rollback.stderr);
+      assertData();
       assert.equal(
         fs.realpathSync(path.join(f.config.dataDir, "current")),
         fs.realpathSync(previous),

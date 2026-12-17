@@ -2,7 +2,6 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
-import { DatabaseSync } from "node:sqlite";
 import qr from "qrcode-terminal";
 import {
   loadConfig,
@@ -68,17 +67,6 @@ function start(config: Config, release: string) {
   fs.writeFileSync(launchFile, plist(config, release), { mode: 0o600 });
   run("plutil", ["-lint", launchFile]);
   run("launchctl", ["bootstrap", `gui/${process.getuid!()}`, launchFile]);
-}
-function backup(config: Config) {
-  const file = path.join(config.dataDir, "broker.sqlite");
-  if (!fs.existsSync(file)) return;
-  const db = new DatabaseSync(file);
-  try {
-    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-    fs.copyFileSync(file, path.join(config.dataDir, `broker-${Date.now()}.sqlite.bak`));
-  } finally {
-    db.close();
-  }
 }
 async function stage(config: Config) {
   const expectedDigest = gates(config).digest;
@@ -171,7 +159,6 @@ async function main() {
     const current = path.join(config.dataDir, "current");
     const previous = fs.existsSync(current) ? fs.realpathSync(current) : undefined;
     stop();
-    backup(config);
     if (previous)
       fs.writeFileSync(path.join(config.dataDir, "previous"), previous, {
         mode: 0o600,
@@ -193,7 +180,6 @@ async function main() {
       throw new Error("Invalid rollback release");
     assertInstalledRelease(config, previous);
     stop();
-    backup(config);
     const current = path.join(config.dataDir, "current");
     const old = fs.realpathSync(current);
     fs.rmSync(current);
