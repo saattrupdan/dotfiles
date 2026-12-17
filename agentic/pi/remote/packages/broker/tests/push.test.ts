@@ -185,6 +185,28 @@ test("background, locked and stale clients receive completion, failure and input
       await connect();
     });
     broker.store.db.prepare("UPDATE auth SET unlocked=0").run();
+    const beforeResolved = sent.length;
+    emit("prompt", { state: "resolved" });
+    await tick();
+    assert.equal(sent.length, beforeResolved, "answering a prompt must not request attention again");
+    emit("prompt", { state: "expired" });
+    await tick();
+    assert.equal(sent.length, beforeResolved, "prompt expiry waits for its explicit expiry event");
+    emit("prompt.expired", {});
+    await tick();
+    assert.equal(sent.length, beforeResolved + 1, "an expired prompt alerts only once");
+    await beforeDispatch(() => emit("agent_start", null));
+    const beforeLoopCompletion = sent.length;
+    let releaseLoop!: (allowed: boolean) => void;
+    presenceGate = new Promise((resolve) => (releaseLoop = resolve));
+    emit("loop_completed", { id: randomUUID(), outcome: "finished" });
+    await tick();
+    emit("agent_settled", { loopIteration: true });
+    await tick();
+    releaseLoop(true);
+    await tick();
+    assert.equal(sent.length, beforeLoopCompletion + 1, "the iteration settlement must preserve authoritative loop completion");
+    presenceGate = undefined;
     const subscription = broker.store.setting(key)!;
     await beforeDispatch(() =>
       broker.store.db.prepare("DELETE FROM settings WHERE key=?").run(key),

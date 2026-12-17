@@ -5,7 +5,7 @@ const execFileAsync = promisify(execFile);
 const MIN_GAP_MS = 400;
 
 type RunHoli = (args: string[], cwd: string) => Promise<string>;
-export type NotificationSender = (title: string, body: string, sound: string) => void | Promise<void>;
+export type NotificationSender = (title: string, body: string, sound: string, signal?: AbortSignal) => void | Promise<void>;
 export interface NotificationOrigin {
 	cwd: string;
 	conversationId: string;
@@ -67,8 +67,10 @@ export function createNotificationDelivery(
 	};
 	// Verify and persist before a conversation switch or worktree relaunch can happen.
 	const ready = probe();
-	const send: NotificationSender = async (title, body, sound) => {
+	const send: NotificationSender = async (title, body, sound, signal) => {
+		if (signal?.aborted) return;
 		if (!holiSession) await probe();
+		if (signal?.aborted) return;
 		if (!holiSession && (env.TERM_PROGRAM !== "iTerm.app" || !env.ITERM_SESSION_ID)) return;
 		const at = now();
 		if (at - lastNotifyAt < MIN_GAP_MS) return;
@@ -82,7 +84,7 @@ export function createNotificationDelivery(
 				// Older Holi builds validate --session as a Claude job id, rejecting their own Pi ids.
 				// That explicit validation failure wrote nothing; retry without a click target.
 				const stderr = (error as { stderr?: unknown } | null)?.stderr;
-				if (linkSession && typeof stderr === "string" &&
+				if (!signal?.aborted && linkSession && typeof stderr === "string" &&
 					stderr.includes(`BAD_REQUEST: not a session id: ${holiSession}`)) {
 					linkSession = false;
 					try { await run(args, origin.cwd); } catch { /* Holi delivery must not fail Pi. */ }
@@ -91,7 +93,7 @@ export function createNotificationDelivery(
 			}
 			return;
 		}
-		await sendITerm(title, body, sound);
+		await sendITerm(title, body, sound, signal);
 	};
 	return { ready, send };
 }

@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
+import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { setLoopActive } from "../_loop_state/state.ts";
-import notifyExtension, { createDismissalTracker } from "./index.ts";
+import notifyExtension, { createDismissalTracker, createITermNotifier } from "./index.ts";
 import { RETRY_STATE_EVENT } from "../rate-limit-retry/index.ts";
 import { createNotificationDelivery } from "./delivery.ts";
 
@@ -423,4 +424,79 @@ test("agent endings stay silent during an active loop and notify again after it 
 	}
 	await emit("agent_end", success);
 	assert.deepEqual(notifications, ["Pi finished"]);
+});
+
+
+test("resumed work cancels a completion alert still waiting for the iTerm focus check", { skip: process.platform !== "darwin" }, async t => {
+	const previousTerm = process.env.TERM_PROGRAM;
+	const previousSession = process.env.ITERM_SESSION_ID;
+	process.env.TERM_PROGRAM = "iTerm.app";
+	process.env.ITERM_SESSION_ID = "w1:notification-race-fixture";
+	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const commands: string[] = [];
+	let focus: ((focused: boolean) => void) | undefined;
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const sendITerm = createITermNotifier((_id, done) => { focus = done; }, ((command: string) => {
+		commands.push(command);
+		return Object.assign(new EventEmitter(), { unref() {} }) as ChildProcess;
+	}) as typeof import("node:child_process").spawn);
+	const pi = { events: new EventEmitter(), on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler) } as unknown as ExtensionAPI;
+	const ctx = { cwd: ORIGIN.cwd, hasUI: true, sessionManager: {
+		getSessionId: () => ORIGIN.conversationId, getSessionName: () => "Race", getEntries: () => [],
+	} } as unknown as ExtensionContext;
+	try {
+		notifyExtension(pi, undefined, () => ({ ready: Promise.resolve(), send: sendITerm }));
+		await handlers.get("session_start")!({}, ctx);
+		await handlers.get("agent_start")!({}, ctx);
+		await handlers.get("agent_end")!({ messages: [{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Complete" }] }] }, ctx);
+		await handlers.get("agent_settled")!({ aborted: false }, ctx);
+		assert.ok(focus);
+		await handlers.get("agent_start")!({}, ctx);
+		focus(false);
+		assert.deepEqual(commands, [], "the old completion must not alert after the next run starts");
+	} finally {
+		if (previousTerm === undefined) delete process.env.TERM_PROGRAM; else process.env.TERM_PROGRAM = previousTerm;
+		if (previousSession === undefined) delete process.env.ITERM_SESSION_ID; else process.env.ITERM_SESSION_ID = previousSession;
+	}
+});
+
+test("a recovered native tool error does not send a success alert", { skip: process.platform !== "darwin" }, async () => {
+	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const notifications: string[] = [];
+	const pi = { events: new EventEmitter(), on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler) } as unknown as ExtensionAPI;
+	const ctx = { hasUI: true, sessionManager: { getSessionId: () => "tool-error", getSessionName: () => "Error" } } as ExtensionContext;
+	notifyExtension(pi, title => { notifications.push(title); });
+	await handlers.get("session_start")!({}, ctx);
+	await handlers.get("agent_start")!({}, ctx);
+	await handlers.get("agent_end")!({ messages: [
+		{ role: "toolResult", toolName: "codemode", isError: true, content: [{ type: "text", text: "Temporary tool failure" }] },
+		{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "Recovered" }] },
+	] }, ctx);
+	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+	assert.deepEqual(notifications, []);
+});
+
+
+test("cancelled Holi discovery drops an obsolete alert without suppressing the next completion", async () => {
+	let probes = 0;
+	let release!: (value: string) => void;
+	const calls: string[][] = [];
+	const delivery = createNotificationDelivery(ORIGIN, {
+		env: {}, sendITerm: () => { assert.fail("not an iTerm session"); },
+		runHoli: async args => {
+			calls.push(args);
+			if (args[1] !== "sessions") return "notified";
+			if (++probes === 1) return "[]";
+			return new Promise<string>(resolve => { release = resolve; });
+		},
+	});
+	await delivery.ready;
+	const controller = new AbortController();
+	const pending = delivery.send("Pi finished", "Obsolete", "Glass", controller.signal);
+	controller.abort();
+	release(JSON.stringify([HOLI_SESSION]));
+	await pending;
+	assert.equal(calls.filter(args => args[1] === "notify").length, 0);
+	await delivery.send("Pi finished", "Current", "Glass");
+	assert.equal(calls.filter(args => args[1] === "notify").length, 1);
 });

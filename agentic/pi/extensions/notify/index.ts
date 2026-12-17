@@ -184,66 +184,74 @@ function removeNotification(group: string): void {
 	}
 }
 
-function notifyViaITerm(title: string, body: string, sound: string): void {
-	if (process.env.TERM_PROGRAM !== "iTerm.app") return;
-	const rawSessionID = process.env.ITERM_SESSION_ID;
-	if (!rawSessionID) return;
-	const sessionID = rawSessionID.slice(rawSessionID.indexOf(":") + 1);
+export function createITermNotifier(
+	isFocused: FocusCheck = isOriginatingITermPaneFocused,
+	launch: typeof spawn = spawn,
+): NotificationSender {
+	return (title, body, sound, signal) => {
+		if (signal?.aborted) return;
+		if (process.env.TERM_PROGRAM !== "iTerm.app") return;
+		const rawSessionID = process.env.ITERM_SESSION_ID;
+		if (!rawSessionID) return;
+		const sessionID = rawSessionID.slice(rawSessionID.indexOf(":") + 1);
 
-	const focusScript = `
-		on run argv
-			set targetID to item 1 of argv
-			tell application "iTerm2"
-				repeat with aWindow in windows
-					repeat with aTab in tabs of aWindow
-						repeat with aSession in sessions of aTab
-							if id of aSession is targetID then
-								activate
-								select aTab
-								select aSession
-								-- Selecting the window last gives it keyboard focus.
-								-- Selecting a session alone only activates its pane within the tab.
-								select aWindow
-								return
-							end if
+		const focusScript = `
+			on run argv
+				set targetID to item 1 of argv
+				tell application "iTerm2"
+					repeat with aWindow in windows
+						repeat with aTab in tabs of aWindow
+							repeat with aSession in sessions of aTab
+								if id of aSession is targetID then
+									activate
+									select aTab
+									select aSession
+									-- Selecting the window last gives it keyboard focus.
+									-- Selecting a session alone only activates its pane within the tab.
+									select aWindow
+									return
+								end if
+							end repeat
 						end repeat
 					end repeat
-				end repeat
-			end tell
-		end run
-	`.trim();
-	const clickCommand = `/usr/bin/osascript -e ${quoteForShell(focusScript)} ${quoteForShell(sessionID)}`;
+				end tell
+			end run
+		`.trim();
+		const clickCommand = `/usr/bin/osascript -e ${quoteForShell(focusScript)} ${quoteForShell(sessionID)}`;
 
-	const sendNotification = () => {
-		try {
-			// terminal-notifier treats leading JSON/quote/bracket characters as
-			// argument syntax unless escaped (e.g. {"detail":"Rate limit exceeded"}).
-			const message = /^[{[('"]/.test(body) ? `\\${body}` : body;
-			const group = `pi-${process.pid}-${Date.now()}-${++notificationSequence}`;
-			const p = spawn(
-				"terminal-notifier",
-				["-title", title, "-message", message, "-sound", sound, "-execute", clickCommand, "-group", group],
-				{ stdio: "ignore", detached: true },
-			);
-			p.on("error", () => {});
-			p.unref();
-			let track = dismissalTrackers.get(sessionID);
-			if (!track) {
-				track = createDismissalTracker(sessionID, isOriginatingITermPaneFocused, removeNotification);
-				dismissalTrackers.set(sessionID, track);
+		const sendNotification = () => {
+			try {
+				// terminal-notifier treats leading JSON/quote/bracket characters as
+				// argument syntax unless escaped (e.g. {"detail":"Rate limit exceeded"}).
+				const message = /^[{[('"]/.test(body) ? `\\${body}` : body;
+				const group = `pi-${process.pid}-${Date.now()}-${++notificationSequence}`;
+				const p = launch(
+					"terminal-notifier",
+					["-title", title, "-message", message, "-sound", sound, "-execute", clickCommand, "-group", group],
+					{ stdio: "ignore", detached: true },
+				);
+				p.on("error", () => {});
+				p.unref();
+				let track = dismissalTrackers.get(sessionID);
+				if (!track) {
+					track = createDismissalTracker(sessionID, isOriginatingITermPaneFocused, removeNotification);
+					dismissalTrackers.set(sessionID, track);
+				}
+				track(group);
+			} catch {
+				// Best-effort: don't fail the agent when terminal-notifier is unavailable.
 			}
-			track(group);
-		} catch {
-			// Best-effort: don't fail the agent when terminal-notifier is unavailable.
-		}
-	};
+		};
 
-	// Treat the focus check as best-effort. If AppleScript fails or times out,
-	// show the notification rather than risk silently losing an alert.
-	isOriginatingITermPaneFocused(sessionID, (focused) => {
-		if (!focused) sendNotification();
-	});
+		// Treat the focus check as best-effort. If AppleScript fails or times out,
+		// show the notification rather than risk silently losing an alert.
+		isFocused(sessionID, (focused) => {
+			if (!focused && !signal?.aborted) sendNotification();
+		});
+	};
 }
+
+const notifyViaITerm = createITermNotifier();
 
 function savedOrigin(ctx: ExtensionContext): NotificationOrigin | undefined {
 	for (const entry of [...ctx.sessionManager.getEntries()].reverse()) {
@@ -257,12 +265,12 @@ function savedOrigin(ctx: ExtensionContext): NotificationOrigin | undefined {
 	return undefined;
 }
 
-async function notify(title: string, body: string, sound: string): Promise<void> {
+async function notify(title: string, body: string, sound: string, signal?: AbortSignal): Promise<void> {
 	if (!IS_MACOS || !hasUI) return;
 	// Prefix the title with the session name if available (format: "Session — Title")
 	const name = getSessionName();
 	const fullTitle = name ? `${name} — ${title}` : title;
-	await delivery?.send(fullTitle, body, sound);
+	await delivery?.send(fullTitle, body, sound, signal);
 }
 
 function truncate(s: string, max = 120): string {
@@ -307,6 +315,8 @@ export default function (
 	if (!IS_MACOS) return;
 
 	let activeSessionId: string | undefined;
+	let completionAlerts = new AbortController();
+	const cancelCompletion = () => { completionAlerts.abort(); completionAlerts = new AbortController(); };
 	const background = new Map<string, number>();
 	pi.events.on("background:state", (value) => {
 		const data = value as { owner: string; sessionId: string; count: number };
@@ -319,19 +329,20 @@ export default function (
 		hasUI = ctx.hasUI;
 		sessionManager = ctx.sessionManager;
 		if (completion.outcome === "finished") {
-			if (!background.size) send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED);
-		} else send("Pi failed", "Loop stopped before completion.", SOUND_FAILED);
+			if (!background.size) send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED, completionAlerts.signal);
+		} else send("Pi failed", "Loop stopped before completion.", SOUND_FAILED, completionAlerts.signal);
 	});
-	pi.on("session_shutdown", unsubscribeCompletion);
+	pi.on("session_shutdown", () => { completionAlerts.abort(); unsubscribeCompletion(); });
 	let loopIteration = false;
 	let ending: AgentEndEvent | undefined;
-	pi.on("agent_start", () => { loopIteration = isLoopActive(); ending = undefined; });
+	pi.on("agent_start", () => { cancelCompletion(); loopIteration = isLoopActive(); ending = undefined; });
 	let retrying = false;
 	pi.events.on(RETRY_STATE_EVENT, (data) => {
 		retrying = (data as { retrying: boolean }).retrying;
 	});
 
 	pi.on("session_start", async (_event, ctx) => {
+		cancelCompletion();
 		ending = undefined;
 		activeSessionId = ctx.sessionManager.getSessionId();
 		background.clear();
@@ -441,17 +452,17 @@ export default function (
 			)
 				return;
 			const detail = errorMessage ? truncate(errorMessage) : stopReason;
-			await send("Pi failed", detail, SOUND_FAILED);
+			await send("Pi failed", detail, SOUND_FAILED, completionAlerts.signal);
 		} else {
 			// Only notify on success if no errors occurred during the turn.
 			// Check for any tool results with isError: true — if the agent
 			// recovered and finished anyway, skip the "finished" notification.
 			const hadToolErrors = msgs.some((m) => {
 				const toolMsg = m as { role?: string; isError?: boolean };
-				return toolMsg?.role === "tool" && toolMsg.isError === true;
+				return toolMsg?.role === "toolResult" && toolMsg.isError === true;
 			});
 			if (hadToolErrors || background.size > 0) return;
-			await send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED);
+			await send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED, completionAlerts.signal);
 		}
 	});
 }

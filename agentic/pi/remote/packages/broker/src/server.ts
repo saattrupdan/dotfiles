@@ -107,7 +107,16 @@ export async function createBroker(
       event = { ...event, type: "resnapshot", data: null };
     socket.send(JSON.stringify(event));
   }
+  const pendingPush = new Map<string, AbortController>();
   const publish = (event: StreamEvent) => {
+    const loopIteration = event.type === "agent_settled" &&
+      ((event.data as { loopIteration?: boolean } | null)?.loopIteration ??
+        store.session(event.sessionId ?? "")?.loop);
+    if (event.sessionId && !loopIteration &&
+      ["agent_start", "agent_settled", "loop_completed", "prompt", "prompt.expired", "session.hidden"].includes(event.type)) {
+      pendingPush.get(event.sessionId)?.abort();
+      pendingPush.delete(event.sessionId);
+    }
     for (const [socket, client] of clients) {
       if (
         event.sessionId &&
@@ -124,15 +133,20 @@ export async function createBroker(
         (event.data as { backgroundJobs?: boolean } | null)?.backgroundJobs !== true &&
         (event.data as { worktreeHandoff?: boolean } | null)?.worktreeHandoff !==
           true &&
-        !(
-          (event.data as { loopIteration?: boolean } | null)?.loopIteration ??
-          store.session(event.sessionId ?? "")?.loop
-        )) ||
+        !loopIteration) ||
       event.type === "loop_completed" ||
-      event.type === "prompt" ||
+      (event.type === "prompt" &&
+        ((event.data as { state?: string } | null)?.state ?? "pending") === "pending") ||
       event.type === "prompt.expired"
-    )
-      void notify(event);
+    ) {
+      if (!event.sessionId) return;
+      const sessionId = event.sessionId;
+      const controller = new AbortController();
+      pendingPush.set(sessionId, controller);
+      void notify(event, controller.signal).finally(() => {
+        if (pendingPush.get(sessionId) === controller) pendingPush.delete(sessionId);
+      });
+    }
   };
   const auth = new Auth(store, config, (device, suspended = false) => {
     for (const [socket, client] of clients)
@@ -703,11 +717,13 @@ export async function createBroker(
     store.db.prepare("DELETE FROM settings WHERE key LIKE ?").run(`push:${a.device}:%`);
     return { unsubscribed: true };
   });
-  async function notify(event: StreamEvent) {
+  async function notify(event: StreamEvent, signal: AbortSignal) {
     for (const row of store.db
       .prepare("SELECT key,value FROM settings WHERE key LIKE 'push:%'")
       .all()) {
+      if (signal.aborted) return;
       if (!(await phoneNotificationsAllowed())) continue;
+      if (signal.aborted) return;
       if (store.setting(row.key as string) !== row.value) continue;
       const session = event.sessionId ? store.session(event.sessionId) : undefined;
       if (!session || !inDeploymentScope(config, session) || !recent(session)) continue;
@@ -926,6 +942,8 @@ export async function createBroker(
   if (ipc) await connections.listen();
   app.addHook("onClose", async () => {
     clearInterval(timer);
+    for (const controller of pendingPush.values()) controller.abort();
+    pendingPush.clear();
     for (const socket of clients.keys()) socket.close(1001, "broker_restart");
     if (ipc) await connections.close();
     store.close();
