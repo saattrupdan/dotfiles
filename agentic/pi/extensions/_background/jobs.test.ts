@@ -371,6 +371,25 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 		} finally { await f.close(); }
 	});
 
+	await t.test("background Python leaves the shared uv cache available for cleanup", async () => {
+		const cache = await mkdtemp(path.join(os.tmpdir(), "pi-background-cache-"));
+		const previous = process.env.UV_CACHE_DIR;
+		process.env.UV_CACHE_DIR = cache;
+		const f = fixture();
+		try {
+			const code = "import os, subprocess\nresult = subprocess.run([\"uv\", \"cache\", \"prune\"], env={**os.environ, \"UV_LOCK_TIMEOUT\": \"0\"}, capture_output=True, timeout=5)\nprint(result.returncode)";
+			const job = jobOf(await f.call("python", { description: "Check cache availability", code, background: true }));
+			const result = (await f.completion(job.job_id))!;
+			assert.equal(result.details.exit_code, 0, result.details.output);
+			assert.equal(result.details.output.trim(), "0");
+		} finally {
+			await f.close();
+			if (previous === undefined) delete process.env.UV_CACHE_DIR;
+			else process.env.UV_CACHE_DIR = previous;
+			await rm(cache, { recursive: true, force: true });
+		}
+	});
+
 	await t.test("Python preserves large multiline source, cwd, environment, Unicode and failure status without job files", async () => {
 		const f = fixture();
 		try {

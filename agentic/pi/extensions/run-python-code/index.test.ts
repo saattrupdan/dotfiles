@@ -96,6 +96,21 @@ test("rejects invalid aliases, options and timeouts before launching", async () 
 	await assert.rejects(run({ code: "pass" }, os.tmpdir(), AbortSignal.abort()), /cancelled/);
 });
 
+test("local Python execution leaves the shared uv cache available for cleanup", async () => {
+	const cache = await mkdtemp(path.join(os.tmpdir(), "pi-python-cache-"));
+	const previous = process.env.UV_CACHE_DIR;
+	process.env.UV_CACHE_DIR = cache;
+	try {
+		const result = await run({ code: "import os, subprocess\nresult = subprocess.run([\"uv\", \"cache\", \"prune\"], env={**os.environ, \"UV_LOCK_TIMEOUT\": \"0\"}, capture_output=True, timeout=5)\nprint(result.returncode)" });
+		assert.equal(result.exitCode, 0, result.output);
+		assert.equal(result.output.trim(), "0");
+	} finally {
+		if (previous === undefined) delete process.env.UV_CACHE_DIR;
+		else process.env.UV_CACHE_DIR = previous;
+		await rm(cache, { recursive: true, force: true });
+	}
+});
+
 test("reports a missing interpreter as an error", async () => {
 	const result = await run({ code: "pass", python: "/missing/python-executable" });
 	assert.notEqual(result.exitCode, 0);

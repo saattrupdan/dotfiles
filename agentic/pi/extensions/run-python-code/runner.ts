@@ -68,8 +68,8 @@ export async function runPythonCode(
 	signal?: AbortSignal,
 ): Promise<PythonResult> {
 	const { timeout, python } = validatePythonInput(input, cwd, signal);
-	const args = ["run", "--", python, "-u", "-c", SUPERVISOR];
 	const remote = input.ssh_alias !== undefined;
+	const args = ["run", ...(remote ? [] : ["--no-cache"]), "--", python, "-u", "-c", SUPERVISOR];
 	const remoteCommand = `${input.cwd ? `cd ${quote(input.cwd)} && ` : ""}exec uv ${args.map(quote).join(" ")}`;
 	const directory = await mkdtemp(path.join(tmpdir(), "pi-python-output-"));
 	const outputPath = path.join(directory, "output.txt");
