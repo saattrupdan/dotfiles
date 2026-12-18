@@ -500,3 +500,67 @@ test("cancelled Holi discovery drops an obsolete alert without suppressing the n
 	await delivery.send("Pi finished", "Current", "Glass");
 	assert.equal(calls.filter(args => args[1] === "notify").length, 1);
 });
+
+
+test("cleanup diagnostics distinguish the silent handoff from a resumed completion without recording content", { skip: process.platform !== "darwin" }, async () => {
+	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const entries: Array<{ type: string; data: Record<string, unknown> }> = [];
+	const notifications: string[] = [];
+	const pi = {
+		events: new EventEmitter(),
+		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler),
+		appendEntry: (type: string, data: Record<string, unknown>) => entries.push({ type, data }),
+	} as unknown as ExtensionAPI;
+	const ctx = { hasUI: true, sessionManager: { getSessionId: () => "cleanup-trace", getSessionName: () => "private-session-name" } } as ExtensionContext;
+	notifyExtension(pi, title => { notifications.push(title); });
+	const emit = async (name: string, event: unknown = {}) => { await handlers.get(name)!(event, ctx); };
+	await emit("session_start");
+	await emit("agent_start");
+	await emit("agent_end", { messages: [{ role: "toolResult", isError: false, details: { worktreeHandoff: true }, content: [{ type: "text", text: "private-tool-result" }] }] });
+	await emit("agent_settled", { aborted: false });
+	assert.deepEqual(notifications, []);
+	assert.ok(entries.some(({ type, data }) => type === "notify:trace" && data.phase === "settled" && data.handoff === true));
+	await emit("agent_start");
+	await emit("agent_end", { messages: [
+		{ role: "custom", customType: "git-worktree-isolation:cleanup-complete", content: "private-continuation" },
+		{ role: "assistant", stopReason: "stop", content: [{ type: "text", text: "private-response" }] },
+	] });
+	await emit("agent_settled", { aborted: false });
+	assert.deepEqual(notifications, ["Pi finished"]);
+	assert.ok(entries.some(({ data }) => data.phase === "settled" && data.cleanupContinuation === true));
+	assert.ok(entries.some(({ data }) => data.phase === "selected" && data.kind === "finished"));
+	assert.ok(!JSON.stringify(entries).includes("private-"));
+});
+
+
+test("notification tracing reports cancellation without running a delivery command", async () => {
+	const records: Array<{ phase: string; fields?: Record<string, unknown> }> = [];
+	const controller = new AbortController();
+	const delivery = createNotificationDelivery(ORIGIN, {
+		env: {}, sendITerm: () => { assert.fail("cancelled delivery"); },
+		runHoli: async args => { assert.equal(args[1], "sessions"); return "[]"; },
+		trace: (phase, fields) => { records.push({ phase, fields }); },
+	});
+	await delivery.ready;
+	controller.abort();
+	await delivery.send("Pi finished", "private-body", "Glass", controller.signal);
+	assert.ok(records.some(record => record.phase === "delivery_skipped" && record.fields?.reason === "cancelled"));
+	assert.ok(!JSON.stringify(records).includes("private-body"));
+});
+
+test("iTerm launch failures remain best-effort and leave content-free diagnostic evidence", { skip: process.platform !== "darwin" }, t => {
+	const previousTerm = process.env.TERM_PROGRAM;
+	const previousSession = process.env.ITERM_SESSION_ID;
+	process.env.TERM_PROGRAM = "iTerm.app";
+	process.env.ITERM_SESSION_ID = "w1:diagnostic-pane";
+	t.after(() => {
+		if (previousTerm === undefined) delete process.env.TERM_PROGRAM; else process.env.TERM_PROGRAM = previousTerm;
+		if (previousSession === undefined) delete process.env.ITERM_SESSION_ID; else process.env.ITERM_SESSION_ID = previousSession;
+	});
+	const records: Array<{ phase: string; fields?: Record<string, unknown> }> = [];
+	const sender = createITermNotifier((_id, done) => done(false), (() => { throw new Error("private-launch-error"); }) as typeof import("node:child_process").spawn,
+		(phase, fields) => { records.push({ phase, fields }); });
+	assert.doesNotThrow(() => sender("Pi finished", "private-body", "Glass"));
+	assert.ok(records.some(record => record.phase === "delivery_failed" && record.fields?.transport === "iterm"));
+	assert.ok(!JSON.stringify(records).includes("private-"));
+});

@@ -51,7 +51,7 @@ import { isAbsolute } from "node:path";
 
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isLoopActive, onLoopCompletion } from "../_loop_state/state.ts";
-import { createNotificationDelivery, type NotificationDelivery, type NotificationOrigin, type NotificationSender } from "./delivery.ts";
+import { createNotificationDelivery, type NotificationDelivery, type NotificationOrigin, type NotificationSender, type NotificationTrace } from "./delivery.ts";
 import { isTransientCodexError, isTransientWebSocketClosure, RETRY_STATE_EVENT } from "../rate-limit-retry/index.ts";
 
 const IS_MACOS = os.platform() === "darwin";
@@ -187,6 +187,7 @@ function removeNotification(group: string): void {
 export function createITermNotifier(
 	isFocused: FocusCheck = isOriginatingITermPaneFocused,
 	launch: typeof spawn = spawn,
+	trace?: NotificationTrace,
 ): NotificationSender {
 	return (title, body, sound, signal) => {
 		if (signal?.aborted) return;
@@ -225,12 +226,13 @@ export function createITermNotifier(
 				// argument syntax unless escaped (e.g. {"detail":"Rate limit exceeded"}).
 				const message = /^[{[('"]/.test(body) ? `\\${body}` : body;
 				const group = `pi-${process.pid}-${Date.now()}-${++notificationSequence}`;
+				trace?.("delivery_attempted", { transport: "iterm" });
 				const p = launch(
 					"terminal-notifier",
 					["-title", title, "-message", message, "-sound", sound, "-execute", clickCommand, "-group", group],
 					{ stdio: "ignore", detached: true },
 				);
-				p.on("error", () => {});
+				p.on("error", () => { trace?.("delivery_failed", { transport: "iterm" }); });
 				p.unref();
 				let track = dismissalTrackers.get(sessionID);
 				if (!track) {
@@ -239,6 +241,7 @@ export function createITermNotifier(
 				}
 				track(group);
 			} catch {
+				trace?.("delivery_failed", { transport: "iterm" });
 				// Best-effort: don't fail the agent when terminal-notifier is unavailable.
 			}
 		};
@@ -246,12 +249,11 @@ export function createITermNotifier(
 		// Treat the focus check as best-effort. If AppleScript fails or times out,
 		// show the notification rather than risk silently losing an alert.
 		isFocused(sessionID, (focused) => {
-			if (!focused && !signal?.aborted) sendNotification();
+			if (focused || signal?.aborted) trace?.("delivery_skipped", { transport: "iterm", reason: signal?.aborted ? "cancelled" : "focused" });
+			else sendNotification();
 		});
 	};
 }
-
-const notifyViaITerm = createITermNotifier();
 
 function savedOrigin(ctx: ExtensionContext): NotificationOrigin | undefined {
 	for (const entry of [...ctx.sessionManager.getEntries()].reverse()) {
@@ -315,6 +317,14 @@ export default function (
 	if (!IS_MACOS) return;
 
 	let activeSessionId: string | undefined;
+	let run = 0;
+	const trace: NotificationTrace = (phase, fields) => {
+		try { pi.appendEntry("notify:trace", { phase, pid: process.pid, run, ...fields }); } catch { return; }
+	};
+	const tracedSend: NotificationSender = (title, body, sound, signal) => {
+		trace("selected", { kind: title === "Pi finished" ? "finished" : title === "Pi failed" ? "failed" : "question" });
+		return send(title, body, sound, signal);
+	};
 	let completionAlerts = new AbortController();
 	const cancelCompletion = () => { completionAlerts.abort(); completionAlerts = new AbortController(); };
 	const background = new Map<string, number>();
@@ -328,14 +338,15 @@ export default function (
 	const unsubscribeCompletion = onLoopCompletion("notify", (completion, ctx) => {
 		hasUI = ctx.hasUI;
 		sessionManager = ctx.sessionManager;
+		trace("loop_completed", { outcome: completion.outcome, backgroundOwners: background.size });
 		if (completion.outcome === "finished") {
-			if (!background.size) send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED, completionAlerts.signal);
-		} else send("Pi failed", "Loop stopped before completion.", SOUND_FAILED, completionAlerts.signal);
+			if (!background.size) tracedSend("Pi finished", "Ready for your next prompt.", SOUND_FINISHED, completionAlerts.signal);
+		} else tracedSend("Pi failed", "Loop stopped before completion.", SOUND_FAILED, completionAlerts.signal);
 	});
 	pi.on("session_shutdown", () => { completionAlerts.abort(); unsubscribeCompletion(); });
 	let loopIteration = false;
 	let ending: AgentEndEvent | undefined;
-	pi.on("agent_start", () => { cancelCompletion(); loopIteration = isLoopActive(); ending = undefined; });
+	pi.on("agent_start", () => { run++; cancelCompletion(); loopIteration = isLoopActive(); ending = undefined; });
 	let retrying = false;
 	pi.events.on(RETRY_STATE_EVENT, (data) => {
 		retrying = (data as { retrying: boolean }).retrying;
@@ -355,7 +366,8 @@ export default function (
 			const saved = savedOrigin(ctx);
 			const origin = saved ?? hostState.origin ?? { cwd: ctx.cwd, conversationId: ctx.sessionManager.getSessionId() };
 			delivery = makeDelivery(origin, {
-				sendITerm: notifyViaITerm,
+				sendITerm: createITermNotifier(undefined, undefined, trace),
+				trace,
 				rememberOrigin: (verified) => {
 					hostState.origin = verified;
 					if (saved?.cwd !== verified.cwd || saved.conversationId !== verified.conversationId) {
@@ -374,7 +386,7 @@ export default function (
 		const input = event.input as { questions?: Array<{ question?: unknown }> } | undefined;
 		const first = input?.questions?.[0]?.question;
 		const preview = typeof first === "string" && first.length > 0 ? truncate(first) : "Pi needs your input.";
-		await send("Pi has a question", preview, SOUND_QUESTION);
+		await tracedSend("Pi has a question", preview, SOUND_QUESTION);
 	});
 
 	// Capture endings, but notify only after native repair/retry continuations settle.
@@ -384,16 +396,22 @@ export default function (
 	pi.on("agent_settled", async (settlement) => {
 		const event = ending;
 		ending = undefined;
+		const msgs = event?.messages ?? [];
+		const last = msgs.at(-1);
+		const handoff = last?.role === "toolResult" && !last.isError &&
+			(last.details as { worktreeHandoff?: boolean } | undefined)?.worktreeHandoff === true;
+		trace("settled", {
+			handoff, aborted: settlement.aborted, ending: Boolean(event), retrying,
+			loopIteration, loopActive: isLoopActive(), backgroundOwners: background.size,
+			cleanupContinuation: msgs.some(message => message.role === "custom" && message.customType === "git-worktree-isolation:cleanup-complete"),
+		});
 		if (!event || settlement.aborted) return;
 		// A quiet retry can finish its low-level agent run before continuing.
 		// Loop iterations also end agent runs without needing user attention.
 		if (retrying || loopIteration || isLoopActive()) return;
-		const msgs = event.messages ?? [];
 		// Cleanup deliberately terminates this run before the launcher resumes it
 		// on main. The accepted tool result marks that handoff, not completion.
-		const last = msgs.at(-1);
-		if (last?.role === "toolResult" && !last.isError &&
-			(last.details as { worktreeHandoff?: boolean } | undefined)?.worktreeHandoff === true) return;
+		if (handoff) return;
 
 		// Skip notifications for extension-injected nudge/block loops. The retry
 		// extension uses the state signal above; other extensions are detected by
@@ -452,7 +470,7 @@ export default function (
 			)
 				return;
 			const detail = errorMessage ? truncate(errorMessage) : stopReason;
-			await send("Pi failed", detail, SOUND_FAILED, completionAlerts.signal);
+			await tracedSend("Pi failed", detail, SOUND_FAILED, completionAlerts.signal);
 		} else {
 			// Only notify on success if no errors occurred during the turn.
 			// Check for any tool results with isError: true — if the agent
@@ -462,7 +480,7 @@ export default function (
 				return toolMsg?.role === "toolResult" && toolMsg.isError === true;
 			});
 			if (hadToolErrors || background.size > 0) return;
-			await send("Pi finished", "Ready for your next prompt.", SOUND_FINISHED, completionAlerts.signal);
+			await tracedSend("Pi finished", "Ready for your next prompt.", SOUND_FINISHED, completionAlerts.signal);
 		}
 	});
 }
