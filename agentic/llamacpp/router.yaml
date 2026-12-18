@@ -7,6 +7,8 @@ security:
 peers:
   strata:
     proxy: http://127.0.0.1:8083
+    timeouts:
+      responseHeader: 3600
     models:
       - qwen4-35b-a3b-uncensored
   llamacpp:
