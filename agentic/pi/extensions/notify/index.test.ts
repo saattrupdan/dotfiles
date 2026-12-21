@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { execFileSync, type ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
@@ -236,6 +236,25 @@ test("headless sessions never discover Holi or deliver notifications", { skip: p
 	await handlers.get("tool_call")!({ toolName: "question", input: {} }, ctx);
 	await handlers.get("agent_end")!({ messages: [] }, ctx);
 	await handlers.get("agent_settled")!({ aborted: false }, ctx);
+});
+
+test("the native iTerm focus check suppresses alerts for the visible pane", { skip: process.platform !== "darwin" || process.env.TERM_PROGRAM !== "iTerm.app" }, async t => {
+	const frontmost = execFileSync("/usr/bin/osascript", ["-e", 'tell application "iTerm2" to get frontmost'], { encoding: "utf8" }).trim();
+	if (frontmost !== "true") { t.skip("iTerm2 must be frontmost for the native focus regression"); return; }
+	const sessionID = execFileSync("/usr/bin/osascript", ["-e", 'tell application "iTerm2" to get id of current session of current window'], { encoding: "utf8" }).trim();
+	const previousSession = process.env.ITERM_SESSION_ID;
+	process.env.ITERM_SESSION_ID = "w1:" + sessionID;
+	t.after(() => {
+		if (previousSession === undefined) delete process.env.ITERM_SESSION_ID; else process.env.ITERM_SESSION_ID = previousSession;
+	});
+	const commands: string[] = [];
+	const sender = createITermNotifier(undefined, ((command: string) => {
+		commands.push(command);
+		return Object.assign(new EventEmitter(), { unref() {} }) as ChildProcess;
+	}) as typeof import("node:child_process").spawn);
+	await sender("Pi finished", "Done", "Glass");
+	await new Promise(resolve => setTimeout(resolve, 1_200));
+	assert.deepEqual(commands, [], "a visible originating pane must not receive an alert");
 });
 
 test("dismisses only the originating pane's pending alerts when it becomes active", () => {

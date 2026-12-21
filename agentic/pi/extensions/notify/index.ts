@@ -88,11 +88,8 @@ function isOriginatingITermPaneFocused(sessionID: string, callback: (focused: bo
 	const script = `
 		on run argv
 			set targetID to item 1 of argv
-			tell application "System Events"
-				if not (exists application process "iTerm2") then return "false"
-				if not frontmost of application process "iTerm2" then return "false"
-			end tell
 			tell application "iTerm2"
+				if not frontmost then return "false"
 				try
 					if id of current session of current window is targetID then return "true"
 				end try
