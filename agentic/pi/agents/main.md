@@ -44,7 +44,6 @@ skills:
   - full-stack
   - github
   - grill-me
-  - guardrails
   - gws
   - handoff
   - hf-cli
@@ -67,7 +66,6 @@ skills:
   - tdd
   - tmux
   - track-work
-  - visual-plan
   - vue
   - web-browse
   - work-autonomously
