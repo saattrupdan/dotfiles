@@ -24,8 +24,7 @@ This skill handles the full lifecycle of mermaid diagrams: interpreting a descri
 ### 2. Decide on an output format
 
 - If the user explicitly requests SVG or PNG, render to that format.
-- If the user doesn't specify, **ask** which format they prefer.
-- Default to PNG if the user says "just show me something."
+- Otherwise use PNG for previews, or follow the destination's established format.
 
 ### 3. Render to the chosen format
 
@@ -122,6 +121,5 @@ Pick a cohesive palette (6–7 distinct colors). Assign one per key node.
 ## Hard rules
 
 - Always save the `.mmd` source file — the user should have the editable source.
-- Always ask for output format preference if the user hasn't specified one.
 - Detect Chrome portably; do not hardcode macOS paths.
 - Do not install mermaid-cli unless it's not already available. Check first.
