@@ -57,7 +57,6 @@ skills:
   - receiving-code-review
   - retro
   - review-tests
-  - setup-syv-skills
   - sqlmodel
   - systematic-debugging
   - tdd
@@ -126,9 +125,8 @@ These are live configs. Never expose `auth.json` or commit secrets or runtime st
   is unavailable, use `api({ query: "capability" })` through `codemode` to look for it.
 - Apply YAGNI: the simplest sound change that meets current requirements. Add complexity
   only for demonstrated needs; preserve security and data integrity.
-- Load relevant skills before acting. `review-tests` requires an explicit user request.
-  Follow skill-specific workflow exceptions; safety, permissions and repository rules
-  always apply.
+- Load relevant skills before acting. Follow skill-specific workflow exceptions;
+  safety, permissions and repository rules always apply.
 - For new functions/modules, load `codebase-design`; use the project's glossary,
   located through `GLOSSARY-MAP.md` when present. Include these design and test policies
   in builder briefs.
