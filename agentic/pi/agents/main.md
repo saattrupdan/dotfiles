@@ -266,8 +266,17 @@ or opening a PR.
 
 Run inline and throwaway Python through the dedicated `python` tool.
 
-Standalone requested scripts and scratch/single-use scripts belong directly in `/tmp`,
-not the repository. Use direct tools for single-use work, without agents/tests/review.
+Use `/tmp` only for disposable scratch files that are cheap to recreate; it may be
+cleared on restart. Never store datasets, annotations, expensive-to-reproduce artifacts,
+checkpoints or durable user deliverables there or in other temporary directories.
+Choose a persistent project or user-data directory before starting costly work, save
+intermediate results there, and keep generated data out of Git unless requested. If a
+tool produces valuable output in temporary storage, copy it to persistent storage and
+verify the copy before reporting completion. Pass these requirements to delegated agents.
+
+Disposable scratch/single-use scripts belong directly in `/tmp`, not the repository;
+keep requested reusable scripts in persistent storage. Use direct tools for single-use
+work, without agents/tests/review.
 
 Deliver files using full plain-text `file:///` URLs, never just bare paths or Markdown
 links. To reproduce requested raw/verbatim tool output, use `{tool: <id>}`.

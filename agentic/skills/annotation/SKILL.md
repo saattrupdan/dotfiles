@@ -18,11 +18,15 @@ All data-access, privacy, provenance, validation, and persistence safeguards bel
 still apply to that work; prototype status does not waive them.
 
 Create a **standalone, keyboard-first HTML file** for the specific annotation job. Build
-it directly under `/tmp`, not in a repository. Use stable example IDs as annotation keys
-so reordering a queue never shifts decisions. Keep the page self-contained: embed CSS,
-JavaScript and example metadata; use no CDN, build step or public network service. A
-private token-gated loopback server may serve local images and receive autosaves when
-the task needs them.
+it directly under `/tmp` only when the HTML is disposable and cheap to recreate;
+otherwise use a persistent project or user-data directory. Never keep datasets,
+annotations, queue manifests, autosaves or costly generated artifacts in `/tmp` or
+other temporary storage, even when the interface lives there. Choose persistent data
+and autosave paths before starting work; do not commit generated data unless requested.
+Use stable example IDs as annotation keys so reordering a queue never shifts decisions.
+Keep the page self-contained: embed CSS, JavaScript and example metadata; use no CDN,
+build step or public network service. A private token-gated loopback server may serve
+local images and receive autosaves when the task needs them.
 
 ## Dan's interface preferences
 
@@ -108,5 +112,6 @@ and reviewed counts, multi-label edits, `Next`/Enter, Shift+Enter, Shift+Tab rem
 unbound, model-label conflicts, drag thresholds, storage failure/retry, autosave and
 cursor restoration after reload, and exclusion of already-reviewed or forbidden IDs.
 Confirm the server rejects unlisted IDs and that the HTML, queue and storage keys agree.
-Give Dan the full `file:///tmp/...html` URL and tell him to reload an existing tab after
-a page update.
+Confirm autosave files are in persistent storage and survive restarting the service.
+Give Dan the full `file:///` URL of the HTML file and tell him to reload an existing tab
+after a page update.
