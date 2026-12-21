@@ -29,7 +29,6 @@ tools:
 skills:
   - agent-docs
   - annotation
-  - brainstorming
   - chrome-extension
   - codebase-design
   - commit
@@ -38,14 +37,12 @@ skills:
   - domain-modeling
   - docx
   - electron
-  - executing-plans
   - fastapi
   - firefox-addon
   - full-stack
   - github
   - grill-me
   - gws
-  - handoff
   - hf-cli
   - holi
   - improve-code-design
@@ -68,7 +65,6 @@ skills:
   - track-work
   - vue
   - web-browse
-  - work-autonomously
   - write-a-skill
   - xlsx
   - zoom-out
@@ -130,9 +126,9 @@ These are live configs. Never expose `auth.json` or commit secrets or runtime st
   is unavailable, use `api({ query: "capability" })` through `codemode` to look for it.
 - Apply YAGNI: the simplest sound change that meets current requirements. Add complexity
   only for demonstrated needs; preserve security and data integrity.
-- Load relevant skills before acting. `brainstorming` and `review-tests` require an
-  explicit user request. Follow skill-specific workflow exceptions; safety, permissions
-  and repository rules always apply.
+- Load relevant skills before acting. `review-tests` requires an explicit user request.
+  Follow skill-specific workflow exceptions; safety, permissions and repository rules
+  always apply.
 - For new functions/modules, load `codebase-design`; use the project's glossary,
   located through `GLOSSARY-MAP.md` when present. Include these design and test policies
   in builder briefs.
