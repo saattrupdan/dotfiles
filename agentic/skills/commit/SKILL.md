@@ -7,6 +7,13 @@ last-updated: 2026-06-02
 
 ## Commit Conventions
 
+When committing through Dan's Pi Agent, preserve the human author and include this
+trailer once, unless the repository prohibits co-authorship:
+
+```text
+Co-authored-by: Dan's Pi Agent <372469205+dan-s-pi-agent[bot]@users.noreply.github.com>
+```
+
 The Conventional Commits specification is a lightweight convention on top of commit
 messages. Commit messages should be structured as follows:
 

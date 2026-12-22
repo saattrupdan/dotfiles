@@ -30,6 +30,14 @@ Official CLI to GitHub. Install from https://cli.github.com/
 
 ## Auth
 
+On Dan's Mac, use plain `gh` through Pi's launcher. It authenticates as saattrupdan
+via Dan's Pi Agent. Never switch to a personal token or browser to bypass missing
+app permissions. Report the missing installation or permission instead. For expired
+authorization use `gh pi-login`, approve on GitHub, then run `gh pi-confirm`. Never print
+tokens or inspect the session file. Restart long-running watches after token expiry.
+
+The following manual login examples are not for Pi:
+
 ```bash
 gh auth login                     # Interactive OAuth (default: github.com)
 gh auth login --hostname HOST     # GitHub Enterprise
