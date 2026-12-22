@@ -228,12 +228,6 @@ watch(
   },
 );
 watch(
-  () => auth.connectionFailed,
-  (failed) => {
-    if (failed) offline.failed();
-  },
-);
-watch(
   () => offline.revision,
   () => {
     if (!refreshingCopy) void auth.reconnect().then(refreshCopy);

@@ -35,6 +35,7 @@ export const useAuth = defineStore("auth", () => {
   const name = ref("");
   let background = 0;
   let lastPresence = 0;
+  let consecutiveFailures = 0;
   function clear(preserveDrafts = false) {
     authGeneration++;
     queuedGeneration = undefined;
@@ -46,13 +47,15 @@ export const useAuth = defineStore("auth", () => {
   }
   async function request<T = unknown>(
     url: string,
-    options: RequestInit = {},
+    { offlineSync = false, ...options }: RequestInit & { offlineSync?: boolean } = {},
   ): Promise<T> {
     if (options.signal?.aborted) throw options.signal.reason;
     const controller = new AbortController();
     pendingRequests.add(controller);
     const foreground =
-      !options.keepalive && !["/auth/presence", "/auth/lock"].includes(url);
+      !offlineSync &&
+      !options.keepalive &&
+      !["/auth/presence", "/auth/lock"].includes(url);
     if (foreground) pending.value++;
     const abort = () => controller.abort(options.signal?.reason);
     options.signal?.addEventListener("abort", abort, { once: true });
@@ -110,10 +113,11 @@ export const useAuth = defineStore("auth", () => {
           throw new ConnectionError(
             "Can't connect to the Pi Remote server on your Mac; it is unavailable. Retrying the connection automatically.",
           );
-        online.value = true;
-        connectionFailed.value = false;
-        if (!result.ok) {
-          if (result.status === 423 || result.status === 401) {
+        const locked = result.status === 423 || result.status === 401;
+        if (!offlineSync || locked) {
+          consecutiveFailures = 0;
+          connectionFailed.value = false;
+          if (locked) {
             if (result.status === 401) {
               for (const purge of unpairs) purge();
               paired.value = false;
@@ -123,15 +127,24 @@ export const useAuth = defineStore("auth", () => {
             pendingRequests.delete(controller);
             clear();
           }
-          throw new Error(data.error ?? failure);
+          online.value = true;
         }
+        if (!result.ok) throw new Error(data.error ?? failure);
         return data as T;
       };
       return await Promise.race([perform(), cancelled]);
     } catch (e) {
       if (e instanceof TypeError || e instanceof ConnectionError) {
-        online.value = false;
-        connectionFailed.value = true;
+        if (
+          !offlineSync &&
+          (!unlocked.value ||
+            !networkAvailable.value ||
+            (url === "/auth/presence" && Date.now() - lastPresence > 45000) ||
+            ++consecutiveFailures >= 2)
+        ) {
+          connectionFailed.value = true;
+          online.value = false;
+        }
         if (e instanceof ConnectionError) throw e;
         throw new ConnectionError(
           !networkAvailable.value

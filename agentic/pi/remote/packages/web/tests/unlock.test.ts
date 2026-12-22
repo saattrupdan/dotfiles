@@ -2,6 +2,7 @@ import test, { mock } from "node:test";
 import assert from "node:assert/strict";
 import { createPinia, setActivePinia } from "pinia";
 import { useSessions } from "../src/frontend/stores/sessions.ts";
+import { useOffline } from "../src/frontend/stores/offline.ts";
 import { useAuth } from "../src/frontend/stores/auth.ts";
 
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -86,6 +87,79 @@ function fixture(get: () => Promise<unknown> = async () => credential()) {
     },
   };
 }
+
+test("failed offline copy updates do not interrupt live reading", async () => {
+  const f = fixture();
+  try {
+    await f.auth.initialize();
+    const offline = useOffline();
+    mock.method(globalThis, "fetch", async () => {
+      throw new TypeError("Network unavailable");
+    });
+    await offline.synchronize();
+    await offline.synchronize();
+    mock.timers.tick(10001);
+    assert(f.auth.online);
+    assert(!offline.active);
+  } finally {
+    f.close();
+  }
+});
+
+test("an in-flight offline copy lock response cancels pending fallback", async () => {
+  const f = fixture();
+  try {
+    await f.auth.initialize();
+    const offline = useOffline();
+    const lock = Promise.withResolvers<Response>();
+    mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.includes("/offline-catalog")) return lock.promise;
+      throw new TypeError("Network unavailable");
+    });
+    const syncing = offline.synchronize();
+    await assert.rejects(f.auth.request("/sessions"), /connect/i);
+    await assert.rejects(f.auth.request("/sessions"), /connect/i);
+    assert(!f.auth.online);
+    lock.resolve(new Response('{"error":"locked"}', { status: 423 }));
+    await syncing;
+    assert(!f.auth.unlocked);
+    mock.timers.tick(10001);
+    assert(!offline.active);
+  } finally {
+    f.close();
+  }
+});
+
+test("live reading tolerates a single failure and cancels fallback on recovery", async () => {
+  const f = fixture();
+  const original = globalThis.fetch;
+  try {
+    await f.auth.initialize();
+    const offline = useOffline();
+    mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.endsWith("/sessions")) throw new TypeError("Network unavailable");
+      return original(url);
+    });
+    const fail = () => assert.rejects(f.auth.request("/sessions"), /connect/i);
+    await fail();
+    assert(f.auth.online);
+    await f.auth.request("/me");
+    await fail();
+    assert(f.auth.online);
+    await fail();
+    assert(!f.auth.online);
+    mock.timers.tick(9000);
+    await f.auth.request("/me");
+    mock.timers.tick(1001);
+    assert(!offline.active);
+    await fail();
+    await fail();
+    mock.timers.tick(10001);
+    assert(offline.active);
+  } finally {
+    f.close();
+  }
+});
 
 test("a paired app opens and resumes without calling biometric browser APIs", async () => {
   let prompts = 0;
@@ -259,7 +333,7 @@ for (const body of ["", '{"error":"launch_timeout_check_mac"}'])
         f.auth.request("/sessions", { method: "POST", body: "{}" }),
         body ? /launch_timeout_check_mac/ : /connect/i,
       );
-      assert.equal(f.auth.connectionFailed, !body);
+      assert.equal(f.auth.connectionFailed, false);
       mock.timers.tick(15000);
       await flush();
       await flush();

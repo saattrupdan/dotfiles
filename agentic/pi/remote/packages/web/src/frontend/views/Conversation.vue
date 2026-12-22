@@ -438,7 +438,6 @@ async function load(initial = true) {
       if (!disposed && expected === loadGeneration) opening.value = false;
     });
   } catch (e) {
-    if (!auth.online) offline.failed();
     if (!disposed && expected === loadGeneration)
       loadError.value = (e as Error).message;
     if (expected === loadGeneration) opening.value = false;

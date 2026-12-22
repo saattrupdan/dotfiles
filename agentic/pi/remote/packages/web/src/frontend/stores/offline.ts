@@ -1,5 +1,5 @@
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { useAuth, onUnpair } from "./auth.ts";
 import {
   OfflineLibrary,
@@ -132,6 +132,7 @@ export const useOffline = defineStore("offline", () => {
           if (!proof) continue;
           const check = await auth.request<HistoryPage>(
             `/sessions/${summary.sessionId}/history?window=latest${proof}`,
+            { offlineSync: true },
           );
           if (expected !== generation || suppressed || !auth.unlocked) return;
           if (!check.anchorFound) continue;
@@ -184,6 +185,7 @@ export const useOffline = defineStore("offline", () => {
         removed: string[];
       }>(
         `/offline-catalog?retained=${copies.value.map((row) => row.sessionId).join(",")}`,
+        { offlineSync: true },
       );
       if (
         expected !== generation ||
@@ -205,6 +207,7 @@ export const useOffline = defineStore("offline", () => {
         try {
           const page = await auth.request<HistoryPage>(
             `/sessions/${summary.sessionId}/history?window=latest`,
+            { offlineSync: true },
           );
           if (
             expected !== generation ||
@@ -217,7 +220,7 @@ export const useOffline = defineStore("offline", () => {
         } catch (e) {
           if (e instanceof Error && e.message === "session_not_found")
             await remove([summary.sessionId]);
-          if (!auth.online) break;
+          else break;
         }
       }
     } catch {
@@ -244,9 +247,17 @@ export const useOffline = defineStore("offline", () => {
     deadline = undefined;
     active.value = false;
   }
-  function failed() {
-    begin();
-  }
+  watch(
+    () => auth.connectionFailed,
+    (failed, _, onCleanup) => {
+      if (!failed || active.value) return;
+      const timer = setTimeout(() => {
+        active.value = true;
+      }, 10000);
+      onCleanup(() => clearTimeout(timer));
+    },
+    { flush: "sync" },
+  );
   function requestRefresh() {
     revision.value++;
   }
@@ -266,7 +277,6 @@ export const useOffline = defineStore("offline", () => {
     synchronize,
     begin,
     complete,
-    failed,
     requestRefresh,
   };
 });
