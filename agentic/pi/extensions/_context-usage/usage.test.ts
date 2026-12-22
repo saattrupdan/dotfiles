@@ -29,11 +29,11 @@ test("fresh conversations display zero without counting system instructions", ()
 	}
 });
 
-test("first prompt usage excludes hidden declarations without changing session history", () => {
-	const { ctx, pi, sessionManager, visible } = fixture();
+test("first prompt stays at zero until reported usage without changing session history", () => {
+	const { ctx, pi, sessionManager } = fixture();
 	const prompt = { role: "user" as const, content: "Hi", timestamp: 1 };
 	sessionManager.appendMessage(prompt);
-	const expected = estimateTokens(visible) + estimateTokens(prompt);
+	const expected = 0;
 	assert.deepEqual(displayedContextUsage(ctx, pi), { tokens: expected, contextWindow: 100000, percent: expected / 1000 });
 	assert.equal(sessionManager.buildSessionProjection().messages[0].role, "system");
 	assert.equal((sessionManager.buildSessionProjection().messages[0] as SystemMessage).toolsAdded?.length, 2);
@@ -62,14 +62,14 @@ test("context edits invalidate earlier usage and reestimate visible context", ()
 });
 
 test("failed responses never anchor usage", () => {
-	const { ctx, pi, sessionManager, visible } = fixture();
+	const { ctx, pi, sessionManager } = fixture();
 	sessionManager.appendMessage(assistant("error"));
-	assert.equal(displayedContextUsage(ctx, pi)?.tokens, estimateTokens(visible));
+	assert.equal(displayedContextUsage(ctx, pi)?.tokens, 0);
 });
 
 test("unknown post-compaction usage and direct-tool profiles keep native behavior", () => {
 	const { ctx, pi, native, sessionManager } = fixture([]);
-	sessionManager.appendMessage({ role: "user", content: "Hi", timestamp: 1 });
+	sessionManager.appendMessage(assistant());
 	assert.equal(displayedContextUsage(ctx, pi), native);
 	const unknown = { tokens: null, contextWindow: 100000, percent: null };
 	assert.equal(displayedContextUsage({ ...ctx, getContextUsage: () => unknown } as ExtensionContext, pi), unknown);

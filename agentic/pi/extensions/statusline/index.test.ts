@@ -7,7 +7,7 @@ import test from "node:test";
 
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 
-import type { ExtensionAPI, ExtensionContext, ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionAPI, type ExtensionContext, type ReadonlyFooterDataProvider } from "@earendil-works/pi-coding-agent";
 import statusline, { readCurrentBranch, wrapStatusline } from "./index.ts";
 
 test("footer groups background task descriptions with separators across extension runtimes", () => {
@@ -31,6 +31,46 @@ test("footer groups background task descriptions with separators across extensio
 		statuses.delete("background-jobs:bash");
 		statuses.delete("background-jobs:python");
 		assert.doesNotMatch(footer!.render(200).join(" "), /🐝/);
+	} finally {
+		footer?.dispose();
+		hooks.get("session_shutdown")!({}, ctx);
+		if (previous === undefined) delete process.env.PI_SANDBOX; else process.env.PI_SANDBOX = previous;
+	}
+});
+
+test("footer stays at zero through the first request until the model reports usage", () => {
+	const previous = process.env.PI_SANDBOX;
+	process.env.PI_SANDBOX = "1";
+	const sessionManager = SessionManager.inMemory();
+	sessionManager.appendMessage({ role: "system", content: "Startup instructions", timestamp: 0 });
+	const hooks = new Map<string, (event: unknown, ctx: ExtensionContext) => void>();
+	let footer: { render(width: number): string[]; dispose(): void } | undefined;
+	const theme = { fg: (_color: string, text: string) => text };
+	const tui = { children: [], requestRender() {}, removeChild() {} };
+	const ctx = {
+		hasUI: true, cwd: "/tmp", sessionManager,
+		getContextUsage: () => ({ tokens: 5000, contextWindow: 100000, percent: 5 }),
+		ui: { setFooter: (factory: (tui: unknown, theme: unknown, data: ReadonlyFooterDataProvider) => NonNullable<typeof footer>) => { footer = factory(tui, theme, { getExtensionStatuses: () => new Map() } as unknown as ReadonlyFooterDataProvider); } },
+	} as unknown as ExtensionContext;
+	const pi = {
+		on: (name: string, callback: (event: unknown, ctx: ExtensionContext) => void) => hooks.set(name, callback),
+		getSettings: () => ({ codemode: { mode: "only" } }),
+		getActiveTools: () => ["codemode", "read"],
+		getAllTools: () => [{ name: "read", exposure: "codemode" }],
+	} as unknown as ExtensionAPI;
+	try {
+		statusline(pi);
+		hooks.get("session_start")!({}, ctx);
+		assert.match(stripTerminalSequences(footer!.render(200).join(" ")), /0 \/ 100k.*\(0%\)/);
+		sessionManager.appendMessage({ role: "user", content: "Hi", timestamp: 1 });
+		hooks.get("agent_start")!({}, ctx);
+		assert.match(stripTerminalSequences(footer!.render(200).join(" ")), /0 \/ 100k.*\(0%\)/);
+		sessionManager.appendMessage({
+			role: "assistant", content: [{ type: "text", text: "Hi" }], stopReason: "stop",
+			api: "openai-completions", provider: "test", model: "test", timestamp: 2,
+			usage: { input: 4000, output: 100, cacheRead: 0, cacheWrite: 0, totalTokens: 4100, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
+		});
+		assert.match(stripTerminalSequences(footer!.render(200).join(" ")), /4k \/ 100k.*\(4%\)/);
 	} finally {
 		footer?.dispose();
 		hooks.get("session_shutdown")!({}, ctx);

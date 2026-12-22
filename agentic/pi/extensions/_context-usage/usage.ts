@@ -4,9 +4,9 @@ import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 export function displayedContextUsage(ctx: ExtensionContext, pi: Pick<ExtensionAPI, "getSettings" | "getActiveTools" | "getAllTools">) {
 	const native = ctx.getContextUsage();
 	if (!native) return native;
-	const projection = ctx.sessionManager.buildSessionProjection();
-	if (projection.messages.every(message => message.role === "system")) return { ...native, tokens: 0, percent: 0 };
 	if (native.tokens === null) return native;
+	const projection = ctx.sessionManager.buildSessionProjection();
+	if (!projection.messages.some(message => message.role === "assistant" && message.stopReason !== "error" && message.stopReason !== "aborted" && calculateContextTokens(message.usage) > 0)) return { ...native, tokens: 0, percent: 0 };
 	if (pi.getSettings().codemode?.mode !== "only") return native;
 	const active = new Set(pi.getActiveTools());
 	if (!active.has("codemode")) return native;
