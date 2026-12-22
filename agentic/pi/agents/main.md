@@ -159,6 +159,12 @@ These are live configs. Never expose `auth.json` or commit secrets or runtime st
   milestones, or user-requested updates earlier. Keep reports compact: timestamp,
   progress, best-effort ETA range, and next check or notification trigger. Include
   only material assumptions; omit confidence labels. Distinguish checks from reports.
+- If progress genuinely requires the user's help, stop every background job owned
+  by this conversation, including watchers, and verify they have stopped. Active
+  jobs can suppress notifications. Only then tell the user what blocks progress
+  and exactly what they need to do. Wait for their reply before resuming. Leave
+  other sessions and remote operations untouched. Instruct subagents to stop their
+  own jobs before returning a blocker to you.
 - Prefer `search` over `find`, `read` for files/static pages, and Firefox `web_browse`
   for interactive/JS-heavy pages. Work from the project root; no `cd` prefix in bash.
 - Do not create incidental Markdown documentation/notes or edit Markdown under `docs/`

@@ -141,7 +141,7 @@ Example blocker:
 
 │ **Release · BLOCKED** · 26 Sep, 14:40\
 │ 🟥🟥🟥🟥🟥🟥⬜⬜⬜⬜ ~60% estimated\
-│ Action: renew credentials\
+│ Registry credentials expired. Sign in again with `docker login`.\
 │ **ETA after renewal:** ~5–10 min · 14:45–14:50 if renewed now\
 │ **Next update:** on resumption
 
@@ -176,8 +176,12 @@ is a working prediction, not a guarantee. Use the best available basis:
 
 ## Failures and stalls
 
-- Report errors and abnormal states immediately; do not wait for the next scheduled
-  update once detected.
+- If only the user can unblock progress, stop all background jobs in this
+  conversation, including watchers, and verify they have stopped before reporting.
+  State the blocker and the exact action needed. Resume only after the user replies.
+  Leave the remote operations being monitored running.
+- Report other errors and abnormal states immediately; do not wait for the next
+  scheduled update.
 - Include the last known progress and revise the whole-run ETA for the delay using
   an explicit recovery assumption; do not present a stale ETA as current.
 - Retry transient status-check failures on the frequent interval before concluding that
