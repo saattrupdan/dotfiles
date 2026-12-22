@@ -21,9 +21,19 @@ function assistant(stopReason: AssistantMessage["stopReason"] = "stop"): Assista
 		usage: { input: 4000, output: 100, cacheRead: 2000, cacheWrite: 50, totalTokens: 6150, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
 }
 
-test("startup usage excludes hidden declarations without changing session history", () => {
+test("fresh conversations display zero without counting system instructions", () => {
+	for (const hiddenTools of [["read"], []]) {
+		const { ctx, pi, sessionManager } = fixture(hiddenTools);
+		assert.deepEqual(displayedContextUsage(ctx, pi), { tokens: 0, contextWindow: 100000, percent: 0 });
+		assert.equal(sessionManager.buildSessionProjection().messages.length, 1);
+	}
+});
+
+test("first prompt usage excludes hidden declarations without changing session history", () => {
 	const { ctx, pi, sessionManager, visible } = fixture();
-	const expected = estimateTokens(visible);
+	const prompt = { role: "user" as const, content: "Hi", timestamp: 1 };
+	sessionManager.appendMessage(prompt);
+	const expected = estimateTokens(visible) + estimateTokens(prompt);
 	assert.deepEqual(displayedContextUsage(ctx, pi), { tokens: expected, contextWindow: 100000, percent: expected / 1000 });
 	assert.equal(sessionManager.buildSessionProjection().messages[0].role, "system");
 	assert.equal((sessionManager.buildSessionProjection().messages[0] as SystemMessage).toolsAdded?.length, 2);
@@ -58,7 +68,8 @@ test("failed responses never anchor usage", () => {
 });
 
 test("unknown post-compaction usage and direct-tool profiles keep native behavior", () => {
-	const { ctx, pi, native } = fixture([]);
+	const { ctx, pi, native, sessionManager } = fixture([]);
+	sessionManager.appendMessage({ role: "user", content: "Hi", timestamp: 1 });
 	assert.equal(displayedContextUsage(ctx, pi), native);
 	const unknown = { tokens: null, contextWindow: 100000, percent: null };
 	assert.equal(displayedContextUsage({ ...ctx, getContextUsage: () => unknown } as ExtensionContext, pi), unknown);

@@ -3,13 +3,15 @@ import { getCurrentSystemMessage } from "@earendil-works/pi-ai";
 
 export function displayedContextUsage(ctx: ExtensionContext, pi: Pick<ExtensionAPI, "getSettings" | "getActiveTools" | "getAllTools">) {
 	const native = ctx.getContextUsage();
-	if (!native || native.tokens === null) return native;
+	if (!native) return native;
+	const projection = ctx.sessionManager.buildSessionProjection();
+	if (projection.messages.every(message => message.role === "system")) return { ...native, tokens: 0, percent: 0 };
+	if (native.tokens === null) return native;
 	if (pi.getSettings().codemode?.mode !== "only") return native;
 	const active = new Set(pi.getActiveTools());
 	if (!active.has("codemode")) return native;
 	const hidden = new Set(pi.getAllTools().filter(tool => active.has(tool.name) && tool.name !== "codemode" && (tool.exposure === "direct" || tool.exposure === "codemode")).map(tool => tool.name));
 	if (hidden.size === 0) return native;
-	const projection = ctx.sessionManager.buildSessionProjection();
 	const branch = ctx.sessionManager.getBranch();
 	const entryIndices = new Map(branch.map((entry, index) => [entry.id, index]));
 	let lastInvalidation = -1;
