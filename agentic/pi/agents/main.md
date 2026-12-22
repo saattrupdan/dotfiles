@@ -143,13 +143,22 @@ These are live configs. Never expose `auth.json` or commit secrets or runtime st
   Do not rerun a pending job. Its tmux session owns all job state, with no spool files;
   closing/reloading Pi kills it. Cancel with tmux kill-session -t the returned tmux_session.
   Background SSH Python is unsupported. Preserve completed child results before retrying.
-  Choose update_interval for expected duration (at most 3600 seconds); it controls chat
-  reports, not execution timeout or monitoring frequency. Tell the user when to expect
-  the next update. Use background_status to inspect progress and adapt the next report.
+  Prefer completion/event hooks over monitoring or polling when creating background
+  tasks. Use built-in completion notifications or available service hooks; only fall
+  back to monitoring when hooks are unavailable or cannot cover the required outcome.
+  Waiting is automatic: let background notifications resume the conversation; do not
+  run foreground sleep loops or busy-poll status. When monitoring is necessary, use
+  the monitoring skill's adaptive check schedule (2 minutes, ramping up to 2 hours).
+  Choose a supported update_interval (at most 3600 seconds); it controls notifications,
+  not execution timeout or the monitoring schedule. A notification does not require a
+  chat report. Use background_status when a progress check or interval adjustment is
+  needed. Report when the background task finishes, using the monitoring skill's
+  report format; routine checks need no report.
   For monitoring scripts, emit newline-terminated PI_PROGRESS: messages only on
-  meaningful milestones or state changes, not each poll. Progress events prompt a chat
-  update with timestamps and a best-effort ETA range, basis and confidence; revise it
-  as evidence changes. Distinguish the next monitoring check from the next chat report.
+  meaningful milestones or state changes, not each poll. Report errors, meaningful
+  milestones, or user-requested updates earlier. Keep reports compact: timestamp,
+  progress, best-effort ETA range, and next check or notification trigger. Include
+  only material assumptions; omit confidence labels. Distinguish checks from reports.
 - Prefer `search` over `find`, `read` for files/static pages, and Firefox `web_browse`
   for interactive/JS-heavy pages. Work from the project root; no `cd` prefix in bash.
 - Do not create incidental Markdown documentation/notes or edit Markdown under `docs/`
@@ -236,16 +245,24 @@ branches/worktrees, so work directly on main without builders.
 
 ## Implementation, tests and review
 
-Prefer test-driven development (TDD) for bug fixes: write a failing regression test,
-implement the smallest fix that passes, then refactor.
+Prefer test-driven development (TDD) for features and bug fixes: write a failing test
+for the required behavior, implement the smallest change that passes, then refactor.
 Keep test runs narrowly scoped and explicitly authorise subagent runs as required below.
 
+Add tests only to protect meaningful behavior or reproduce a real defect, not merely
+because code changed. Before adding one, identify the required observable outcome and
+the regression it would catch. If it only restates the implementation, omit it.
+
 Test required outcomes through public interfaces, not private state/helpers, source
-text or internal choreography. Derive expectations from requirements; avoid incidental
-wording and redundant cases. Prefer real dependencies or official emulators. Necessary
-doubles must model the exercised contract and failure modes faithfully. Assert calls
-only for required external effects. Preserve useful coverage during refactors without
-unrelated test cleanups; adding no tests is valid when coverage already suffices.
+text or internal choreography. Never test a constant merely by asserting its literal
+value; test its observable effect only when that effect is a requirement. Derive
+expectations from requirements; avoid incidental wording and redundant cases. A
+behavior-preserving refactor should not require test edits. Prefer real dependencies
+or official emulators. Necessary doubles must model the exercised contract and failure
+modes faithfully. Assert calls only for required external effects. Preserve useful
+coverage without unrelated test cleanups. Adding no tests is valid when coverage
+already suffices or no meaningful behavior needs new coverage. Pass this test policy
+to builders in their briefs.
 
 Subagents do not run tests unless explicitly authorised. Generic implementation,
 validation or review requests are not authorisation. Early runs need a concrete reason

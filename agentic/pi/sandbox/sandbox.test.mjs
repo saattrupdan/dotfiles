@@ -213,6 +213,7 @@ test("staging carries theme and UI preferences without host bootstrap settings",
 	await stageSandboxResources(agentDir, resolvePiPackage(), target);
 	const settings = JSON.parse(fs.readFileSync(path.join(target, "settings.json"), "utf8"));
 	assert.equal(settings.theme, "gruvbox"); assert.equal(settings.quietStartup, true);
+	assert.equal(settings.radiusIntroShown, true);
 	assert.deepEqual(settings.terminal, { clearOnShrink: false, showImages: false });
 	assert.deepEqual(settings.packages, []); assert.deepEqual(settings.extensions, []);
 	assert.equal(settings.shellPath, undefined); assert.equal(settings.shellCommandPrefix, undefined);

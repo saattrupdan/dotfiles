@@ -96,6 +96,16 @@ of implementation, not incidental notes. Follow repository permissions and safet
 
 # Test design
 
+Prefer test-driven development (TDD) for features and bug fixes: write a failing test
+for the required behavior, implement the smallest change that passes, then refactor.
+Test execution still requires explicit authorization as described below.
+
+- **Do not add tests merely because code changed.** Add one only to protect
+  meaningful behavior or reproduce a real defect. Before adding it, identify the
+  required observable outcome and the regression it would catch. If it only restates
+  the implementation, omit it. Changing a constant does not justify asserting its
+  new literal value; test its observable effect only when that effect is a
+  requirement. Adding no tests is valid.
 - **Test outcomes through public interfaces only.** Exercise public functions,
   classes, APIs, or user workflows with meaningful inputs and assert the required
   results or externally observable effects. Never directly test private helpers or

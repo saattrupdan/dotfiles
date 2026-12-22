@@ -79,7 +79,7 @@ export async function stageSandboxResources(agentDir, pkg, target) {
 	const keys = ["theme", "tuiMode", "quietStartup", "hideThinkingBlock", "collapseChangelog", "editorPaddingX", "autocompleteMaxVisible", "doubleEscapeAction", "defaultThinkingLevel"];
 	const settings = Object.fromEntries(keys.filter((key) => Object.hasOwn(host, key)).map((key) => [key, host[key]]));
 	if (host.terminal) settings.terminal = Object.fromEntries(["clearOnShrink", "showImages"].filter((key) => typeof host.terminal[key] === "boolean").map((key) => [key, host.terminal[key]]));
-	Object.assign(settings, { defaultProjectTrust: "never", packages: [], extensions: [], compaction: { enabled: true } });
+	Object.assign(settings, { radiusIntroShown: true, defaultProjectTrust: "never", packages: [], extensions: [], compaction: { enabled: true } });
 	fs.mkdirSync(path.join(target, "themes"), { recursive: true });
 	if (settings.theme !== undefined) {
 		if (typeof settings.theme !== "string" || !/^[a-zA-Z0-9_-]+$/.test(settings.theme)) throw new Error("Invalid sandbox theme name");

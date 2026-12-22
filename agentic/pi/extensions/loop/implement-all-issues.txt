@@ -29,10 +29,10 @@ Never elevate privileges or bypass repository rules without authorization.
 1. Select an actionable, unassigned candidate: urgent > high > medium >
    unmarked > low; within each tier, prefer partially completed parent groups,
    then older issues. Skip decision-blocked issues and explicit deferrals.
-   Parents are eligible only when all children are closed. Resume associated
-   unfinished PRs instead of creating duplicates. Split oversized issues into
-   linked sub-issues and select one actionable leaf. Already delivered issues
-   need verification and closure, not artificial PRs.
+   Parents are eligible only when all children are closed. Skip issues with
+   an existing open PR; never resume it or create a duplicate. Split oversized
+   issues into linked sub-issues and select one actionable leaf. Already
+   delivered issues need verification and closure, not artificial PRs.
    Read the issue body and labels AND any associated PR body and labels for
    explicit permission to merge without human review. A clear authorization
    label such as `can-be-automatically-reviewed-and-merged` on EITHER the issue
@@ -54,12 +54,22 @@ Never elevate privileges or bypass repository rules without authorization.
    concluding the task cannot proceed. Do not weaken assertions to get green
    results or invent fixes for unreproduced bugs. Apply step 6’s exhausted
    verification fallback to local checks too, not only hosted CI.
+   Run test applications, browsers and servers without stealing GUI focus
+   or interrupting the user's work. Prefer headless, hidden or non-activating
+   launches; disable automatic browser opening for development/test servers.
+   Backgrounding a process alone does not prevent its GUI from activating.
+   Do not activate apps/windows or send global keyboard/mouse input on the
+   user's desktop. Use app-targeted automation or an isolated GUI session
+   for checks that genuinely need focus; do not claim these checks passed
+   from headless substitutes. Resolve the setup autonomously without asking
+   for permission to run tests or take focus. If no non-disruptive approach
+   works, apply the verification recovery/fallback above rather than taking
+   focus. Include these constraints in every delegated testing brief.
 
 4. Load and follow the `github` skill for every PR creation and update.
    Commit, push and open a regular, non-draft PR at the first meaningful
    checkpoint; continue on that PR. Never create a draft or convert a PR to
-   draft because checks fail, are pending or cannot be run. Make resumed
-   drafts ready for review.
+   draft because checks fail, are pending or cannot be run.
    Include “Closes #ISSUE_NUMBER” and copy the issue’s labels. Leave the issue
    open for the PR to close on merge.
    Follow the `github` skill exactly for PR body content. Do not add status
@@ -76,8 +86,8 @@ Never elevate privileges or bypass repository rules without authorization.
    `github` skill to upload/embed it, then verify the published attachment in
    `gh pr view PR_NUMBER --json body`. Keep evidence current after visual fixes.
    This is mandatory for EVERY visually affected PR, with or without a merge
-   authorization label, including resumed PRs. Do not finish the issue, leave
-   it for human review or merge until the body contains the visual evidence.
+   authorization label. Do not finish the issue, leave it for human review
+   or merge until the body contains the visual evidence.
    Step 6’s exhausted-verification fallback does NOT waive this requirement;
    investigate capture/upload failures and try suitable alternatives.
 
@@ -140,10 +150,9 @@ Never elevate privileges or bypass repository rules without authorization.
    review, failure, pause or interruption. Never defer cleanup until PR merge
    or leave it “pending until merged”. Push implementation commits and verify
    the PR head when possible. Return to the base checkout and remove all
-   task-owned local branches/worktrees, including subagents’ copies and task
-   checkouts reused when resuming an existing PR, even if publication failed
-   and unpushed work is lost. An open/unmerged PR or remote branch is never a
-   reason to retain its task-local branch/worktree. Do not archive them as a
+   task-owned local branches/worktrees, including subagents’ copies, even if
+   publication failed and unpushed work is lost. An open/unmerged PR or remote
+   branch is never a reason to retain its task-local branch/worktree. Do not archive them as a
    fallback. Preserve remote branches/PRs and unrelated user work.
    Stop all task-created servers and background processes, close task-created
    apps and browser instances, and delete their task-created temporary files,

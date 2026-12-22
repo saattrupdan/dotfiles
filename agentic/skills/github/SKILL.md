@@ -347,6 +347,19 @@ gh completion -s bash | zsh | fish | powershell
 
 ## CI monitoring
 
+When waiting for PR checks, strongly prefer `gh pr checks --watch --fail-fast` over
+manual polling with repeated `gh pr checks`, `gh pr view`, or API calls:
+
+```bash
+gh pr checks <N> --watch --fail-fast
+```
+
+Run the watcher as a managed background task with an explicit execution timeout and
+retain its job ID. Let its completion notification resume the conversation; do not
+start a second polling loop. The watcher exits when checks finish or the first check
+fails. Use manual polling only when watch mode is unavailable or cannot cover the
+required outcome.
+
 Pending/queued checks are not failed checks. Keep the run ID and latest head SHA.
 Never rerun a workflow merely because monitoring timed out, or represent pending
 checks as passing.

@@ -17,6 +17,9 @@ autoload:
 
 ## Line Width
 
+These width rules apply to repository files, not agent replies. Never hard-wrap chat
+prose, list items, or status-card rows to a column limit; let the renderer soft-wrap.
+
 All markdown files should have lines of at most 88 characters. This fits nicely in
 split-screen Neovim, matches Python's default line length, and works well with GitHub
 diff views.
