@@ -347,7 +347,7 @@ function compactionHarness(options) {
 	};
 	h.mode.clearStatusIndicator = () => {};
 	h.mode.flushCompactionQueue = async () => {};
-	for (const name of ["showError", "showStatus"]) h.mode[name] = native.InteractiveMode.prototype[name];
+	for (const name of ["showError", "showStatus", "renderKeptEntriesBelowNotice"]) h.mode[name] = native.InteractiveMode.prototype[name];
 	h.mode.sessionManager.buildContextEntries = () => [compactedEntry];
 	return h;
 }

@@ -270,7 +270,7 @@ test("owned background bash/python lifecycle with real isolated tmux", { timeout
 			const modelRuntime = await ModelRuntime.create({ authPath: path.join(root, "test-auth.json"), modelsPath: null, refreshOnCreate: false });
 			await modelRuntime.setRuntimeApiKey("openai", "fixture-not-a-credential");
 			const { session } = await createAgentSession({ cwd: root, agentDir: root, model, modelRuntime, resourceLoader, settingsManager,
-				noTools: "builtin", sessionManager: SessionManager.inMemory(root) });
+				tools: ["bash", "python", "background_status"], noTools: "builtin", sessionManager: SessionManager.inMemory(root) });
 			let requests = 0;
 			let handledResults = 0;
 			let progressBeforeCompletion = false;

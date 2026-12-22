@@ -18,6 +18,7 @@ async function runScript(root: string, code: string) {
 		registerTool: (tool: Tool) => { codemode = tool; },
 		getSettings: () => ({}),
 		getAllTools: () => [],
+		getPendingNamespaces: () => [],
 	} as unknown as ExtensionAPI);
 	assert.ok(read);
 	assert.ok(codemode);
