@@ -233,6 +233,83 @@ test("opaque Codex Bad Request retries three times, then preserves a persistent 
 	}
 });
 
+test("ambiguous Codex usage-limit errors retry three times while preserving diagnostics", async () => {
+	for (const errorMessage of ["You have hit your ChatGPT usage limit.", "Error: You have hit your ChatGPT usage limit."]) {
+		const run = harness();
+		const failed = () => ({ message: {
+			role: "assistant", provider: "openai-codex", stopReason: "error", errorMessage, content: [],
+		} });
+		for (let attempt = 0; attempt < 3; attempt++) {
+			const start = failed();
+			await run.emit("message_start", start);
+			assert.equal(start.message.stopReason, "pending");
+			assert.equal(start.message.errorMessage, undefined);
+			const masked = await run.emit("message_end", failed()) as { message: {
+				stopReason: string; diagnostics: Array<{ error: { message: string } }>;
+			} };
+			assert.equal(masked.message.stopReason, "stop");
+			assert.equal(masked.message.diagnostics[0].error.message, errorMessage);
+			assert.equal((await run.emit("turn_end") as { continue: boolean }).continue, true);
+		}
+		const final = failed();
+		await run.emit("message_start", final);
+		assert.equal(final.message.stopReason, "error");
+		assert.equal(await run.emit("message_end", final), undefined);
+		assert.equal(await run.emit("turn_end"), undefined);
+		assert.deepEqual(run.delays, [2000, 4000, 8000]);
+		assert.equal(run.retryStates.at(-1), false);
+	}
+});
+
+test("alternating ambiguous Codex errors cannot restart an exhausted retry budget", async () => {
+	const run = harness();
+	const failed = (errorMessage = "You have hit your ChatGPT usage limit.") => ({ message: {
+		role: "assistant", provider: "openai-codex", stopReason: "error", errorMessage, content: [],
+	} });
+	for (const error of ["You have hit your ChatGPT usage limit.", '{"detail":"Bad Request"}', "You have hit your ChatGPT usage limit."]) {
+		assert.ok(await run.emit("message_end", failed(error)));
+		assert.equal((await run.emit("turn_end") as { continue: boolean }).continue, true);
+	}
+	assert.equal(await run.emit("message_end", failed()), undefined);
+	await run.emit("message_end", { message: { role: "user", content: "Continue" } });
+	assert.equal(await run.emit("message_end", failed()), undefined);
+	assert.equal(await run.emit("turn_end"), undefined);
+	await run.emit("message_update", { message: { role: "assistant" }, assistantMessageEvent: { type: "text_delta" } });
+	assert.ok(await run.emit("message_end", failed()));
+	assert.equal((await run.emit("turn_end") as { continue: boolean }).continue, true);
+});
+
+test("ambiguous-limit recovery leaves detailed quota errors and partial output visible", async () => {
+	const run = harness();
+	const generic = "You have hit your ChatGPT usage limit.";
+	for (const message of [
+		{ provider: "openai", errorMessage: generic, content: [] },
+		{ errorMessage: generic, content: [] },
+		{ provider: "openai-codex", errorMessage: "You have hit your ChatGPT usage limit (pro plan).", content: [] },
+		{ provider: "openai-codex", errorMessage: `${generic} Try again in ~120 min.`, content: [] },
+		{ provider: "openai-codex", errorMessage: '{"error":{"code":"usage_limit_reached"}}', content: [] },
+		...[
+			[{ type: "text", text: "partial" }],
+			[{ type: "thinking", thinking: "reasoning" }],
+			[{ type: "toolCall", name: "bash" }],
+		].map((content) => ({ provider: "openai-codex", errorMessage: generic, content })),
+	]) {
+		const failed = { message: { role: "assistant", stopReason: "error", ...message } };
+		await run.emit("message_start", failed);
+		assert.equal(failed.message.stopReason, "error");
+		assert.equal(failed.message.errorMessage, message.errorMessage);
+		assert.equal(await run.emit("message_end", failed), undefined);
+		assert.equal(await run.emit("turn_end"), undefined);
+	}
+	run.command("off");
+	const disabled = { message: { role: "assistant", provider: "openai-codex", stopReason: "error", errorMessage: generic, content: [] } };
+	await run.emit("message_start", disabled);
+	assert.equal(disabled.message.stopReason, "error");
+	assert.equal(await run.emit("message_end", disabled), undefined);
+	assert.equal(await run.emit("turn_end"), undefined);
+	assert.deepEqual(run.delays, []);
+});
+
 test("masked failures retain original errors and transport diagnostics in session metadata", async () => {
 	for (const errorMessage of ['{"detail":"Bad Request"}', 'Error: {"detail":"Bad Request"}', 'fetch failed']) {
 		const run = harness();

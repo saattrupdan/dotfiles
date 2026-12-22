@@ -18,7 +18,7 @@ const CUSTOM_TYPE = "rate-limit-retry:continue";
 const PROMPT = "The previous model request failed transiently. Resume the user's task.";
 const BASE_DELAY_MS = 2_000;
 const MAX_DELAY_MS = 60_000;
-const MAX_CODEX_BAD_REQUEST_RETRIES = 3;
+const MAX_OPAQUE_CODEX_ERROR_RETRIES = 3;
 const RETRY_DIAGNOSTIC = "model_request_retry";
 
 function isOpaqueCodexBadRequest(message: { provider?: string; errorMessage?: string }): boolean {
@@ -27,6 +27,11 @@ function isOpaqueCodexBadRequest(message: { provider?: string; errorMessage?: st
 }
 
 const TRANSIENT_SOCKET_CLOSE = /(?:^|:\s*)websocket closed (1000|1006|1012)\b/i;
+
+function isAmbiguousCodexUsageLimit(message: { provider?: string; errorMessage?: string }): boolean {
+	return message.provider === "openai-codex" &&
+		/^\s*(?:Error:\s*)?You have hit your ChatGPT usage limit\.\s*$/i.test(message.errorMessage ?? "");
+}
 
 export function isTransientWebSocketClosure(error: string | undefined): boolean {
 	// 1000 is a clean close without a completed response; 1006 is a dropped connection;
@@ -90,15 +95,16 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 	let sessionEnabled = true;
 	let pendingRetry = false;
 	let retryCount = 0;
-	let badRequestCount = 0;
+	let opaqueCodexErrorCount = 0;
 	const shouldRetry = (message: { provider?: string; errorMessage?: string }) =>
 		isRetryableError(message.errorMessage) ||
-		(badRequestCount < MAX_CODEX_BAD_REQUEST_RETRIES && isOpaqueCodexBadRequest(message));
+		(opaqueCodexErrorCount < MAX_OPAQUE_CODEX_ERROR_RETRIES &&
+			(isOpaqueCodexBadRequest(message) || isAmbiguousCodexUsageLimit(message)));
 
-	const clearRetry = (resetBadRequestBudget = true) => {
+	const clearRetry = (resetOpaqueCodexBudget = true) => {
 		pendingRetry = false;
 		retryCount = 0;
-		if (resetBadRequestBudget) badRequestCount = 0;
+		if (resetOpaqueCodexBudget) opaqueCodexErrorCount = 0;
 		pi.events.emit(WORKING_OVERRIDE, { label: undefined });
 		pi.events.emit(RETRY_STATE_EVENT, { retrying: false });
 	};
@@ -131,7 +137,7 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 	});
 
 	pi.on("message_update", (event) => {
-		if ((retryCount === 0 && badRequestCount === 0) || event.message.role !== "assistant") return;
+		if ((retryCount === 0 && opaqueCodexErrorCount === 0) || event.message.role !== "assistant") return;
 		// A bare stream start can still be followed immediately by another 429.
 		// Restore the normal phase label once actual output starts arriving.
 		const type = event.assistantMessageEvent.type;
@@ -150,7 +156,7 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 			!sessionEnabled || message.stopReason !== "error" ||
 			!shouldRetry(message) || !hasNoOutput(message.content, message.errorMessage)
 		) {
-			if (retryCount > 0 || badRequestCount > 0) {
+			if (retryCount > 0 || opaqueCodexErrorCount > 0) {
 				// Another failed request or user message is not evidence of recovery.
 				clearRetry(message.stopReason === "stop" && !hasNoOutput(message.content));
 			}
@@ -159,7 +165,7 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 
 		pendingRetry = true;
 		retryCount++;
-		if (isOpaqueCodexBadRequest(message)) badRequestCount++;
+		if (isOpaqueCodexBadRequest(message) || isAmbiguousCodexUsageLimit(message)) opaqueCodexErrorCount++;
 		pi.events.emit(RETRY_STATE_EVENT, { retrying: true });
 		// The working spinner is shared with thinking-status; overriding it
 		// replaces "Thinking..." rather than adding a separate footer item.
@@ -172,7 +178,11 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 				type: RETRY_DIAGNOSTIC,
 				timestamp: Date.now(),
 				error: { message: message.errorMessage ?? "Unknown model request error" },
-				details: { attempt: retryCount, opaqueCodexBadRequest: isOpaqueCodexBadRequest(message) },
+				details: {
+					attempt: retryCount,
+					opaqueCodexBadRequest: isOpaqueCodexBadRequest(message),
+					ambiguousCodexUsageLimit: isAmbiguousCodexUsageLimit(message),
+				},
 			}],
 		} };
 	});
@@ -194,7 +204,7 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 	});
 
 	pi.registerCommand("rate-limit-retry", {
-		description: "Toggle model error recovery, including bounded retries of opaque Codex Bad Requests",
+		description: "Toggle model error recovery, including bounded retries of ambiguous Codex failures",
 		handler: async (args) => {
 			const arg = args.trim().toLowerCase();
 			if (arg === "off") {
@@ -214,7 +224,7 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 			pi.sendMessage({
 				customType: "rate-limit-retry:status",
 				content: sessionEnabled
-					? "Model retry: armed — 429, server overload, and transient network errors retry quietly until success; opaque Codex Bad Requests get up to three retries."
+					? "Model retry: armed — 429, server overload, and transient network errors retry quietly until success; opaque Codex Bad Requests and ambiguous usage-limit errors share up to three retries."
 					: "Model retry: off for this session (`/rate-limit-retry on` to re-enable).",
 				display: true,
 			});
