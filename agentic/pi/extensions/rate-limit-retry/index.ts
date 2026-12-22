@@ -2,7 +2,7 @@
  * Quiet, unbounded recovery for rate-limited, overloaded, and transiently disconnected model requests.
  *
  * Pi renders every failed assistant message and reports when its built-in retry
- * budget expires. Mask only empty, retryable responses in message_end, then
+ * budget expires. Mask retryable responses without a reply in message_end, then
  * continue at turn_end with an invisible context message. This keeps attempts
  * in one agent run. Opaque Codex Bad Requests get at most three retries: a
  * persistent rejection requires diagnosis, not an endless request loop.
@@ -26,10 +26,12 @@ function isOpaqueCodexBadRequest(message: { provider?: string; errorMessage?: st
 		/^\s*(?:Error:\s*)?\{\s*"detail"\s*:\s*"Bad Request"\s*\}\s*$/.test(message.errorMessage ?? "");
 }
 
+const TRANSIENT_SOCKET_CLOSE = /(?:^|:\s*)websocket closed (1000|1006|1012)\b/i;
+
 export function isTransientWebSocketClosure(error: string | undefined): boolean {
 	// 1000 is a clean close without a completed response; 1006 is a dropped connection;
 	// 1012 is a service restart. Do not quietly retry policy, auth, or message-too-big close codes.
-	return /(?:^|:\s*)websocket closed (?:1000|1006|1012)\b/i.test(error ?? "");
+	return TRANSIENT_SOCKET_CLOSE.test(error ?? "");
 }
 
 export function isTransientCodexError(error: string | undefined): boolean {
@@ -56,9 +58,10 @@ export function summarizeHtmlError(error: string | undefined): string | undefine
 	return code ? `Model provider returned an HTML error page (HTTP ${code}).` : "Model provider returned an HTML error page.";
 }
 
-function hasNoOutput(content: ReadonlyArray<{ type: string; text?: string; thinking?: string }>): boolean {
+function hasNoOutput(content: ReadonlyArray<{ type: string; text?: string; thinking?: string }>, error?: string): boolean {
+	const serviceRestart = error?.match(TRANSIENT_SOCKET_CLOSE)?.[1] === "1012";
 	return content.every((block) =>
-		(block.type === "thinking" && !block.thinking) || (block.type === "text" && !block.text));
+		(block.type === "thinking" && (serviceRestart || !block.thinking)) || (block.type === "text" && !block.text));
 }
 
 function retryLabel(attempt: number): string {
@@ -121,7 +124,7 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 		if (message.role !== "assistant" || message.stopReason !== "error") return;
 		const summary = summarizeHtmlError(message.errorMessage);
 		if (summary) message.errorMessage = summary;
-		else if (sessionEnabled && shouldRetry(message) && hasNoOutput(message.content)) {
+		else if (sessionEnabled && shouldRetry(message) && hasNoOutput(message.content, message.errorMessage)) {
 			message.stopReason = "pending";
 			message.errorMessage = undefined;
 		}
@@ -145,10 +148,8 @@ export default function (pi: ExtensionAPI, wait = waitForRetry) {
 		}
 		if (
 			!sessionEnabled || message.stopReason !== "error" ||
-			!shouldRetry(message) || !hasNoOutput(message.content)
+			!shouldRetry(message) || !hasNoOutput(message.content, message.errorMessage)
 		) {
-			// Only empty retryable responses are masked. Leave other responses
-			// untouched, but restore the working label if recovery has ended.
 			if (retryCount > 0 || badRequestCount > 0) {
 				// Another failed request or user message is not evidence of recovery.
 				clearRetry(message.stopReason === "stop" && !hasNoOutput(message.content));

@@ -351,13 +351,13 @@ test("upstream retry buffer failures recover quietly without discarding output",
 	assert.equal(await run.emit("turn_end"), undefined);
 });
 
-test("transient WebSocket closes with empty thinking retry quietly without a budget", async () => {
+test("transient WebSocket closes retry quietly even after thinking on service restart", async () => {
 	const run = harness();
 	for (let n = 0; n < 6; n++) {
 		const error = n % 2 === 0 ? "Error: WebSocket closed 1012" : "WebSocket closed 1000";
 		const failed = () => ({ message: {
 			role: "assistant", stopReason: "error", errorMessage: error,
-			content: [{ type: "thinking", thinking: "" }],
+			content: [{ type: "thinking", thinking: n === 0 ? "reasoning" : "" }],
 		} });
 		const start = failed();
 		await run.emit("message_start", start);
