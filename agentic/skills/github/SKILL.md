@@ -32,9 +32,9 @@ Official CLI to GitHub. Install from https://cli.github.com/
 
 On Dan's Mac, use plain `gh` through Pi's launcher. It authenticates as saattrupdan
 via Dan's Pi Agent. Never switch to a personal token or browser to bypass missing
-app permissions. Report the missing installation or permission instead. For expired
-authorization use `gh pi-login`, approve on GitHub, then run `gh pi-confirm`. Never print
-tokens or inspect the session file. Restart long-running watches after token expiry.
+app permissions. For fork branch updates, see below. Otherwise report missing access.
+If authorization expires, run `gh pi-login`, approve on GitHub, then run `gh pi-confirm`.
+Never print tokens or inspect the session file. Restart watches after token expiry.
 
 The following manual login examples are not for Pi:
 
@@ -161,6 +161,21 @@ assignment based on changed files.
 
 Auto-close: `Fixes #N`, `Closes #N`, `Resolves #N` in body. Aliases: `gh pr new` =
 `create`, `gh pr co` = `checkout`.
+
+### Updating a contributor's fork branch
+
+Only for an explicitly requested branch update or fix, never for a review: if
+Dan's Pi Agent lacks write access to the contributor's fork, use Git over SSH for
+that branch update only. Keep using `gh` for PR inspection, reviews and comments.
+
+1. Check `gh api repos/OWNER/REPO/pulls/NUMBER` on the base repository. Confirm
+   `head.repo` is the external fork and `maintainer_can_modify` is true. Otherwise
+   don't use this fallback. A 403 alone isn't enough.
+2. Fetch the exact `head.ref` from `head.repo.ssh_url` and verify its tip matches
+   `head.sha`. Build the requested change on that tip. Push only the updated commit
+   to `refs/heads/<head.ref>` on that fork, never the base repository. Don't force-push.
+3. If the branch moved or GitHub denies access, stop and report it. After a successful
+   push, verify the PR's new head SHA with `gh`.
 
 ### Review cycle
 
