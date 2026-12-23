@@ -254,22 +254,31 @@ watch(
       </button>
       <RouterLink
         to="/"
-        class="brand"
+        :class="
+          headerTitle && auth.visible && (auth.unlocked || offline.active)
+            ? 'header-title'
+            : 'brand'
+        "
         aria-label="Pi Remote"
         @click="sessions.folder = undefined"
       >
+        <template
+          v-if="headerTitle && auth.visible && (auth.unlocked || offline.active)"
+          >{{ headerTitle }}</template
+        >
         <img
+          v-else
           src="/icons/pi.svg"
           alt=""
-          width="44"
-          height="44"
+          width="40"
+          height="40"
         />
       </RouterLink>
-      <span
-        v-if="(auth.unlocked || offline.active) && auth.visible"
-        class="header-title"
-        >{{ headerTitle }}</span
+      <h1
+        v-if="route.path === '/' && (auth.unlocked || offline.active) && auth.visible"
       >
+        Conversations
+      </h1>
       <span
         v-if="offline.active && auth.visible"
         class="offline-badge"
@@ -287,6 +296,7 @@ watch(
         compact
         :label="connectionRecovering ? 'Reconnecting...' : 'Loading'"
       />
+      <div id="chat-actions" />
       <RouterLink
         v-if="(auth.unlocked || offline.active) && auth.visible"
         to="/settings"
@@ -442,14 +452,14 @@ header {
   position: sticky;
   top: 0;
   z-index: 40;
-  background: var(--panel);
+  background: var(--surface);
   margin: 0 -12px;
   padding-left: 12px;
   padding-right: 12px;
   padding-top: env(safe-area-inset-top);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 0;
   min-height: calc(var(--header-height) + env(safe-area-inset-top));
   border-bottom: 1px solid var(--line);
 }
@@ -461,40 +471,49 @@ header {
   padding: 2px 6px;
   margin-right: 8px;
 }
+header h1 {
+  font-size: 22px;
+  margin: 0 8px;
+  flex: 1;
+  min-width: 0;
+}
 .header-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  flex: 1;
-  margin: 0 8px;
   font-size: 16px;
+  flex: 1;
+  text-decoration: none;
+  margin-right: 4px;
   font-weight: 600;
+  align-content: center;
+  height: 44px;
 }
 .back {
   margin-left: -10px;
 }
-.back + .brand {
-  margin-left: 0;
-}
 .brand {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
-  margin-left: 0;
   padding-left: 4px;
-  text-decoration: none;
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
+  height: 44px;
+  margin-left: -6px;
 }
-.brand img,
+.brand img {
+  border-radius: 50%;
+}
 .hero-mark {
-  border-radius: 0;
+  border-radius: 30%;
+  width: 104px;
+  height: 104px;
+  margin-bottom: 20px;
+}
+#chat-actions {
+  margin-left: auto;
 }
 .settings-link {
-  color: var(--muted);
-  margin-right: -10px;
+  margin-right: -6px;
 }
 .unlock {
   max-width: 320px;
@@ -503,7 +522,7 @@ header {
 }
 .hero-mark {
   display: block;
-  margin: 0 auto;
+  margin: 0 auto 20px;
 }
 .unlock h1 {
   font-size: 24px;

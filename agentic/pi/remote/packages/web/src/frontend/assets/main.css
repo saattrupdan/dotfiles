@@ -2,12 +2,14 @@
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #e9edef;
-  background: #0b141a;
-  --header-height: 64px;
-  --bg: #0b141a;
-  --panel: #202c33;
-  --outgoing: #005c4b;
-  --line: #2a3942;
+  background: var(--bg);
+  --header-height: 56px;
+  --bg: #0c1110;
+  --surface: #111715;
+  --panel: #1b2421;
+  --outgoing: #075843;
+  --line: #293330;
+  --mint: #a4eacb;
   --accent: #25d366;
   --muted: #a5b1b8;
   color-scheme: dark;
@@ -29,7 +31,7 @@ a {
   color: inherit;
 }
 main {
-  padding: 24px 0 calc(24px + env(safe-area-inset-bottom));
+  padding: 16px 0 calc(24px + env(safe-area-inset-bottom));
 }
 button,
 input,
@@ -147,8 +149,8 @@ button.danger {
 .card {
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 18px;
+  border-radius: 20px;
+  padding: 16px;
 }
 .small {
   font-size: 12px;
@@ -175,8 +177,23 @@ th {
   width: 44px;
   height: 44px;
   padding: 10px;
-  border-radius: 10px;
+  border-radius: 50%;
+  border: 0;
+  flex: none;
   text-decoration: none;
+}
+button,
+a,
+summary,
+.image-button {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+:is(button:enabled, a, summary, .image-button):active {
+  opacity: 0.68;
+}
+.icon-button:not(.primary):not(.new):active {
+  background-color: var(--line);
 }
 .icon-button svg {
   width: 24px;

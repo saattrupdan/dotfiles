@@ -19,6 +19,7 @@ const toolsExpanded = ref(false),
   thinkingExpanded = ref(false);
 let disposed = false;
 const content = ref<HTMLElement>();
+const options = ref<HTMLElement>();
 const composer = ref<HTMLElement>();
 const composerHeight = ref(80);
 let scrollFrame: number | undefined;
@@ -129,6 +130,13 @@ watch(
 );
 const time = setInterval(() => (now.value = Date.now()), 1000);
 let following = true;
+const showLatest = ref(false);
+function jumpToLatest() {
+  following = true;
+  upwardIntent = false;
+  heldAnchor = undefined;
+  scrollBottom();
+}
 const opening = ref(true);
 const paging = ref(false);
 let pagingOperation = 0;
@@ -282,7 +290,11 @@ function stopFollowing() {
   }
 }
 function userScroll(event?: Event) {
-  if (event?.target instanceof Element && event.target.closest(".composer")) return;
+  if (
+    event?.target instanceof Element &&
+    event.target.closest(".composer, .conversation-settings")
+  )
+    return;
   automaticUntil = 0;
   heldAnchor = undefined;
   if (event?.type === "wheel" && (!(event instanceof WheelEvent) || event.deltaY < 0)) {
@@ -298,7 +310,11 @@ function userScroll(event?: Event) {
     touchY = event.touches[0].clientY;
 }
 function touchMoved(event: TouchEvent) {
-  if (event.target instanceof Element && event.target.closest(".composer")) return;
+  if (
+    event.target instanceof Element &&
+    event.target.closest(".composer, .conversation-settings")
+  )
+    return;
   if (event.touches[0] && event.touches[0].clientY - touchY > 8) {
     stopFollowing();
     upwardIntent = true;
@@ -309,7 +325,9 @@ function keyScrolled(event: KeyboardEvent) {
   if (
     !["ArrowUp", "PageUp", "Home"].includes(event.key) ||
     (event.target instanceof Element &&
-      event.target.closest("input,textarea,select,[contenteditable=true]"))
+      event.target.closest(
+        "input,textarea,select,[contenteditable=true],.conversation-settings",
+      ))
   )
     return;
   stopFollowing();
@@ -323,7 +341,8 @@ function scrolled() {
   const moved = Math.abs(window.scrollY - lastScroll) > 2;
   lastScroll = window.scrollY;
   lastHeight = height;
-  if (!paging.value && nearBottom()) {
+  showLatest.value = !nearBottom();
+  if (!paging.value && !showLatest.value) {
     following = true;
     upwardIntent = false;
     heldAnchor = undefined;
@@ -383,6 +402,7 @@ async function load(initial = true) {
   const expected = ++loadGeneration;
   const target = id.value;
   if (initial) {
+    showLatest.value = false;
     pagingOperation++;
     paging.value = false;
     opening.value = true;
@@ -452,6 +472,7 @@ onMounted(() => {
       if (composer.value)
         composerHeight.value = composer.value.getBoundingClientRect().height;
       if (paging.value) return;
+      showLatest.value = !nearBottom();
       if (!following) restoreAnchor(heldAnchor);
       else scrollBottom();
     });
@@ -468,6 +489,7 @@ onMounted(() => {
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
 watch(id, () => void load());
+watch([id, () => auth.visible], () => options.value?.hidePopover?.());
 watch(
   () => offline.active,
   async (active) => {
@@ -674,145 +696,167 @@ async function upload(event: Event) {
       v-if="acting && !sending"
       label="Applying change"
     />
-    <div class="row conversation-toolbar">
-      <button
-        class="icon-button"
-        :aria-label="toolsExpanded ? 'Collapse tool outputs' : 'Expand tool outputs'"
-        title="Tool outputs"
-        :aria-pressed="toolsExpanded"
-        @click="toolsExpanded = !toolsExpanded"
+    <Teleport
+      defer
+      to="#chat-actions"
+      ><div
+        v-show="auth.visible"
+        class="conversation-toolbar"
       >
-        <Icon name="tools" />
-      </button>
-      <button
-        class="icon-button"
-        :aria-label="thinkingExpanded ? 'Collapse reasoning' : 'Expand reasoning'"
-        title="Reasoning"
-        :aria-pressed="thinkingExpanded"
-        @click="thinkingExpanded = !thinkingExpanded"
-      >
-        <Icon name="brain" />
-      </button>
-      <button
-        v-if="session?.state === 'running'"
-        class="icon-button danger"
-        :disabled="offline.active || acting || opening || Boolean(recoveryReason)"
-        aria-label="Stop run"
-        title="Stop run"
-        @click="action({ action: 'stop_run' })"
-      >
-        <Icon name="stop" />
-      </button>
-      <details class="conversation-settings">
-        <summary
+        <button
           class="icon-button"
+          :aria-label="toolsExpanded ? 'Collapse tool outputs' : 'Expand tool outputs'"
+          title="Tool outputs"
+          :aria-pressed="toolsExpanded"
+          @click="toolsExpanded = !toolsExpanded"
+        >
+          <Icon name="tools" />
+        </button>
+        <button
+          class="icon-button"
+          :aria-label="thinkingExpanded ? 'Collapse reasoning' : 'Expand reasoning'"
+          title="Reasoning"
+          :aria-pressed="thinkingExpanded"
+          @click="thinkingExpanded = !thinkingExpanded"
+        >
+          <Icon name="brain" />
+        </button>
+        <button
+          class="icon-button"
+          popovertarget="chat-options"
           aria-label="Conversation settings"
           title="Conversation settings"
         >
-          <Icon name="sliders" /><span class="sr-only">Conversation settings</span>
-        </summary>
-        <fieldset
-          class="card"
-          :disabled="offline.active || acting || opening"
+          <Icon name="sliders" />
+        </button>
+        <div
+          id="chat-options"
+          ref="options"
+          popover="auto"
+          class="conversation-settings"
         >
-          <label>Name<input v-model="name" /></label
-          ><button @click="action({ action: 'rename', name })">Rename</button
-          ><label
-            >Provider<select v-model="provider">
-              <option
-                v-if="!providers.length"
-                value=""
-              >
-                No providers available
-              </option>
-              <option
-                v-for="item in providers"
-                :key="item"
-                :value="item"
-              >
-                {{ item }}
-              </option>
-            </select></label
-          ><label
-            >Model<select v-model="model">
-              <option
-                v-if="!providerModels.length"
-                value=""
-              >
-                No models available
-              </option>
-              <option
-                v-for="item in providerModels"
-                :key="item.id"
-                :value="item.id"
-              >
-                {{ item.name }}
-              </option>
-            </select></label
-          >
-          <p
-            v-if="!session?.availableModels"
-            class="small muted"
-            role="status"
-          >
-            Reload Pi on your Mac to load all available models.
-          </p>
-          <button
-            :disabled="!provider || !model"
-            @click="action({ action: 'model', provider, model })"
-          >
-            Set model</button
-          ><label
-            >Thinking<select
-              :value="session?.thinking"
-              @change="
-                action({
-                  action: 'thinking',
-                  level: ($event.target as HTMLSelectElement).value as 'off',
-                })
-              "
-            >
-              <option
-                v-for="level in ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']"
-                :key="level"
-              >
-                {{ level }}
-              </option>
-            </select></label
-          >
-          <div class="row">
-            <button @click="action({ action: 'compact' })">Compact</button
+          <div class="sheet-title">
+            <strong>Conversation settings</strong
             ><button
-              class="danger"
-              @click="action({ action: 'stop_session' })"
+              class="icon-button"
+              aria-label="Close settings"
+              title="Close settings"
+              popovertarget="chat-options"
+              popovertargetaction="hide"
             >
-              Stop session
+              <Icon name="close" />
             </button>
           </div>
-          <label
-            >Command<select v-model="slash">
-              <option value="">Choose a command</option>
-              <option
-                v-for="command in session?.capabilities"
-                :key="command.name"
-                :value="command.name"
-                :disabled="!command.supported"
-              >
-                /{{ command.name }}{{ command.supported ? "" : ` - ${command.reason}` }}
-              </option>
-            </select></label
-          ><input
-            v-model="args"
-            placeholder="Command arguments"
-          /><button
-            :disabled="!slash"
-            @click="action({ action: 'slash', name: slash, args })"
+          <p
+            v-if="error"
+            class="error"
           >
-            Run command
-          </button>
-        </fieldset>
-      </details>
-    </div>
+            {{ error }}
+          </p>
+          <fieldset
+            class="card"
+            :disabled="offline.active || acting || opening"
+          >
+            <label>Name<input v-model="name" /></label
+            ><button @click="action({ action: 'rename', name })">Rename</button
+            ><label
+              >Provider<select v-model="provider">
+                <option
+                  v-if="!providers.length"
+                  value=""
+                >
+                  No providers available
+                </option>
+                <option
+                  v-for="item in providers"
+                  :key="item"
+                  :value="item"
+                >
+                  {{ item }}
+                </option>
+              </select></label
+            ><label
+              >Model<select v-model="model">
+                <option
+                  v-if="!providerModels.length"
+                  value=""
+                >
+                  No models available
+                </option>
+                <option
+                  v-for="item in providerModels"
+                  :key="item.id"
+                  :value="item.id"
+                >
+                  {{ item.name }}
+                </option>
+              </select></label
+            >
+            <p
+              v-if="!session?.availableModels"
+              class="small muted"
+              role="status"
+            >
+              Reload Pi on your Mac to load all available models.
+            </p>
+            <button
+              :disabled="!provider || !model"
+              @click="action({ action: 'model', provider, model })"
+            >
+              Set model</button
+            ><label
+              >Thinking<select
+                :value="session?.thinking"
+                @change="
+                  action({
+                    action: 'thinking',
+                    level: ($event.target as HTMLSelectElement).value as 'off',
+                  })
+                "
+              >
+                <option
+                  v-for="level in ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']"
+                  :key="level"
+                >
+                  {{ level }}
+                </option>
+              </select></label
+            >
+            <div class="row">
+              <button @click="action({ action: 'compact' })">Compact</button
+              ><button
+                class="danger"
+                @click="action({ action: 'stop_session' })"
+              >
+                Stop session
+              </button>
+            </div>
+            <label
+              >Command<select v-model="slash">
+                <option value="">Choose a command</option>
+                <option
+                  v-for="command in session?.capabilities"
+                  :key="command.name"
+                  :value="command.name"
+                  :disabled="!command.supported"
+                >
+                  /{{ command.name
+                  }}{{ command.supported ? "" : ` - ${command.reason}` }}
+                </option>
+              </select></label
+            ><input
+              v-model="args"
+              placeholder="Command arguments"
+            /><button
+              :disabled="!slash"
+              @click="action({ action: 'slash', name: slash, args })"
+            >
+              Run command
+            </button>
+          </fieldset>
+        </div>
+      </div></Teleport
+    >
     <p
       v-if="recoveryReason"
       class="small muted"
@@ -919,17 +963,41 @@ async function upload(event: Event) {
         Explicitly retry
       </button>
     </div>
+    <button
+      v-if="showLatest && !opening && !paging"
+      class="icon-button latest"
+      aria-label="Jump to latest"
+      title="Jump to latest"
+      @click="jumpToLatest"
+    >
+      <Icon name="down" />
+    </button>
     <div
       ref="composer"
       class="composer"
     >
       <div
-        v-if="session?.workingMessage"
-        class="working-status"
-        role="status"
-        aria-live="polite"
+        v-if="session?.workingMessage || session?.state === 'running'"
+        class="run-bar"
       >
-        <Icon name="spinner" /><span>{{ session.workingMessage }}</span>
+        <button
+          v-if="session?.state === 'running'"
+          class="icon-button danger"
+          :disabled="offline.active || acting || opening || Boolean(recoveryReason)"
+          aria-label="Stop run"
+          title="Stop run"
+          @click="action({ action: 'stop_run' })"
+        >
+          <Icon name="stop" />
+        </button>
+        <div
+          v-if="session?.workingMessage"
+          class="working-status"
+          role="status"
+          aria-live="polite"
+        >
+          <Icon name="spinner" /><span>{{ session.workingMessage }}</span>
+        </div>
       </div>
       <p
         v-if="error"
@@ -1195,37 +1263,70 @@ async function upload(event: Event) {
   min-width: 0;
   margin: 0;
 }
+.conversation-toolbar,
+.run-bar,
+.sheet-title {
+  display: flex;
+  align-items: center;
+}
 .conversation-toolbar {
-  position: sticky;
-  top: calc(var(--header-height) + env(safe-area-inset-top));
-  z-index: 25;
-  background: var(--bg);
-  padding: 2px 0;
-  border-bottom: 1px solid var(--line);
+  color: var(--muted);
 }
 .conversation-toolbar [aria-pressed="true"] {
-  color: var(--accent);
+  color: var(--mint);
   background: var(--panel);
 }
 .conversation-settings {
-  margin-left: auto;
-  position: relative;
+  position: fixed;
+  inset: auto 0 0;
+  margin: 0 auto;
+  border: 0;
+  border-radius: 24px 24px 0 0;
+  color: inherit;
+  background: var(--panel);
+  padding: 0 16px max(16px, env(safe-area-inset-bottom));
+  width: min(100%, 520px);
+  max-height: 85dvh;
+  overscroll-behavior: contain;
 }
-.conversation-settings > summary {
-  list-style: none;
+.conversation-settings::backdrop {
+  background: #0008;
 }
-.conversation-settings > summary::-webkit-details-marker {
-  display: none;
+.sheet-title {
+  position: sticky;
+  top: 0;
+  justify-content: space-between;
+  padding: 8px 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
 }
-.conversation-settings > .card {
-  position: absolute;
-  right: 0;
-  width: min(360px, 85vw);
-  max-height: 65dvh;
-  overflow: auto;
-  z-index: 26;
-  background: var(--bg);
-  box-shadow: 0 10px 40px #0008;
+.conversation-settings fieldset {
+  border: 0;
+  padding: 0;
+}
+.conversation-settings button:not(.icon-button) {
+  background: var(--line);
+  border-radius: 24px;
+  margin: 4px 0;
+}
+.run-bar {
+  justify-content: space-between;
+  flex-direction: row-reverse;
+}
+.working-status {
+  margin-right: auto;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.latest {
+  position: fixed;
+  bottom: calc(var(--composer-height) + 10px);
+  right: max(14px, calc(50% - 386px));
+  z-index: 29;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 14px #0005;
+  color: var(--mint);
 }
 h1 {
   font-size: 25px;
@@ -1242,7 +1343,7 @@ h1 {
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg);
-  padding: 8px 0 max(8px, env(safe-area-inset-bottom));
+  padding: 6px 0 max(8px, env(safe-area-inset-bottom));
 }
 .composer .row {
   justify-content: space-between;
@@ -1255,13 +1356,21 @@ h1 {
   cursor: pointer;
 }
 .image-button input {
-  display: none;
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  margin: 0;
+}
+.image-button:focus-within {
+  outline: 2px solid var(--accent);
 }
 .previews {
   display: flex;
   gap: 8px;
 }
 .previews img {
+  flex: none;
   width: 65px;
   height: 65px;
   object-fit: cover;
@@ -1301,7 +1410,7 @@ h1 {
 }
 .message-form {
   display: grid;
-  grid-template-columns: 44px 1fr 48px;
+  grid-template-columns: 44px minmax(0, 1fr) 48px;
   gap: 6px;
   align-items: end;
 }
@@ -1309,10 +1418,14 @@ h1 {
   display: contents;
 }
 .message-form > textarea {
-  grid-column: 2;
+  grid-column: 1 / 3;
+  padding-left: 46px;
   grid-row: 2;
 }
 .message-form .image-button {
+  position: relative;
+  color: var(--mint);
+  align-self: center;
   grid-column: 1;
   grid-row: 2;
 }
@@ -1324,6 +1437,7 @@ h1 {
   height: 48px;
 }
 .previews {
+  overflow-x: auto;
   grid-column: 1 / -1;
 }
 .outgoing-message {

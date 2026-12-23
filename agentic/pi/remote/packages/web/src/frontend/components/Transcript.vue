@@ -1,9 +1,7 @@
-<!-- v-html receives only DOMPurify-sanitized Markdown. -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import Icon from "./Icon.vue";
-import DOMPurify from "dompurify";
-import { marked } from "marked";
+import MessageText from "./MessageText.vue";
 import { messageReceipt, receiptLabel } from "../lib/receipts.ts";
 import type { ToolProgress } from "../../../../../../extensions/_tool-display/block-types.ts";
 import type { Message } from "../stores/sessions.ts";
@@ -25,24 +23,6 @@ const props = defineProps<{
   statuses?: Record<string, string>;
   toolProgress?: Record<string, ToolProgress>;
 }>();
-const clean = (s: string) =>
-  DOMPurify.sanitize(
-    marked.parse(s.replace(/<!-- pi-remote-command:[0-9a-f-]{36} -->\n?/g, ""), {
-      async: false,
-    }),
-    {
-      FORBID_TAGS: [
-        "script",
-        "style",
-        "iframe",
-        "form",
-        "input",
-        "button",
-        ...(props.offline ? ["img", "svg", "video", "audio", "source", "object"] : []),
-      ],
-      FORBID_ATTR: ["style"],
-    },
-  );
 const parts = messageParts;
 const rows = computed(() =>
   transcriptRows(props.messages, props.streaming, props.toolProgress),
@@ -76,7 +56,6 @@ function preview(row: ToolRow) {
 }
 </script>
 <template>
-  <!-- eslint-disable vue/no-v-html -->
   <div
     class="transcript"
     aria-live="polite"
@@ -214,12 +193,13 @@ function preview(row: ToolRow) {
                 :src="`data:${part.mimeType};base64,${part.data}`"
                 alt="Tool output image"
               />
-              <pre v-else-if="part.text && ['codemode', 'background'].includes(row.name)">{{
-                part.text
-              }}</pre>
-              <div
+              <pre
+                v-else-if="part.text && ['codemode', 'background'].includes(row.name)"
+                >{{ part.text }}</pre>
+              <MessageText
                 v-else-if="part.text"
-                v-html="clean(part.text)"
+                :text="part.text"
+                :offline="offline"
               />
             </div>
           </template>
@@ -256,10 +236,11 @@ function preview(row: ToolRow) {
             :src="`data:${part.mimeType};base64,${part.data}`"
             alt="Conversation image"
           />
-          <div
+          <MessageText
             v-else-if="part.text"
             class="markdown"
-            v-html="clean(part.text)"
+            :text="part.text"
+            :offline="offline"
           />
         </template>
         <span
@@ -305,8 +286,8 @@ function preview(row: ToolRow) {
   width: fit-content;
   max-width: 94%;
   min-width: 40px;
-  font-size: 15px;
-  line-height: 1.55;
+  font-size: 16px;
+  line-height: 1.46;
   overflow-wrap: anywhere;
 }
 .message.user {
@@ -333,12 +314,25 @@ function preview(row: ToolRow) {
   height: 16px;
 }
 .message.assistant {
-  background: none;
-  border-radius: 0;
-  padding: 0;
-  width: auto;
-  max-width: 100%;
-  margin: 12px 0;
+  border-radius: 5px 18px 18px;
+}
+.markdown {
+  overflow-x: auto;
+}
+.markdown :deep(pre) {
+  background: var(--bg);
+}
+.markdown :deep(a) {
+  color: var(--mint);
+}
+.markdown :deep(ul),
+.markdown :deep(ol) {
+  padding-inline-start: 1.35em;
+}
+.markdown :deep(blockquote) {
+  margin-inline: 0;
+  padding-left: 12px;
+  border-left: 3px solid var(--mint);
 }
 .tool-entry {
   font-size: 13px;
@@ -350,17 +344,31 @@ function preview(row: ToolRow) {
 }
 .tool-summary {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  color: var(--muted);
   gap: 7px;
   width: 100%;
   min-width: 0;
-  min-height: 28px;
-  padding: 2px 0;
+  min-height: 32px;
+  padding: 2px 8px;
   border: 0;
   border-radius: 0;
   text-align: left;
   font-size: 13px;
   line-height: 1.6;
+}
+.tool-summary::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: rotate(45deg);
+  flex: none;
+  margin-left: auto;
+}
+.tool-summary[aria-expanded="true"]::after {
+  transform: rotate(225deg);
 }
 .tool-state {
   flex: none;
@@ -447,13 +455,13 @@ function preview(row: ToolRow) {
   font-size: 12px;
   color: var(--muted);
 }
-.markdown :deep(p:first-child) {
+.markdown :deep(> :first-child) {
   margin-top: 0;
 }
-.markdown :deep(p:last-child) {
+.markdown :deep(> :last-child) {
   margin-bottom: 0;
 }
 .transcript {
-  padding-bottom: 20px;
+  padding: 6px 0;
 }
 </style>

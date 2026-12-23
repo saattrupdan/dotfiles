@@ -12,6 +12,17 @@ const store = useSessions();
 const offline = useOffline();
 const folder = computed(() => store.folder);
 const search = ref("");
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+});
+const date = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
+function activity(timestamp: number) {
+  const value = new Date(timestamp);
+  return (value.toDateString() === new Date().toDateString() ? clock : date).format(
+    value,
+  );
+}
 const filter = ref("all");
 const browseError = ref("");
 const browsing = ref(false);
@@ -214,10 +225,12 @@ const filtered = computed(() =>
         .includes(search.value.toLowerCase()),
   ),
 );
-const active = computed(() =>
-  filtered.value.filter(
-    (session) => activeStates.has(session.state) && isUsersDirectory(session.cwd),
-  ),
+const listed = computed(() =>
+  folder.value !== undefined
+    ? filtered.value
+    : filtered.value.filter(
+        (session) => activeStates.has(session.state) && isUsersDirectory(session.cwd),
+      ),
 );
 const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
 </script>
@@ -226,40 +239,28 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
     ref="root"
     :aria-busy="loading"
   >
-    <div class="row heading">
-      <h1>Conversations</h1>
-      <div class="row heading-actions">
-        <button
-          class="icon-button"
-          aria-label="Mark all as read"
-          title="Mark all as read"
-          :disabled="offline.active || markingRead || !hasFinished"
-          :aria-busy="markingRead"
-          @click="markAllRead"
-        >
-          <Icon :name="markingRead ? 'spinner' : 'check'" />
-        </button>
-        <button
-          v-if="offline.active"
-          class="new icon-button"
-          aria-label="New conversation"
-          disabled
-        >
-          +
-        </button>
-        <RouterLink
-          v-else
-          to="/new"
-          class="new icon-button"
-          aria-label="New conversation"
-          title="New conversation"
-          >+</RouterLink
-        >
-      </div>
-    </div>
-    <div class="row context">
+    <button
+      v-if="offline.active"
+      class="new icon-button"
+      disabled
+      aria-label="New conversation"
+      title="New conversation"
+    >
+      <Icon name="compose" />
+    </button>
+    <RouterLink
+      v-else
+      to="/new"
+      class="new icon-button"
+      aria-label="New conversation"
+      title="New conversation"
+      ><Icon name="compose"
+    /></RouterLink>
+    <div
+      v-if="folder !== undefined"
+      class="row context"
+    >
       <button
-        v-if="folder !== undefined"
         class="icon-button"
         aria-label="Back to folders"
         title="Back to folders"
@@ -267,24 +268,34 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
       >
         <Icon name="back" />
       </button>
-      <span class="small muted">Last 7 days</span>
+      <p class="path selected-folder">{{ folder }}</p>
     </div>
-    <p
-      v-if="folder"
-      class="path selected-folder"
-    >
-      {{ folder }}
-    </p>
     <div class="filters">
-      <input
-        v-model="search"
-        type="search"
-        :aria-label="
-          folder === undefined ? 'Search sessions and folders' : 'Search conversations'
-        "
-        placeholder="Search"
-        @input="cancelRestore"
-      />
+      <div class="search">
+        <Icon name="search" />
+        <input
+          v-model="search"
+          type="search"
+          :aria-label="
+            folder === undefined
+              ? 'Search sessions and folders'
+              : 'Search conversations'
+          "
+          placeholder="Search"
+          @input="cancelRestore"
+        />
+      </div>
+      <button
+        class="icon-button"
+        aria-label="Mark all as read"
+        title="Mark all as read"
+        :disabled="offline.active || markingRead || !hasFinished"
+        :aria-busy="markingRead"
+        @click="markAllRead"
+      >
+        <Icon :name="markingRead ? 'spinner' : 'check'" />
+      </button>
+
       <select
         v-if="folder !== undefined"
         v-model="filter"
@@ -325,11 +336,14 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
       label="Loading conversations"
     />
     <div
-      v-if="showListing && folder === undefined"
-      class="home"
+      v-if="showListing"
+      :class="{ home: folder === undefined }"
     >
-      <section aria-labelledby="active-sessions-heading">
+      <section
+        :aria-labelledby="folder === undefined ? 'active-sessions-heading' : undefined"
+      >
         <h2
+          v-if="folder === undefined"
           id="active-sessions-heading"
           class="section-title"
         >
@@ -337,41 +351,58 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
         </h2>
         <div class="list">
           <RouterLink
-            v-for="session in active"
+            v-for="session in listed"
             :key="session.sessionId"
             :to="`/session/${session.sessionId}`"
             class="session"
             :data-home-key="'session:' + session.sessionId"
           >
-            <div class="row">
-              <span :class="['dot', conversationStatus(session)]" />
-              <span class="state">{{
-                conversationStatus(session).replace("_", " ")
-              }}</span>
-            </div>
+            <span
+              class="avatar"
+              :style="{ '--hue': (basename(session.cwd).codePointAt(0) ?? 0) * 47 }"
+              aria-hidden="true"
+              >{{ Array.from(basename(session.cwd))[0]?.toUpperCase()
+              }}<span :class="['dot', conversationStatus(session)]"
+            /></span>
             <h3>{{ session.name || "Saved conversation" }}</h3>
-            <p class="path">{{ session.cwd }}</p>
+            <span class="time">{{ activity(session.lastActivity) }}</span>
+            <span class="path">{{
+              folder === undefined ? basename(session.cwd) : session.cwd
+            }}</span>
+            <span :class="['state', conversationStatus(session)]">{{
+              conversationStatus(session).replace("_", " ")
+            }}</span>
           </RouterLink>
           <LoadingIndicator
-            v-if="loading && !active.length"
+            v-if="loading && !listed.length"
             label="Loading active sessions"
             compact
           />
           <p
-            v-else-if="!active.length && !error"
+            v-else-if="!listed.length && !error"
             class="empty muted"
           >
-            {{ search ? "No matches" : "No active sessions" }}
+            {{
+              search || filter !== "all"
+                ? "No matches"
+                : folder === undefined
+                  ? "No active sessions"
+                  : "No recent conversations"
+            }}
           </p>
         </div>
       </section>
-      <section aria-labelledby="folders-heading">
+      <section
+        v-if="folder === undefined"
+        aria-labelledby="folders-heading"
+      >
         <h2
           id="folders-heading"
           class="section-title"
         >
           Folders
         </h2>
+        <span class="period">Last 7 days</span>
         <div class="list">
           <button
             v-for="entry in folders"
@@ -380,10 +411,9 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
             :data-home-key="'folder:' + entry.cwd"
             @click="openFolder(entry.cwd)"
           >
-            <div class="row">
-              <h3>{{ basename(entry.cwd) }}</h3>
-              <span class="time">{{ entry.count }}</span>
-            </div>
+            <span class="avatar"><Icon name="folder" /></span>
+            <h3>{{ basename(entry.cwd) }}</h3>
+            <span class="count">{{ entry.count }}</span>
             <p class="path">{{ entry.cwd }}</p>
           </button>
           <LoadingIndicator
@@ -400,120 +430,158 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
         </div>
       </section>
     </div>
-    <div
-      v-else-if="showListing"
-      class="list"
-    >
-      <RouterLink
-        v-for="session in filtered"
-        :key="session.sessionId"
-        :to="`/session/${session.sessionId}`"
-        class="session"
-      >
-        <div class="row">
-          <span :class="['dot', conversationStatus(session)]" /><span class="state">{{
-            conversationStatus(session).replace("_", " ")
-          }}</span
-          ><span class="time">{{
-            new Date(session.lastActivity).toLocaleDateString()
-          }}</span>
-        </div>
-        <h2>{{ session.name || "Saved conversation" }}</h2>
-      </RouterLink>
-      <p
-        v-if="!filtered.length && !error"
-        class="empty muted"
-      >
-        {{ search || filter !== "all" ? "No matches" : "No recent conversations" }}
-      </p>
-    </div>
   </section>
 </template>
 <style scoped>
-.heading {
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-.heading h1 {
-  margin: 0;
-}
-.heading-actions {
-  gap: 8px;
+section[aria-busy] {
+  padding-bottom: 68px;
 }
 .context {
-  justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
+  flex-wrap: nowrap;
 }
-.selected-folder {
-  margin-bottom: 14px;
+.context .path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.filters,
+.search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 .filters {
-  display: flex;
-  gap: 8px;
+  margin-bottom: 12px;
 }
-.filters input {
-  min-width: 0;
+.search {
   flex: 1;
+  background: var(--panel);
+  border-radius: 24px;
+  padding: 0 12px;
+  color: var(--muted);
 }
-.filters input,
-.filters select {
+.search:focus-within {
+  box-shadow: inset 0 0 0 1px var(--mint);
+}
+.search input {
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  outline: none;
+  color: #edf6f1;
+  min-width: 0;
   margin: 0;
 }
+.search input::placeholder {
+  color: var(--muted);
+}
 .filters select {
-  max-width: 130px;
+  order: 1;
+  max-width: 38%;
+  margin: 0;
+  border-radius: 22px;
 }
 .new {
+  position: fixed;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  right: max(18px, calc(50% - 380px));
+  width: 56px;
+  height: 56px;
+  z-index: 5;
   background: var(--accent);
   color: var(--bg);
-  font-size: 25px;
-  font-weight: 400;
+  box-shadow: 0 4px 16px #0006;
 }
 .list {
-  display: grid;
-  gap: 0;
-  margin-top: 16px;
+  clear: both;
 }
 .session,
 .folder {
-  display: block;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: center;
   text-decoration: none;
   border: 0;
   border-bottom: 1px solid var(--line);
   border-radius: 0;
-  padding: 22px 0;
+  padding: 13px 2px;
   text-align: left;
-  background: none;
-  color: var(--fg);
   width: 100%;
 }
-h2,
-h3 {
-  font-size: 18px;
-  margin: 10px 0 6px;
+.avatar {
+  grid-row: 1/3;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: hsl(var(--hue) 26% 18%);
+  color: hsl(var(--hue) 60% 82%);
+  font-size: 19px;
+  font-weight: 600;
 }
-.folder h3 {
-  margin: 0 0 6px;
+.folder .avatar {
+  background: var(--panel);
+  color: var(--muted);
+}
+h3 {
+  font-size: 16px;
+  line-height: 1.35;
+  margin: 0;
+  font-weight: 600;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .path {
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--muted);
   margin: 0;
-  overflow-wrap: anywhere;
 }
-.state {
-  font-size: 10px;
-  letter-spacing: 0.08em;
+.state,
+.time,
+.count,
+.period {
+  font-size: 12px;
+  text-align: right;
+  color: var(--muted);
+}
+.state:first-letter {
   text-transform: uppercase;
 }
-.time {
-  margin-left: auto;
-  color: var(--muted);
-  font-size: 11px;
+.state.finished {
+  color: var(--accent);
+}
+.state.needs_input {
+  color: #c4a0ff;
+}
+.state.failed {
+  color: #ff9797;
+}
+.state.running {
+  color: #f0cf84;
+}
+.count {
+  grid-column: 3;
+  grid-row: 1/3;
+  border-radius: 16px;
+  background: var(--panel);
+  padding: 3px 10px;
 }
 .dot {
-  height: 7px;
-  width: 7px;
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  box-shadow: 0 0 0 3px var(--bg);
+  height: 10px;
+  width: 10px;
   border-radius: 50%;
   background: var(--muted);
 }
@@ -530,7 +598,14 @@ h3 {
   background: #c4a0ff;
 }
 .section-title {
-  margin: 24px 0 0;
+  display: inline-block;
+  margin: 12px 0 0 2px;
+  font-size: 15px;
+  color: var(--mint);
+}
+.period {
+  float: right;
+  margin-top: 14px;
 }
 .home .empty {
   padding: 18px 0;

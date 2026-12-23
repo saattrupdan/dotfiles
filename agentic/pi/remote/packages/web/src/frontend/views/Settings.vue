@@ -82,9 +82,19 @@ async function notifications() {
 <template>
   <section class="settings">
     <h1>Settings</h1>
-    <div class="card">
-      <p>{{ offline.copies.length }} conversations saved for offline reading.</p>
-      <button @click="offline.clear()">Clear all offline conversations</button>
+    <div class="card settings-group">
+      <p>
+        {{ offline.copies.length }}
+        {{ offline.copies.length === 1 ? "conversation" : "conversations" }} saved for
+        offline reading.
+      </p>
+      <button
+        v-if="offline.copies.length"
+        class="danger clear"
+        @click="offline.clear()"
+      >
+        Clear all offline conversations
+      </button>
       <p
         v-if="offline.error"
         role="alert"
@@ -96,9 +106,12 @@ async function notifications() {
       <span class="setting-icon"><Icon name="phone" /></span>
       <div>
         <h2>{{ auth.name || "Your phone" }}</h2>
-        <p class="small muted">Connected to your Mac</p>
+        <p class="small muted">
+          {{ offline.active ? "Offline copy" : "Connected to your Mac" }}
+        </p>
       </div>
       <span
+        v-if="!offline.active"
         class="connected"
         aria-label="Connected"
         ><Icon name="check"
@@ -242,6 +255,10 @@ p {
 .connected :deep(svg) {
   width: 20px;
   height: 20px;
+}
+.clear {
+  margin-top: 12px;
+  width: 100%;
 }
 .settings-group {
   margin-bottom: 16px;

@@ -550,13 +550,10 @@ test(
             await page.evaluate("window.__scrollModes.includes('smooth')"),
             false,
           );
-          await page.evaluate(() => {
-            window.scrollTo({
-              top: document.documentElement.scrollHeight,
-              behavior: "instant",
-            });
-            window.dispatchEvent(new Event("scroll"));
-          });
+          const jump = page.getByRole("button", { name: "Jump to latest" });
+          await jump.click({ timeout: 2000 });
+          await expect.poll(gap).toBeLessThan(3);
+          await expect(jump).toBeHidden();
         },
       );
       await t.test(
@@ -2164,7 +2161,7 @@ test(
         "model dropdowns only offer models from the chosen provider",
         async () => {
           await page.reload();
-          await page.locator('summary[aria-label="Conversation settings"]').click();
+          await page.getByRole("button", { name: "Conversation settings" }).click();
           const provider = page.getByRole("combobox", {
             name: "Provider",
             exact: true,
