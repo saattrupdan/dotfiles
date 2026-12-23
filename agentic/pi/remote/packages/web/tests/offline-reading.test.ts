@@ -201,6 +201,7 @@ test(
             await expect(
               page.getByRole("button", { name: "Attach image", exact: true }),
             ).toBeDisabled();
+            await page.getByRole("button", { name: "Conversation settings" }).click();
             await page
               .getByRole("button", { name: "Expand reasoning", exact: true })
               .click();
@@ -213,21 +214,22 @@ test(
             await expect(
               page.getByText("Offline tool output", { exact: false }).first(),
             ).toBeVisible();
+            await page.getByRole("button", { name: "Close settings" }).click();
             assert.deepEqual(mutations, []);
             if (mode === "offline") {
-              await page.evaluate(async () => {
-                window.scrollTo({ top: 300, behavior: "instant" });
-                await new Promise<void>((resolve) =>
-                  requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-                );
-              });
-              const anchor = await page
+              await page.mouse.move(200, 400);
+              await page.mouse.wheel(0, -900);
+              const answer = page
                 .locator("[data-history-row]")
-                .nth(1)
-                .evaluate((el) => ({
-                  key: (el as HTMLElement).dataset.historyRow!,
-                  top: el.getBoundingClientRect().top,
-                }));
+                .filter({ hasText: "Offline answer." });
+              await expect
+                .poll(() => answer.evaluate((el) => el.getBoundingClientRect().bottom))
+                .toBeGreaterThan(1000);
+              await expect(answer).toBeInViewport();
+              const anchor = await answer.evaluate((el) => ({
+                key: (el as HTMLElement).dataset.historyRow!,
+                top: el.getBoundingClientRect().top,
+              }));
               state = "online";
               await page.evaluate(() => window.dispatchEvent(new Event("online")));
               await expect(
@@ -248,7 +250,7 @@ test(
               await expect(page.getByText("Offline", { exact: true })).toBeVisible({
                 timeout: 12000,
               });
-            }
+            } else await page.getByRole("button", { name: "Go back" }).click();
             await page.getByRole("link", { name: "Settings", exact: true }).click();
             await expect(
               page.getByRole("button", { name: "Enable notifications" }),

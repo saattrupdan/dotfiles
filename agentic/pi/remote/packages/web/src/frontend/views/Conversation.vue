@@ -517,6 +517,8 @@ onMounted(() => {
   window.addEventListener("touchmove", touchMoved, { passive: true });
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
+  window.visualViewport?.addEventListener("scroll", alignComposer);
+  alignComposer();
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
 watch(id, () => {
@@ -563,11 +565,38 @@ onUnmounted(() => {
   window.removeEventListener("touchmove", touchMoved);
   window.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("resize", resized);
+  window.visualViewport?.removeEventListener("scroll", alignComposer);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   store.disconnect(true);
   previews.value.forEach(URL.revokeObjectURL);
 });
+function alignComposer() {
+  const viewport = window.visualViewport;
+  const style = content.value?.style;
+  if (!viewport || !style || !viewport.height || !viewport.width) return;
+  const left = Math.max(0, viewport.offsetLeft);
+  const right = Math.max(0, window.innerWidth - left - viewport.width);
+  const bottom = Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height);
+  style.setProperty("--view-left", left + "px");
+  style.setProperty("--view-right", right + "px");
+  style.setProperty("--view-bottom", bottom + "px");
+  style.setProperty("--view-height", viewport.height + "px");
+}
+function focusComposer(event: PointerEvent) {
+  const input = composerInput.value;
+  if (
+    event.pointerType !== "touch" ||
+    !event.isPrimary ||
+    !input ||
+    input.disabled ||
+    input.readOnly
+  )
+    return;
+  if (document.activeElement !== input) input.focus({ preventScroll: true });
+  alignComposer();
+}
 function resized() {
+  alignComposer();
   scrollBottom();
 }
 watch(draft, (value) => {
@@ -823,24 +852,6 @@ async function upload(event: Event) {
       >
         <button
           class="icon-button"
-          :aria-label="toolsExpanded ? 'Collapse tool outputs' : 'Expand tool outputs'"
-          title="Tool outputs"
-          :aria-pressed="toolsExpanded"
-          @click="toolsExpanded = !toolsExpanded"
-        >
-          <Icon name="tools" />
-        </button>
-        <button
-          class="icon-button"
-          :aria-label="thinkingExpanded ? 'Collapse reasoning' : 'Expand reasoning'"
-          title="Reasoning"
-          :aria-pressed="thinkingExpanded"
-          @click="thinkingExpanded = !thinkingExpanded"
-        >
-          <Icon name="brain" />
-        </button>
-        <button
-          class="icon-button"
           popovertarget="chat-options"
           aria-label="Conversation settings"
           title="Conversation settings"
@@ -874,6 +885,26 @@ async function upload(event: Event) {
           >
             {{ error }}
           </p>
+          <div class="display-options">
+            <button
+              class="display-option"
+              :aria-label="
+                toolsExpanded ? 'Collapse tool outputs' : 'Expand tool outputs'
+              "
+              :aria-pressed="toolsExpanded"
+              @click="toolsExpanded = !toolsExpanded"
+            >
+              <Icon name="tools" />Tool outputs
+            </button>
+            <button
+              class="display-option"
+              :aria-label="thinkingExpanded ? 'Collapse reasoning' : 'Expand reasoning'"
+              :aria-pressed="thinkingExpanded"
+              @click="thinkingExpanded = !thinkingExpanded"
+            >
+              <Icon name="brain" />Reasoning
+            </button>
+          </div>
           <fieldset :disabled="offline.active || acting || opening">
             <form
               class="setting-row rename"
@@ -1323,6 +1354,7 @@ async function upload(event: Event) {
               ? `composer-command-${activeCommand}`
               : undefined
           "
+          @pointerup="focusComposer"
           @focus="composerFocused = true"
           @blur="composerFocused = false"
           @keydown="composerKeydown"
@@ -1383,7 +1415,7 @@ async function upload(event: Event) {
   list-style: none;
   margin: 0;
   padding: 4px;
-  max-height: min(240px, 35dvh);
+  max-height: min(240px, var(--view-height, 100dvh) * 0.35);
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -1428,7 +1460,7 @@ async function upload(event: Event) {
   display: flex;
   flex-direction: column;
   min-height: calc(100dvh - var(--header-height) - env(safe-area-inset-top));
-  padding-bottom: var(--composer-height);
+  padding-bottom: calc(var(--composer-height) + var(--view-bottom, 0px));
 }
 .older-history {
   min-height: 44px;
@@ -1462,9 +1494,30 @@ async function upload(event: Event) {
 .conversation-toolbar {
   color: var(--muted);
 }
-.conversation-toolbar [aria-pressed="true"] {
+.display-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.display-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--muted);
+  background: var(--surface);
+  border: 0;
+  border-radius: 16px;
+  padding: 8px 4px;
+}
+.display-option :deep(svg) {
+  width: 19px;
+  height: 19px;
+}
+.display-option[aria-pressed="true"] {
   color: var(--mint);
-  background: var(--panel);
+  background: var(--outgoing);
 }
 .conversation-settings {
   position: fixed;
@@ -1635,8 +1688,8 @@ async function upload(event: Event) {
 }
 .latest {
   position: fixed;
-  bottom: calc(var(--composer-height) + 10px);
-  right: max(14px, calc(50% - 386px));
+  bottom: calc(var(--composer-height) + var(--view-bottom, 0px) + 10px);
+  right: max(calc(var(--view-right, 0px) + 14px), calc(50% - 386px));
   z-index: 29;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -1649,16 +1702,21 @@ h1 {
 }
 .composer {
   position: fixed;
-  bottom: 0;
-  inset-inline: 12px;
+  bottom: var(--view-bottom, 0px);
+  left: calc(var(--view-left, 0px) + max(12px, env(safe-area-inset-left)));
+  right: calc(var(--view-right, 0px) + max(12px, env(safe-area-inset-right)));
   max-width: 776px;
   margin-inline: auto;
   z-index: 30;
-  max-height: calc(100dvh - env(safe-area-inset-top) - 132px);
+  max-height: max(
+    80px,
+    calc(var(--view-height, 100dvh) - env(safe-area-inset-top) - 72px)
+  );
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg);
-  padding: 6px 0 max(8px, env(safe-area-inset-bottom));
+  padding: 6px 0 max(8px, env(safe-area-inset-bottom) - var(--view-bottom, 0px));
 }
 .photo-picker {
   display: none;
@@ -1710,13 +1768,14 @@ h1 {
   margin-right: 10px;
 }
 .composer textarea {
+  appearance: none;
   border: 0;
-  padding: 12px 14px;
+  padding: 12px 18px;
   background: var(--panel);
   border-radius: 24px;
   resize: none;
   min-height: 48px;
-  max-height: 140px;
+  max-height: clamp(48px, var(--view-height, 100dvh) * 0.32, 140px);
   margin: 0;
 }
 .question h3 {
@@ -1724,15 +1783,23 @@ h1 {
   font-size: 17px;
 }
 .message-form {
+  margin: 0;
+  position: sticky;
+  bottom: 0;
+  background: var(--bg);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 48px;
   gap: 8px;
   align-items: end;
 }
 .message-form textarea {
+  touch-action: manipulation;
   min-width: 0;
   line-height: 24px;
-  padding-inline: 18px;
+}
+.message-form textarea:focus {
+  outline: none;
+  background: #222e2a;
 }
 .message-form textarea::placeholder {
   color: var(--muted);

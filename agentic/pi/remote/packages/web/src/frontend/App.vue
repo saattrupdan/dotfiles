@@ -298,7 +298,7 @@ watch(
       />
       <div id="chat-actions" />
       <RouterLink
-        v-if="(auth.unlocked || offline.active) && auth.visible"
+        v-if="route.path === '/' && (auth.unlocked || offline.active) && auth.visible"
         to="/settings"
         class="icon-button settings-link"
         aria-label="Settings"

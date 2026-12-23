@@ -582,6 +582,11 @@ test(
             }),
           );
           await expect(page.getByText(/Streaming message/)).toBeAttached();
+          const input = page.getByRole("textbox", { name: "Message Pi" });
+          const box = (await input.boundingBox())!;
+          await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+          await expect(input).toBeFocused({ timeout: 1000 });
+          await input.blur();
           await page.waitForTimeout(150);
           assert.equal(await page.evaluate(() => window.scrollY), 0);
           assert.equal(
@@ -613,9 +618,14 @@ test(
             .getByRole("button", { name: /Collapse tool output: Queued a memory/ })
             .click();
           await expect(page.getByText(/FULL_TOOL_ARGUMENT/)).toHaveCount(0);
+          await expect(
+            page.getByRole("button", { name: "Expand tool outputs" }),
+          ).toHaveCount(0);
+          await page.getByRole("button", { name: "Conversation settings" }).click();
           await page.getByRole("button", { name: "Expand tool outputs" }).click();
           await expect(page.getByText(/FULL_TOOL_ARGUMENT/)).toBeVisible();
           await page.getByRole("button", { name: "Expand reasoning" }).click();
+          await page.getByRole("button", { name: "Close settings" }).click();
           await expect(
             page.getByText("PRIVATE_REASONING_FIXTURE", { exact: true }),
           ).toBeVisible();
@@ -657,8 +667,10 @@ test(
               .locator(".tool-preview")
               .filter({ hasText: "## Private skill heading" }),
           ).toHaveCount(0);
+          await page.getByRole("button", { name: "Conversation settings" }).click();
           await page.getByRole("button", { name: "Collapse tool outputs" }).click();
           await page.getByRole("button", { name: "Collapse reasoning" }).click();
+          await page.getByRole("button", { name: "Close settings" }).click();
           if (process.env.PI_REMOTE_VISUAL_PROOF_DIR) {
             fs.mkdirSync(process.env.PI_REMOTE_VISUAL_PROOF_DIR, { recursive: true });
             await page.screenshot({
@@ -1616,6 +1628,73 @@ test(
       );
 
       await t.test(
+        "typing stays inside the visible phone viewport as the keyboard opens and pans",
+        async () => {
+          const input = page.getByRole("textbox", { name: "Message Pi" });
+          await page.setViewportSize({ width: 402, height: 874 });
+          await input.tap();
+          try {
+            for (const [left, top, height, event] of [
+              [24, 0, 390, "resize"],
+              [32, 86, 390, "scroll"],
+              [32, 86, 244, "resize"],
+            ] as const) {
+              await page.evaluate(
+                ({ left, top, height, event }) => {
+                  const viewport = window.visualViewport!;
+                  for (const [key, value] of Object.entries({
+                    offsetLeft: left,
+                    offsetTop: top,
+                    width: 350,
+                    height,
+                  }))
+                    Object.defineProperty(viewport, key, { value, configurable: true });
+                  viewport.dispatchEvent(new Event(event));
+                },
+                { left, top, height, event },
+              );
+              await input.blur();
+              const field = (await input.boundingBox())!;
+              await page.touchscreen.tap(field.x + 18, field.y + field.height / 2);
+              await expect(input).toBeFocused({ timeout: 1000 });
+              await input.fill(height < 300 ? "/" : "A long draft\n".repeat(9));
+              await expect
+                .poll(
+                  async () => {
+                    const box = (await input.boundingBox())!;
+                    const action = (await page
+                      .getByRole("button", { name: "Send message", exact: true })
+                      .boundingBox())!;
+                    return {
+                      left: box.x - left,
+                      right: left + 350 - action.x - action.width,
+                      bottom: Math.round(top + height - box.y - box.height),
+                      visible: box.y >= top,
+                    };
+                  },
+                  { timeout: 1200 },
+                )
+                .toEqual({ left: 12, right: 12, bottom: 8, visible: true });
+              await expect(input).toBeFocused();
+              await expect(input).toHaveCSS("outline-style", "none");
+            }
+          } finally {
+            await page.evaluate(() => {
+              const viewport = window.visualViewport!;
+              for (const key of ["offsetLeft", "offsetTop", "width", "height"])
+                Reflect.deleteProperty(viewport, key);
+              viewport.dispatchEvent(new Event("resize"));
+            });
+            await input.fill("");
+            await input.blur();
+          }
+          const box = (await input.boundingBox())!;
+          await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+          await expect(input).toBeFocused({ timeout: 1000 });
+          await input.blur();
+        },
+      );
+      await t.test(
         "empty conversations keep the composer at the bottom through resizing and multiline drafts",
         async () => {
           emptyHistory = true;
@@ -2087,7 +2166,9 @@ test(
           try {
             await page.reload();
             await expect(page.locator(".opening-indicator")).toHaveCount(0);
+            await page.getByRole("button", { name: "Conversation settings" }).click();
             await page.getByRole("button", { name: "Expand tool outputs" }).click();
+            await page.getByRole("button", { name: "Close settings" }).click();
             const shell = page.locator(".tool-entry.shell");
             await expect(shell).toContainText("printf second");
             const styles = await shell
@@ -2290,6 +2371,11 @@ test(
           await page.setViewportSize({ width: 402, height: 874 });
           await page.evaluate(() => window.scrollTo(0, 0));
           const settings = page.getByRole("link", { name: "Settings", exact: true });
+          await expect(settings).toHaveCount(0);
+          await expect(
+            page.getByRole("button", { name: "Conversation settings" }),
+          ).toBeVisible();
+          await page.getByRole("button", { name: "Go back" }).click();
           await expect(settings.locator("svg")).toHaveCount(1);
           await expect(settings).toHaveText("");
           const bounds = await settings.boundingBox();
@@ -2442,6 +2528,7 @@ test(
                 !path.includes("Users"),
             ),
           );
+          await page.getByRole("button", { name: "Go back", exact: true }).click();
           await settings.click();
           await page
             .getByRole("button", { name: "Close sessions", exact: true })
