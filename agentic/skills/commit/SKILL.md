@@ -11,7 +11,7 @@ When committing through Dan's Pi Agent, preserve the human author and include th
 trailer once, unless the repository prohibits co-authorship:
 
 ```text
-Co-authored-by: Dans Pi Agent <372469205+dans-pi-agent[bot]@users.noreply.github.com>
+Co-authored-by: Dan’s Pi Agent <372469205+dan-s-pi-agent[bot]@users.noreply.github.com>
 ```
 
 The Conventional Commits specification is a lightweight convention on top of commit
