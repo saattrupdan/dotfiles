@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import LoadingIndicator from "./components/LoadingIndicator.vue";
 import { isUntitled } from "./lib/conversation-name.ts";
@@ -107,6 +107,38 @@ const pairing = ref(location.hash.slice(1));
 const deviceName = ref("My iPhone");
 const route = useRoute(),
   router = useRouter();
+let slide: ViewTransition | undefined;
+const removeSlideGuard = router.beforeResolve((to, from) => {
+  slide?.skipTransition();
+  if (
+    !from.matched.length ||
+    to.path.startsWith("/session/") === from.path.startsWith("/session/") ||
+    !auth.visible ||
+    (!auth.unlocked && !offline.active) ||
+    !document.startViewTransition ||
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  )
+    return;
+  return new Promise<void>((navigate) => {
+    slide = document.startViewTransition(
+      () =>
+        new Promise<void>((rendered) => {
+          const stop = router.afterEach((destination) => {
+            if (destination !== to) return;
+            stop();
+            void nextTick(rendered);
+          });
+          navigate();
+        }),
+    );
+  });
+});
+watch(
+  () => auth.visible && (auth.unlocked || offline.active),
+  (visible) => {
+    if (!visible) slide?.skipTransition();
+  },
+);
 const current = computed(() =>
   offline.active
     ? offline.copies.find((s) => s.sessionId === route.params.id)
@@ -119,6 +151,9 @@ const headerTitle = computed(() =>
       : current.value?.name
     : "",
 );
+function finishSlide() {
+  slide?.skipTransition();
+}
 function back() {
   sessions.folder = undefined;
   void router.push("/");
@@ -169,6 +204,8 @@ function notificationReady() {
 const previousRestoration = window.history.scrollRestoration;
 onMounted(() => {
   window.history.scrollRestoration = "manual";
+  document.addEventListener("pointerdown", finishSlide, true);
+  document.addEventListener("wheel", finishSlide, { passive: true });
   notificationListening = true;
   navigator.serviceWorker?.addEventListener("message", openNotification);
   window.addEventListener("focus", notificationReady);
@@ -183,6 +220,10 @@ onMounted(() => {
   document.addEventListener("touchmove", preventPinch, { passive: false });
 });
 onUnmounted(() => {
+  document.removeEventListener("pointerdown", finishSlide, true);
+  document.removeEventListener("wheel", finishSlide);
+  removeSlideGuard();
+  slide?.skipTransition();
   clearInterval(offlineTimer);
   notificationListening = false;
   window.removeEventListener("focus", notificationReady);

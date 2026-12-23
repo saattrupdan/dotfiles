@@ -1,4 +1,43 @@
 @import url("/fonts.css");
+@keyframes chat-enter {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes list-recede {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-24%);
+  }
+}
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: 260ms cubic-bezier(0.25, 0.8, 0.3, 1) both;
+  mix-blend-mode: normal;
+  background: var(--bg);
+}
+:root:has(main.chat)::view-transition-new(root),
+:root:not(:has(main.chat))::view-transition-old(root) {
+  animation-name: chat-enter;
+  z-index: 1;
+  box-shadow: -4px 0 16px #0003;
+}
+:root:has(main.chat)::view-transition-old(root),
+:root:not(:has(main.chat))::view-transition-new(root) {
+  animation-name: list-recede;
+}
+:root:not(:has(main.chat))::view-transition-old(root),
+:root:not(:has(main.chat))::view-transition-new(root) {
+  animation-direction: reverse;
+}
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #e9edef;

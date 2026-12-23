@@ -189,6 +189,7 @@ const savedFolders = computed(() =>
     count: offline.copies.filter((copy) => copy.cwd === cwd).length,
   })),
 );
+const alphabetical = new Intl.Collator(undefined, { sensitivity: "base" });
 const folders = computed(() =>
   (offline.active ? savedFolders.value : store.folders)
     .filter(
@@ -198,9 +199,8 @@ const folders = computed(() =>
     )
     .sort(
       (a, b) =>
-        basename(a.cwd).localeCompare(basename(b.cwd), undefined, {
-          sensitivity: "base",
-        }) || a.cwd.localeCompare(b.cwd, undefined, { sensitivity: "base" }),
+        alphabetical.compare(basename(a.cwd), basename(b.cwd)) ||
+        alphabetical.compare(a.cwd, b.cwd),
     ),
 );
 const activeStates = new Set(["idle", "running", "waiting", "answer_needed"]);
@@ -228,9 +228,17 @@ const filtered = computed(() =>
 const listed = computed(() =>
   folder.value !== undefined
     ? filtered.value
-    : filtered.value.filter(
-        (session) => activeStates.has(session.state) && isUsersDirectory(session.cwd),
-      ),
+    : filtered.value
+        .filter((session) => activeStates.has(session.state))
+        .sort(
+          (a, b) =>
+            alphabetical.compare(basename(a.cwd), basename(b.cwd)) ||
+            alphabetical.compare(
+              a.name || "Saved conversation",
+              b.name || "Saved conversation",
+            ) ||
+            a.sessionId.localeCompare(b.sessionId),
+        ),
 );
 const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
 </script>

@@ -309,12 +309,14 @@ function composerKeydown(event: KeyboardEvent) {
 }
 let automaticUntil = 0;
 let loadGeneration = 0;
-function nearBottom() {
+function atBottom() {
   return (
-    document.documentElement.scrollHeight - window.innerHeight - window.scrollY < 80
+    document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= 1
   );
 }
 function stopFollowing() {
+  if (following && Date.now() < automaticUntil)
+    window.scrollTo({ top: window.scrollY, behavior: "instant" });
   following = false;
   automaticUntil = 0;
   smoothPending = false;
@@ -329,7 +331,6 @@ function userScroll(event?: Event) {
     event.target.closest(".composer, .conversation-settings")
   )
     return;
-  automaticUntil = 0;
   heldAnchor = undefined;
   if (event?.type === "wheel" && (!(event instanceof WheelEvent) || event.deltaY < 0)) {
     stopFollowing();
@@ -349,7 +350,7 @@ function touchMoved(event: TouchEvent) {
     event.target.closest(".composer, .conversation-settings")
   )
     return;
-  if (event.touches[0] && event.touches[0].clientY - touchY > 8) {
+  if (event.touches[0] && event.touches[0].clientY - touchY > 1) {
     stopFollowing();
     upwardIntent = true;
     maybeOlder();
@@ -375,7 +376,7 @@ function scrolled() {
   const moved = Math.abs(window.scrollY - lastScroll) > 2;
   lastScroll = window.scrollY;
   lastHeight = height;
-  showLatest.value = !nearBottom();
+  showLatest.value = !atBottom();
   if (!paging.value && !showLatest.value) {
     following = true;
     upwardIntent = false;
@@ -399,7 +400,7 @@ function scrollBottom(smooth = false) {
     paging.value ||
     (!auth.unlocked && !offline.active) ||
     !auth.visible ||
-    (!opening.value && !following)
+    !following
   )
     return;
   if (opening.value) smoothPending = false;
@@ -412,7 +413,7 @@ function scrollBottom(smooth = false) {
       paging.value ||
       (!auth.unlocked && !offline.active) ||
       !auth.visible ||
-      (!opening.value && !following)
+      !following
     )
       return;
     const animate =
@@ -503,7 +504,7 @@ onMounted(() => {
       if (composer.value)
         composerHeight.value = composer.value.getBoundingClientRect().height;
       if (paging.value) return;
-      showLatest.value = !nearBottom();
+      showLatest.value = !atBottom();
       if (!following) restoreAnchor(heldAnchor);
       else scrollBottom();
     });
@@ -515,6 +516,7 @@ onMounted(() => {
   window.addEventListener("keydown", keyScrolled);
   window.addEventListener("touchstart", userScroll, { passive: true });
   window.addEventListener("touchmove", touchMoved, { passive: true });
+  document.addEventListener("pointerup", blurOutsideComposer, true);
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("scroll", alignComposer);
@@ -563,6 +565,7 @@ onUnmounted(() => {
   window.removeEventListener("keydown", keyScrolled);
   window.removeEventListener("touchstart", userScroll);
   window.removeEventListener("touchmove", touchMoved);
+  document.removeEventListener("pointerup", blurOutsideComposer, true);
   window.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("scroll", alignComposer);
@@ -581,6 +584,16 @@ function alignComposer() {
   style.setProperty("--view-right", right + "px");
   style.setProperty("--view-bottom", bottom + "px");
   style.setProperty("--view-height", viewport.height + "px");
+}
+function blurOutsideComposer(event: PointerEvent) {
+  if (!composerFocused.value || !event.isPrimary) return;
+  const target = event.target;
+  if (
+    target === composerInput.value ||
+    (target instanceof Node && commandMenu.value?.contains(target))
+  )
+    return;
+  composerInput.value?.blur();
 }
 function focusComposer(event: PointerEvent) {
   const input = composerInput.value;
@@ -605,7 +618,7 @@ watch(draft, (value) => {
 function growComposer(event: Event) {
   const input = event.target as HTMLTextAreaElement;
   input.style.height = "auto";
-  input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+  input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;
 }
 function syncSettings() {
   name.value = isUntitled(session.value?.name) ? "" : (session.value?.name ?? "");
@@ -1343,7 +1356,6 @@ async function upload(event: Event) {
           v-model="draft"
           :readonly="sending"
           :disabled="offline.active"
-          placeholder="Message"
           rows="1"
           aria-label="Message Pi"
           aria-autocomplete="list"
@@ -1793,6 +1805,10 @@ h1 {
   align-items: end;
 }
 .message-form textarea {
+  border-block: 14px solid transparent;
+  padding: 0 22px;
+  min-height: 52px;
+  caret-color: var(--accent);
   touch-action: manipulation;
   min-width: 0;
   line-height: 24px;
@@ -1801,8 +1817,10 @@ h1 {
   outline: none;
   background: #222e2a;
 }
-.message-form textarea::placeholder {
-  color: var(--muted);
+@media (prefers-reduced-motion: no-preference) {
+  .message-form textarea {
+    transition: background-color 140ms ease;
+  }
 }
 .composer-action {
   width: 48px;

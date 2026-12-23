@@ -562,6 +562,41 @@ test(
             .poll(() => page.evaluate("window.__scrollModes.includes('smooth')"))
             .toBe(true);
           await expect.poll(gap).toBeLessThan(3);
+          const reading = await page.evaluate(() => {
+            window.dispatchEvent(new WheelEvent("wheel", { deltaY: -36 }));
+            window.scrollBy({ top: -36, behavior: "instant" });
+            return window.scrollY;
+          });
+          const jump = page.getByRole("button", { name: "Jump to latest" });
+          await expect(jump).toBeVisible({ timeout: 1000 });
+          const receive = async (text: string) => {
+            socket!.send(
+              JSON.stringify({
+                version: 1,
+                sessionId: id,
+                type: "message_end",
+                data: { role: "assistant", content: text, timestamp: 1001 },
+              }),
+            );
+            await expect(page.getByText(text, { exact: true })).toBeVisible();
+          };
+          await receive("Reading history");
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              ),
+          );
+          assert.equal(await page.evaluate(() => window.scrollY), reading);
+          await page.evaluate(() =>
+            window.scrollTo({
+              top: document.documentElement.scrollHeight,
+              behavior: "instant",
+            }),
+          );
+          await expect(jump).toBeHidden();
+          await receive("Following again");
+          await expect.poll(gap).toBeLessThan(3);
           await page.evaluate(() => {
             window.dispatchEvent(new Event("wheel"));
             window.scrollTo({ top: 0, behavior: "instant" });
@@ -593,7 +628,6 @@ test(
             await page.evaluate("window.__scrollModes.includes('smooth')"),
             false,
           );
-          const jump = page.getByRole("button", { name: "Jump to latest" });
           await jump.click({ timeout: 2000 });
           await expect.poll(gap).toBeLessThan(3);
           await expect(jump).toBeHidden();
@@ -1405,12 +1439,50 @@ test(
         assert.equal(folderRequests.length, 0);
       });
       await t.test(
-        "Home matches iTerm2 attention order and colours, with stable ties",
+        "conversation slides in from the right and back out to the right",
+        async () => {
+          try {
+            for (const entering of [true, false]) {
+              const link = entering
+                ? page.getByRole("link", { name: /Phone layout fixture/ }).first()
+                : page.getByRole("button", { name: "Go back" });
+              await link.click();
+              await page.waitForFunction(
+                (entering) =>
+                  document.getAnimations().some((animation) => {
+                    const effect = animation.effect as KeyframeEffect;
+                    const frames = effect?.getKeyframes();
+                    if (!frames?.length) return false;
+                    if (effect.getTiming().direction === "reverse") frames.reverse();
+                    const right = entering ? frames[0] : frames.at(-1);
+                    return String(right?.transform).includes("100%");
+                  }),
+                entering,
+                { timeout: 1200 },
+              );
+              await page.evaluate(() =>
+                Promise.allSettled(
+                  document
+                    .getAnimations()
+                    .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+                    .map((a) => a.finished),
+                ),
+              );
+            }
+          } finally {
+            if (await page.getByRole("button", { name: "Go back" }).isVisible())
+              await page.getByRole("button", { name: "Go back" }).click();
+          }
+        },
+      );
+      await t.test(
+        "Home sorts active sessions by repository then name and keeps status colours",
         async () => {
           extraSessions = [
             {
               ...session(),
               sessionId: "00000000-0000-4000-8000-000000000041",
+              cwd: "/Users/fixture/apple",
               name: "Newest idle",
               state: "idle",
               lastActivity: 9000,
@@ -1418,6 +1490,7 @@ test(
             {
               ...session(),
               sessionId: "00000000-0000-4000-8000-000000000042",
+              cwd: "/Users/fixture/apple",
               name: "Older running",
               state: "running",
               lastActivity: 1,
@@ -1425,6 +1498,7 @@ test(
             {
               ...session(),
               sessionId: "00000000-0000-4000-8000-000000000043",
+              cwd: "/Users/fixture/Zebra",
               name: "Answer needed",
               state: "answer_needed",
               lastActivity: 8000,
@@ -1458,12 +1532,12 @@ test(
           await page.getByRole("link", { name: "Pi Remote", exact: true }).click();
           const active = page.getByRole("region", { name: "Active sessions" });
           await expect(active.locator("h3")).toHaveText([
-            "Answer needed",
+            "Newest idle",
+            "Older running",
             "Failed run",
             "Finished run",
-            "Older running",
             "Phone layout fixture",
-            "Newest idle",
+            "Answer needed",
           ]);
           for (const [name, colour] of [
             ["Older running", "rgb(240, 207, 132)"],
@@ -2227,6 +2301,9 @@ test(
           try {
             await page.getByRole("link", { name: "Pi Remote", exact: true }).click();
             await expect(page.locator(".home .session")).toHaveCount(41);
+            await page
+              .getByRole("heading", { name: "Conversations", exact: true })
+              .tap();
             await active.evaluate((element) =>
               window.scrollTo({
                 top: window.scrollY + element.getBoundingClientRect().top - 200,
@@ -2257,7 +2334,7 @@ test(
             extraSessions.push({
               ...session(),
               sessionId: "00000000-0000-4000-8000-999999999999",
-              name: "New top session",
+              name: "A new top session",
               lastActivity: 5000,
               state: "waiting",
             });
@@ -2594,6 +2671,10 @@ test(
             .toEqual([{ type: "notification-opened", id: 7 }]);
         },
       );
+      await t.test("the empty message field has no placeholder", async () => {
+        const input = page.getByRole("textbox", { name: "Message Pi" });
+        await expect(input).toHaveJSProperty("placeholder", "", { timeout: 500 });
+      });
       await t.test(
         "the left edge of the message field focuses text, not attachments",
         async () => {
@@ -2609,6 +2690,11 @@ test(
           const position = (await photo.boundingBox())!;
           assert(position.x >= box.x + box.width);
           await input.fill("Hi");
+          await page.touchscreen.tap(200, 300);
+          await expect(input).not.toBeFocused({ timeout: 1000 });
+          await expect(input).toHaveValue("Hi");
+          await page.touchscreen.tap(box.x + 8, box.y + box.height / 2);
+          await expect(input).toBeFocused({ timeout: 1000 });
           await expect(photo).toHaveCount(0);
           assert.equal((await send.boundingBox())!.x, position.x);
           await input.fill("");
