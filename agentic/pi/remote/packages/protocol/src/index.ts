@@ -102,6 +102,7 @@ export type Registration = z.infer<typeof Registration>;
 export interface Session extends Registration {
   completion?: { id: string; outcome: "finished" | "failed" };
   workingMessage?: string;
+  runningJobs?: string[];
   runtimeCwd?: string;
   nativeSessionId?: string;
   controlBlockedReason?: string;

@@ -166,9 +166,14 @@ test("a resumed parent inside its managed worktree registers as active during su
       kind: "tool_execution_start",
       data: { toolCallId: "child", name: "subagent" },
     });
-    send({ type: "heartbeat", data: { idle: false, loop: false } });
+    send({
+      type: "heartbeat",
+      data: { idle: false, loop: false, runningJobs: ["Build app"] },
+    });
     await new Promise((resolve) => setTimeout(resolve, 20));
     row = store.session(publicId)!;
+    assert.deepEqual(connections.runningJobs(row), ["Build app"]);
+    assert.doesNotMatch(JSON.stringify(row), /Build app/);
     assert.equal(row.state, "running");
     assert.equal(connections.workingMessage(row), "Whipping the subagents...");
     const processes = new Processes(f.config, connections);

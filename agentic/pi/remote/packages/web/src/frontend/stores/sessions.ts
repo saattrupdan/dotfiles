@@ -160,8 +160,10 @@ export const useSessions = defineStore("sessions", () => {
   function clearActivity() {
     toolProgress.value = {};
     activityGeneration++;
-    for (const row of [...sessions.value, ...listing.value, ...homeListing.value])
+    for (const row of [...sessions.value, ...listing.value, ...homeListing.value]) {
       row.workingMessage = undefined;
+      row.runningJobs = undefined;
+    }
   }
   function disconnect(clearSelection = false) {
     clearActivity();
@@ -274,7 +276,10 @@ export const useSessions = defineStore("sessions", () => {
         // Transcript cursors do not version runtime metadata or completion markers.
         row.sequence = previous.sequence;
       }
-      if (activity !== activityGeneration) row.workingMessage = undefined;
+      if (activity !== activityGeneration) {
+        row.workingMessage = undefined;
+        row.runningJobs = undefined;
+      }
       prompt.value[row.sessionId] = row.prompt;
       known.set(row.sessionId, row);
       accepted.push(row);
@@ -533,7 +538,8 @@ export const useSessions = defineStore("sessions", () => {
       if (socket !== ws) return;
       opened = true;
       subscribe();
-      void refresh().catch(() => {});
+      if (selected) void detail(selected).catch(() => {});
+      else void refresh().catch(() => {});
       connected();
       if (finishConnection === connected) finishConnection = undefined;
       void reconcile();
@@ -664,8 +670,8 @@ export const useSessions = defineStore("sessions", () => {
       }
       if (auth.unlocked && auth.visible)
         retry = setTimeout(() => {
-          void history(id).catch(() => {});
-          connect(id);
+          if (selected) void history(selected).catch(() => {});
+          connect(selected);
         }, 1500);
     };
   }

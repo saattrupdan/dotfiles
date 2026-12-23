@@ -108,6 +108,7 @@ test(
       const folderRequests: string[] = [];
       const commandIds: string[] = [];
       let actionStatus = "persisted";
+      let runningJobs: string[] = [];
       let extraSessions: unknown[] = [];
       let extraFolders: unknown[] = [];
       let extraHistory: unknown[] = [];
@@ -150,6 +151,7 @@ test(
         sessionId: id,
         nativeSessionId: native ? "nvim-phone-resume-fixture" : undefined,
         name: "Phone layout fixture",
+        runningJobs,
         model: "anthropic/claude-sonnet",
         availableModels: [
           { provider: "anthropic", id: "claude-sonnet", name: "Claude Sonnet" },
@@ -1225,6 +1227,27 @@ test(
           await expect(page.locator(".working-status")).toHaveCount(0);
         },
       );
+      await t.test(
+        "running jobs stay folded until tapped and clear on completion",
+        async () => {
+          runningJobs = ["Build mobile app", "Check WebKit"];
+          socket!.send(
+            JSON.stringify({ version: 1, type: "sessions.changed", data: null }),
+          );
+          const jobs = page.getByRole("button", { name: "2 background jobs" });
+          await expect(jobs).toBeVisible({ timeout: 1500 });
+          await expect(page.getByText("Build mobile app")).toBeHidden();
+          await jobs.tap();
+          await expect(page.getByText("Build mobile app")).toBeVisible();
+          await expect(page.getByText("Check WebKit")).toBeVisible();
+          runningJobs = [];
+          socket!.send(
+            JSON.stringify({ version: 1, type: "sessions.changed", data: null }),
+          );
+          await expect(jobs).toHaveCount(0);
+          await expect(page.getByText("Check WebKit")).toHaveCount(0);
+        },
+      );
       await t.test("home separates active sessions from folder history", async () => {
         await page.setViewportSize({ width: 402, height: 874 });
         await publish(undefined);
@@ -2162,6 +2185,14 @@ test(
         async () => {
           await page.reload();
           await page.getByRole("button", { name: "Conversation settings" }).click();
+          await expect(
+            page.getByRole("combobox", { name: "Command", exact: true }),
+          ).toHaveCount(0, { timeout: 1000 });
+          const screenshots = process.env.PI_REMOTE_VISUAL_PROOF_DIR;
+          if (screenshots)
+            await page.screenshot({
+              path: path.join(screenshots, "conversation-settings.png"),
+            });
           const provider = page.getByRole("combobox", {
             name: "Provider",
             exact: true,
@@ -2194,12 +2225,19 @@ test(
       await t.test(
         "stopping a session returns Home without waiting for a stopped event",
         async () => {
+          const stop = page.getByRole("button", { name: "Stop session", exact: true });
+          const before = submissions.length;
+          page.once("dialog", (dialog) => dialog.dismiss());
+          await stop.click();
+          assert.equal(submissions.length, before);
           actionStatus = "rejected";
-          await page.getByRole("button", { name: "Stop session", exact: true }).click();
+          page.once("dialog", (dialog) => dialog.accept());
+          await stop.click();
           await expect.poll(() => submissions.at(-1)?.action).toBe("stop_session");
           await expect(page.getByRole("textbox", { name: "Message Pi" })).toBeVisible();
           actionStatus = "forwarded";
-          await page.getByRole("button", { name: "Stop session", exact: true }).click();
+          page.once("dialog", (dialog) => dialog.accept());
+          await stop.click();
           await expect(
             page.getByRole("heading", { name: "Active sessions" }),
           ).toBeVisible();
@@ -2434,13 +2472,28 @@ test(
         },
       );
       await t.test(
+        "the left edge of the message field focuses text, not attachments",
+        async () => {
+          const input = page.getByRole("textbox", { name: "Message Pi" });
+          const box = (await input.boundingBox())!;
+          await page.touchscreen.tap(box.x + 8, box.y + box.height / 2);
+          await expect(input).toBeFocused({ timeout: 1000 });
+          const chooser = page.waitForEvent("filechooser", { timeout: 2000 });
+          await page.locator('input[type="file"]').tap();
+          await chooser;
+          await input.focus();
+        },
+      );
+      await t.test(
         "composer completes and sends slash commands without treating them as messages",
         async () => {
           const input = page.getByRole("textbox", { name: "Message Pi" });
           const menu = page.getByRole("listbox", { name: "Slash commands" });
           const before = submissions.length;
           await input.fill("/");
-          await expect(menu.getByRole("option")).toHaveCount(4);
+          await expect(
+            menu.getByRole("option", { name: "/compact", exact: true }),
+          ).toBeVisible({ timeout: 1000 });
           await input.press("ArrowDown");
           await expect(input).toHaveAttribute(
             "aria-activedescendant",
@@ -2449,7 +2502,9 @@ test(
           await input.press("Escape");
           await expect(menu).toHaveCount(0);
           await input.fill("/re");
-          await expect(menu.getByRole("option")).toHaveCount(2);
+          await expect(
+            menu.getByRole("option", { name: "/resume", exact: true }),
+          ).toBeVisible();
           await expect(menu.getByRole("option", { name: /reload/ })).toHaveAttribute(
             "aria-disabled",
             "true",

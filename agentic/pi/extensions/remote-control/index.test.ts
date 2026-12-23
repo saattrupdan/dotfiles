@@ -53,10 +53,11 @@ async function fixture(t: TestContext) {
 	});
 	await new Promise<void>(resolve => server.listen(path.join(root, "broker.sock"), resolve));
 	fs.writeFileSync(path.join(root, "ipc.key"), "fixture-key");
+	const events = new EventEmitter();
 	const install = () => {
 	for (const guard of ["file-protection", "caffeinate", "question", "conversation-name", "incognito"]) markGuard(guard);
 	extension({
-		events: new EventEmitter(),
+		events,
 		on: (name: string, handler: typeof listeners extends Map<string, infer H> ? H : never) => listeners.set(name, handler),
 		getCommands: () => [], getSessionName: () => "fixture", getThinkingLevel: () => "off",
 		sendUserMessage: (content: unknown) => { injected.push(content); for (const waiter of waiters.splice(0)) waiter(); },
@@ -80,7 +81,7 @@ async function fixture(t: TestContext) {
 	});
 	await emit("session_start");
 	await waitFor(() => received.some(value => value.kind === "snapshot"));
-	return { root, file, foreign, entries, received, injected, emit, waitFor, get scans() { return scans; },
+	return { root, file, foreign, entries, events, received, injected, emit, waitFor, get scans() { return scans; },
 		setAuth: (next: typeof authenticate) => { authenticate = next; },
 		async reload() {
 			await emit("session_shutdown");
@@ -94,6 +95,20 @@ async function fixture(t: TestContext) {
 		},
 	};
 }
+
+test("remote heartbeats show only running jobs owned by this session", async t => {
+	const app = await fixture(t);
+	const publish = (owner: string, labels: string[], sessionId = "native-session") =>
+		app.events.emit("background:state", { owner, sessionId, count: labels.length, labels });
+	publish("other", ["Private"], "another-session");
+	publish("bash", ["Build"]);
+	publish("python", ["Analyse"]);
+	publish("bash", []);
+	const updates = () => app.received.filter(value => value.type === "heartbeat");
+	await app.waitFor(() => updates().length >= 3);
+	assert.deepEqual(updates().map(value => (value.data as { runningJobs: string[] }).runningJobs),
+		[["Build"], ["Build", "Analyse"], ["Analyse"]]);
+});
 
 test("resuming a conversation does not acknowledge foreign historical commands or enumerate history", async t => {
 	const app = await fixture(t);

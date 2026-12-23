@@ -134,10 +134,10 @@ class BackgroundJobs {
 		const current = pending.filter((job) => job.conversation === sessionId);
 		const count = current.length;
 		const totalCount = pending.length;
-		const state = JSON.stringify([sessionId, count, totalCount]);
+		const state = JSON.stringify([sessionId, current.map(job => job.id), totalCount]);
 		if (force || state !== this.published) {
 			this.published = state;
-			this.pi.events.emit("background:state", { owner: this.token, sessionId, count, totalCount });
+			this.pi.events.emit("background:state", { owner: this.token, sessionId, count, totalCount, labels: current.map(job => job.label) });
 		}
 		if (ctx.hasUI) ctx.ui.setStatus("background-jobs:" + this.token, count ? current.map((job) => "🐝 " + job.label).join(" | ") : undefined);
 	}

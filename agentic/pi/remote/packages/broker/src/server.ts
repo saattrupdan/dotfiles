@@ -252,6 +252,7 @@ export async function createBroker(
     return {
       ...session,
       workingMessage: connections.workingMessage(session),
+      runningJobs: connections.runningJobs(session),
       lastActivity: lastActivity(session),
       state: connected ? session.state : "stopped",
       controlBlockedReason:

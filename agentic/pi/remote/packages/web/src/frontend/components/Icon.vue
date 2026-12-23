@@ -21,6 +21,12 @@ const paths: Record<string, string> = {
   tools: "M8 7 3 12l5 5m8-10 5 5-5 5m-3-13-2 16",
   brain:
     "M12 5C8 1 4 4 5 7c-4 1-4 6-1 7-1 4 3 7 6 5l2 2 2-2c3 2 7-1 6-5 3-1 3-6-1-7 1-3-3-6-7-2Zm0 0v16",
+  pencil: "M4 16 17 3l4 4L8 20l-5 1ZM14 6l4 4",
+  model: "m12 2 9 5v10l-9 5-9-5V7ZM3 7l9 5 9-5M12 12v10",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
+  compact: "M3 9h6V3M21 9h-6V3M3 15h6v6M21 15h-6v6M3 3l6 6m6 0 6-6M3 21l6-6m6 0 6 6",
+  power: "M12 2v10M6.5 5.5a9 9 0 1 0 11 0",
+  jobs: "m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5",
   stop: "M6 6h12v12H6Z",
   plus: "M12 4v16M4 12h16",
   bookmark: "M6 3h12v18l-6-4-6 4Z",

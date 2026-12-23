@@ -4,6 +4,7 @@ import { useRoute, useRouter } from "vue-router";
 import { useAuth } from "../stores/auth.ts";
 import { useSessions } from "../stores/sessions.ts";
 import { useOffline } from "../stores/offline.ts";
+import { messageParts } from "../lib/tool-transcript.ts";
 import Transcript from "../components/Transcript.vue";
 import LoadingIndicator from "../components/LoadingIndicator.vue";
 import { isUntitled } from "../lib/conversation-name.ts";
@@ -11,6 +12,8 @@ import Icon from "../components/Icon.vue";
 import { remoteCommandId, receiptLabel } from "../lib/receipts.ts";
 import type { Command } from "../../../../protocol/src/index.ts";
 import {
+  phoneActionName,
+  availableCommands,
   composerCommand,
   matchingCommands,
   slashQuery,
@@ -42,6 +45,14 @@ const session = computed(() =>
   (offline.active ? offline.sessions : store.sessions).find(
     (s) => s.sessionId === id.value,
   ),
+);
+const jobs = computed(() => (offline.active ? [] : (session.value?.runningJobs ?? [])));
+const jobsOpen = ref(false);
+watch(
+  [id, () => jobs.value.length, () => auth.visible],
+  ([target, count, visible], [previous]) => {
+    if (target !== previous || !count || !visible) jobsOpen.value = false;
+  },
 );
 const messages = computed(() =>
   offline.active ? (copy.value?.messages ?? []) : (store.messages[id.value] ?? []),
@@ -113,8 +124,6 @@ watch(providerModels, (models) => {
   if (!models.some((item) => item.id === model.value))
     model.value = models[0]?.id ?? "";
 });
-const slash = ref("");
-const args = ref("");
 const name = ref("");
 const now = ref(Date.now());
 const draft = computed({
@@ -216,9 +225,8 @@ const commandMenu = ref<HTMLElement>();
 const composerFocused = ref(false);
 const commandsDismissed = ref(false);
 const activeCommand = ref(0);
-const commandMatches = computed(() =>
-  matchingCommands(draft.value, session.value?.capabilities ?? []),
-);
+const commands = computed(() => availableCommands(session.value?.capabilities ?? []));
+const commandMatches = computed(() => matchingCommands(draft.value, commands.value));
 const commandsVisible = computed(
   () =>
     composerFocused.value &&
@@ -430,10 +438,7 @@ async function load(initial = true) {
       if (!disposed && expected === loadGeneration && target === id.value)
         error.value = (e as Error).message;
     });
-    name.value = isUntitled(session.value?.name) ? "" : (session.value?.name ?? "");
-    const parts = (session.value?.model ?? "").split("/");
-    provider.value = parts.shift() ?? "";
-    model.value = parts.join("/");
+    syncSettings();
     await nextTick();
     const savedAnchor = offline.resumeAnchor;
     if (savedAnchor?.sessionId === target) {
@@ -542,6 +547,16 @@ function growComposer(event: Event) {
   input.style.height = "auto";
   input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
 }
+function syncSettings() {
+  name.value = isUntitled(session.value?.name) ? "" : (session.value?.name ?? "");
+  const parts = (session.value?.model ?? "").split("/");
+  provider.value = parts.shift() ?? "";
+  model.value = parts.join("/");
+}
+function stopSession() {
+  if (window.confirm("Stop this session and return to conversations?"))
+    void action({ action: "stop_session" });
+}
 async function action(command: Command) {
   if (acting.value) return;
   if (recoveryReason.value) {
@@ -571,6 +586,59 @@ async function action(command: Command) {
     acting.value = false;
   }
 }
+async function phoneAction(name: string) {
+  error.value = "";
+  if (name === "help") {
+    draft.value = "/";
+    composerInput.value?.focus();
+    return;
+  }
+  if (name === "copy") {
+    const last = messages.value.findLast(
+      (message) =>
+        message.role === "assistant" &&
+        messageParts(message).some((part) => part.type === "text" && part.text),
+    );
+    if (!last) throw new Error("No reply to copy.");
+    await navigator.clipboard.writeText(
+      messageParts(last)
+        .filter((part) => part.type === "text")
+        .map((part) => part.text)
+        .join("\n"),
+    );
+    return;
+  }
+  if (name === "new" || name === "resume" || name === "settings") {
+    if (name === "resume") store.folder = undefined;
+    await router.push(name === "resume" ? "/" : "/" + name);
+    return;
+  }
+  if (name === "session") {
+    const current = session.value;
+    if (!current) throw new Error("Conversation unavailable.");
+    window.alert(
+      [
+        current.name,
+        current.cwd,
+        current.model,
+        current.thinking,
+        current.state,
+        current.sessionId,
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
+    return;
+  }
+  if (name === "quit") {
+    stopSession();
+    return;
+  }
+  options.value?.showPopover();
+  const selector =
+    name === "name" ? "input" : name === "model" ? "#chat-model" : "#chat-thinking";
+  options.value?.querySelector<HTMLElement>(selector)?.focus();
+}
 async function send() {
   if (
     offline.active ||
@@ -590,6 +658,15 @@ async function send() {
   const text = draft.value;
   const attached = [...images.value];
   try {
+    const local = phoneActionName(text);
+    if (local) {
+      if (attached.length)
+        throw new Error("Remove attached images before running a slash command.");
+      await phoneAction(local);
+      if (store.drafts[target] === text) store.drafts[target] = "";
+      sending.value = false;
+      return;
+    }
     await store.ensureOwner(target);
     if (disposed || id.value !== target || !auth.unlocked || !auth.visible) {
       sending.value = false;
@@ -602,7 +679,7 @@ async function send() {
   }
   let command: Command;
   try {
-    command = composerCommand(text, attached, session.value?.capabilities ?? []);
+    command = composerCommand(text, attached, commands.value);
   } catch (e) {
     error.value = (e as Error).message;
     sending.value = false;
@@ -734,6 +811,9 @@ async function upload(event: Event) {
           ref="options"
           popover="auto"
           class="conversation-settings"
+          role="dialog"
+          aria-label="Conversation settings"
+          @beforetoggle="syncSettings"
         >
           <div class="sheet-title">
             <strong>Conversation settings</strong
@@ -753,45 +833,105 @@ async function upload(event: Event) {
           >
             {{ error }}
           </p>
-          <fieldset
-            class="card"
-            :disabled="offline.active || acting || opening"
-          >
-            <label>Name<input v-model="name" /></label
-            ><button @click="action({ action: 'rename', name })">Rename</button
-            ><label
-              >Provider<select v-model="provider">
-                <option
-                  v-if="!providers.length"
-                  value=""
-                >
-                  No providers available
-                </option>
-                <option
-                  v-for="item in providers"
-                  :key="item"
-                  :value="item"
-                >
-                  {{ item }}
-                </option>
-              </select></label
-            ><label
-              >Model<select v-model="model">
-                <option
-                  v-if="!providerModels.length"
-                  value=""
-                >
-                  No models available
-                </option>
-                <option
-                  v-for="item in providerModels"
-                  :key="item.id"
-                  :value="item.id"
-                >
-                  {{ item.name }}
-                </option>
-              </select></label
+          <fieldset :disabled="offline.active || acting || opening">
+            <form
+              class="setting-row rename"
+              @submit.prevent="action({ action: 'rename', name })"
             >
+              <Icon name="pencil" /><input
+                v-model="name"
+                aria-label="Name"
+                placeholder="Conversation name"
+                maxlength="160"
+                enterkeyhint="done"
+              />
+              <button
+                class="icon-button apply"
+                type="submit"
+                :disabled="!name.trim() || name.trim() === session?.name"
+                aria-label="Rename"
+                title="Rename"
+              >
+                <Icon name="check" />
+              </button>
+            </form>
+            <div class="preferences">
+              <label class="setting-row"
+                ><Icon name="server" />Provider<select v-model="provider">
+                  <option
+                    v-if="!providers.length"
+                    value=""
+                  >
+                    No providers available
+                  </option>
+                  <option
+                    v-for="item in providers"
+                    :key="item"
+                    :value="item"
+                  >
+                    {{ item }}
+                  </option>
+                </select></label
+              >
+              <div class="setting-row">
+                <label for="chat-model"><Icon name="model" />Model</label
+                ><select
+                  id="chat-model"
+                  v-model="model"
+                >
+                  <option
+                    v-if="!providerModels.length"
+                    value=""
+                  >
+                    No models available
+                  </option>
+                  <option
+                    v-for="item in providerModels"
+                    :key="item.id"
+                    :value="item.id"
+                  >
+                    {{ item.name }}
+                  </option>
+                </select>
+                <button
+                  class="icon-button apply"
+                  aria-label="Set model"
+                  title="Set model"
+                  :disabled="
+                    !provider || !model || provider + '/' + model === session?.model
+                  "
+                  @click="action({ action: 'model', provider, model })"
+                >
+                  <Icon name="check" />
+                </button>
+              </div>
+              <label class="setting-row"
+                ><Icon name="brain" />Thinking<select
+                  id="chat-thinking"
+                  :value="session?.thinking ?? 'off'"
+                  @change="
+                    action({
+                      action: 'thinking',
+                      level: ($event.target as HTMLSelectElement).value as 'off',
+                    })
+                  "
+                >
+                  <option
+                    v-for="level in [
+                      'off',
+                      'minimal',
+                      'low',
+                      'medium',
+                      'high',
+                      'xhigh',
+                    ]"
+                    :key="level"
+                  >
+                    {{ level }}
+                  </option>
+                </select></label
+              >
+            </div>
             <p
               v-if="!session?.availableModels"
               class="small muted"
@@ -799,64 +939,28 @@ async function upload(event: Event) {
             >
               Reload Pi on your Mac to load all available models.
             </p>
-            <button
-              :disabled="!provider || !model"
-              @click="action({ action: 'model', provider, model })"
-            >
-              Set model</button
-            ><label
-              >Thinking<select
-                :value="session?.thinking"
-                @change="
-                  action({
-                    action: 'thinking',
-                    level: ($event.target as HTMLSelectElement).value as 'off',
-                  })
-                "
+
+            <div class="session-actions">
+              <button
+                class="icon-button"
+                aria-label="Compact"
+                title="Compact conversation"
+                @click="action({ action: 'compact' })"
               >
-                <option
-                  v-for="level in ['off', 'minimal', 'low', 'medium', 'high', 'xhigh']"
-                  :key="level"
-                >
-                  {{ level }}
-                </option>
-              </select></label
-            >
-            <div class="row">
-              <button @click="action({ action: 'compact' })">Compact</button
-              ><button
-                class="danger"
-                @click="action({ action: 'stop_session' })"
+                <Icon name="compact" />
+              </button>
+              <button
+                class="icon-button danger"
+                aria-label="Stop session"
+                title="Stop session"
+                @click="stopSession"
               >
-                Stop session
+                <Icon name="power" />
               </button>
             </div>
-            <label
-              >Command<select v-model="slash">
-                <option value="">Choose a command</option>
-                <option
-                  v-for="command in session?.capabilities"
-                  :key="command.name"
-                  :value="command.name"
-                  :disabled="!command.supported"
-                >
-                  /{{ command.name
-                  }}{{ command.supported ? "" : ` - ${command.reason}` }}
-                </option>
-              </select></label
-            ><input
-              v-model="args"
-              placeholder="Command arguments"
-            /><button
-              :disabled="!slash"
-              @click="action({ action: 'slash', name: slash, args })"
-            >
-              Run command
-            </button>
           </fieldset>
-        </div>
-      </div></Teleport
-    >
+        </div></div
+    ></Teleport>
     <p
       v-if="recoveryReason"
       class="small muted"
@@ -976,8 +1080,21 @@ async function upload(event: Event) {
       ref="composer"
       class="composer"
     >
+      <ul
+        v-if="jobs.length && jobsOpen"
+        id="running-jobs"
+        aria-label="Running jobs"
+        class="job-list"
+      >
+        <li
+          v-for="(job, index) in jobs"
+          :key="index"
+        >
+          <Icon name="spinner" />{{ job }}
+        </li>
+      </ul>
       <div
-        v-if="session?.workingMessage || session?.state === 'running'"
+        v-if="jobs.length || session?.workingMessage || session?.state === 'running'"
         class="run-bar"
       >
         <button
@@ -989,6 +1106,19 @@ async function upload(event: Event) {
           @click="action({ action: 'stop_run' })"
         >
           <Icon name="stop" />
+        </button>
+        <button
+          v-if="jobs.length"
+          class="job-count"
+          :aria-label="
+            jobs.length + (jobs.length === 1 ? ' background job' : ' background jobs')
+          "
+          title="Background jobs"
+          :aria-expanded="jobsOpen"
+          :aria-controls="jobsOpen ? 'running-jobs' : undefined"
+          @click="jobsOpen = !jobsOpen"
+        >
+          <Icon name="jobs" />{{ jobs.length }}
         </button>
         <div
           v-if="session?.workingMessage"
@@ -1295,22 +1425,147 @@ async function upload(event: Event) {
 .sheet-title {
   position: sticky;
   top: 0;
+  z-index: 1;
   justify-content: space-between;
   padding: 8px 0;
   background: var(--panel);
-  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  letter-spacing: -0.02em;
+}
+.sheet-title button {
+  color: var(--muted);
+  margin-right: -6px;
 }
 .conversation-settings fieldset {
   border: 0;
   padding: 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
 }
-.conversation-settings button:not(.icon-button) {
+.preferences,
+.rename {
+  background: var(--surface);
+  border-radius: 18px;
+  padding: 0 6px 0 14px;
+}
+.setting-row,
+.setting-row label,
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: inherit;
+  font-size: 15px;
+}
+.setting-row {
+  min-height: 54px;
+}
+.setting-row + .setting-row {
+  border-top: 1px solid var(--line);
+}
+.setting-row :deep(svg) {
+  width: 20px;
+  height: 20px;
+  color: var(--mint);
+}
+.setting-row input,
+.setting-row select {
+  background: transparent;
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  padding: 6px 0;
+  border: 0;
+  border-radius: 8px;
+}
+.setting-row select {
+  text-align: right;
+  text-align-last: right;
+  color: #c0cec8;
+  text-overflow: ellipsis;
+}
+.setting-row select:only-of-type {
+  margin-right: 6px;
+}
+.setting-row .apply {
+  background: #a4eacb16;
+}
+.setting-row .apply:disabled {
+  background: none;
+  opacity: 0.35;
+}
+.session-actions {
+  justify-content: space-between;
+  padding: 0 4px;
+}
+.session-actions button {
   background: var(--line);
-  border-radius: 24px;
-  margin: 4px 0;
+}
+.session-actions .danger {
+  background: #ff726214;
+}
+.conversation-settings button[title] {
+  position: relative;
+}
+.conversation-settings button[title]:is(:focus-visible, :hover)::after {
+  content: attr(title);
+  position: absolute;
+  bottom: 100%;
+  right: 0;
+  z-index: 2;
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--bg);
+  color: #fff;
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.session-actions button:first-child::after {
+  left: 0;
+  right: auto;
+}
+.job-count {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  color: var(--mint);
+  padding: 0 10px;
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+}
+.job-count[aria-expanded="true"] {
+  background: var(--panel);
+}
+.job-list {
+  margin: 0;
+  list-style: none;
+  padding: 6px 12px;
+  border-radius: 16px;
+  background: var(--panel);
+  max-height: 24dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.job-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.job-list :deep(svg),
+.job-count :deep(svg) {
+  width: 17px;
+  height: 17px;
+  color: var(--mint);
 }
 .run-bar {
-  justify-content: space-between;
+  justify-content: flex-start;
   flex-direction: row-reverse;
 }
 .working-status {
@@ -1356,6 +1611,10 @@ h1 {
   cursor: pointer;
 }
 .image-button input {
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
   position: absolute;
   inset: 0;
   opacity: 0;
@@ -1418,14 +1677,16 @@ h1 {
   display: contents;
 }
 .message-form > textarea {
-  grid-column: 1 / 3;
-  padding-left: 46px;
+  grid-column: 2;
+  min-width: 0;
   grid-row: 2;
 }
 .message-form .image-button {
   position: relative;
+  overflow: hidden;
   color: var(--mint);
-  align-self: center;
+  align-self: end;
+  margin-bottom: 2px;
   grid-column: 1;
   grid-row: 2;
 }

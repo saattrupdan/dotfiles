@@ -39,6 +39,7 @@ export function sourceDigest(root: string) {
     "bin/pi-remote",
     "agents/main.md",
     "extensions/_remote_bridge",
+    "extensions/_background/jobs.ts",
     "extensions/_tool-display",
     "extensions/skill/render-overrides.ts",
     "extensions/_working-status",

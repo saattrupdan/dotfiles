@@ -20,6 +20,7 @@ import {
 } from "./deployment-scope.ts";
 import { Store, token } from "./store.ts";
 import type { ToolProgress } from "../../../../extensions/_tool-display/block-types.ts";
+const jobLabels = z.array(z.string().max(120)).max(100).catch([]);
 export class Connections {
   private failures = new Map<string, boolean>();
   private worktreeHandoffs = new Map<string, boolean>();
@@ -27,6 +28,14 @@ export class Connections {
   progress(session: Session) {
     return this.isConnected(session) && !session.idle
       ? [...(this.previews.get(session.sessionId)?.values() ?? [])]
+      : [];
+  }
+  private jobs = new WeakMap<net.Socket, { sessionId: string; labels: string[] }>();
+  runningJobs(session: Session) {
+    const socket = this.sockets.get(session.instanceId);
+    const jobs = socket && this.jobs.get(socket);
+    return this.isConnected(session) && !session.idle && jobs?.sessionId === session.sessionId
+      ? jobs.labels
       : [];
   }
   private working = new Map<string, WorkingStatus>();
@@ -197,6 +206,7 @@ export class Connections {
             if (!this.working.has(publicId) || old?.instanceId !== instance)
               this.working.set(publicId, new WorkingStatus());
             if (old?.instanceId !== instance) this.previews.delete(publicId);
+            this.jobs.delete(socket);
             this.store.save(session);
             current = publicId;
             this.activeSessions.set(instance, current);
@@ -247,13 +257,17 @@ export class Connections {
               idle: boolean;
               loop: boolean;
               prompt?: Session["prompt"];
+              runningJobs?: unknown;
             };
             const before = JSON.stringify([
+              this.runningJobs(session),
               session.state,
               session.loop,
               session.prompt,
               session.completion,
             ]);
+            const labels = state.idle ? [] : jobLabels.parse(state.runningJobs);
+            this.jobs.set(socket, { sessionId: session.sessionId, labels });
             session.idle = state.idle;
             if (!state.idle) session.completion = undefined;
             if (state.idle) this.previews.delete(session.sessionId);
@@ -275,6 +289,7 @@ export class Connections {
             if (
               before !==
               JSON.stringify([
+                this.runningJobs(session),
                 session.state,
                 session.loop,
                 session.prompt,

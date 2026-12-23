@@ -44,9 +44,15 @@ export default function (pi: ExtensionAPI) {
 	let lifecycle = 0;
 	let stopping = false;
 	let settled = true;
-	const background = new Map<string, number>();
-	const hasBackgroundJobs = () => [...background.values()].some((count) => count > 0);
+	const background = new Map<string, string[]>();
+	const hasBackgroundJobs = () => background.size > 0;
 	const isIdle = () => ctx.isIdle() && settled && !hasBackgroundJobs();
+	const publishActivity = () => {
+		if (registered && visible()) send({
+			type: "heartbeat",
+			data: { idle: isIdle(), loop: isLoopActive(), prompt: currentPrompt(), runningJobs: [...background.values()].flat().slice(0, 100) },
+		});
+	};
 	let loopIteration = false;
 	let retries = 0;
 	let registered = false;
@@ -427,6 +433,7 @@ export default function (pi: ExtensionAPI) {
 					if (value.type === "registered") {
 						epoch = value.epoch;
 						registered = true;
+						if (hasBackgroundJobs()) publishActivity();
 						ctx.ui.setStatus("remote-control", undefined);
 						persisted();
 						for (const [id, entry] of Object.entries(journal))
@@ -484,11 +491,7 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 		if (socket && !socket.destroyed && !registered) register();
-		if (registered)
-			send({
-				type: "heartbeat",
-				data: { idle: isIdle(), loop: isLoopActive(), prompt: currentPrompt() },
-			});
+		publishActivity();
 		drain();
 	}, 5000);
 	heartbeat.unref();
@@ -556,11 +559,12 @@ export default function (pi: ExtensionAPI) {
 		drain();
 	});
 	pi.events.on("background:state", (value) => {
-		const data = value as { owner: string; sessionId: string; count: number };
+		const data = value as { owner: string; sessionId: string; count: number; labels?: string[] };
 		if (!ctx || data.sessionId !== ctx.sessionManager.getSessionId()) return;
-		if (data.count > 0) background.set(data.owner, data.count);
+		if (data.count > 0) background.set(data.owner, Array.from({ length: Math.min(100, data.count) }, (_, index) =>
+			data.labels?.[index]?.trim().slice(0, 120) || "Background job"));
 		else background.delete(data.owner);
-		if (registered) send({ type: "heartbeat", data: { idle: isIdle(), loop: isLoopActive(), prompt: currentPrompt() } });
+		publishActivity();
 	});
 	pi.events.on("thinking-status:override", (data) => {
 		const label =
