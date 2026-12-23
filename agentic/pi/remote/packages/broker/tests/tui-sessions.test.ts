@@ -1,4 +1,5 @@
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { TuiFixture, waitFor, type Pane } from "./tui-fixture.ts";
@@ -110,6 +111,33 @@ test(
       const resumed = await connected(seed.id);
       assert.equal(resumed.pid, initial.pid);
       assert.equal(broker.connections.isConnected(current), false);
+      assert(resumed.capabilities.some(c => c.name === "reload" && c.supported));
+      const command = {
+        version: 1, commandId: randomUUID(), sessionId: resumed.sessionId,
+        epoch: resumed.epoch, command: { action: "reload" },
+      } as const;
+      const rejectBusy = async () => {
+        const busy = { ...command, commandId: randomUUID() };
+        broker.store.journal(busy, "phone");
+        broker.connections.send(resumed, busy);
+        await waitFor(() => broker.store.command(busy.commandId)?.status === "rejected", "busy reload rejected");
+      };
+      fixture.text(pane, "Keep my laptop draft");
+      await fixture.screenHas(pane, "Keep my laptop draft");
+      await rejectBusy();
+      fixture.keys(pane, "C-u");
+      fixture.command(pane, "!mkfifo release; touch started; read line < release; touch completed");
+      await waitFor(() => fs.existsSync(fixture.cwd + "/started"), "native shell starts");
+      await rejectBusy();
+      await fs.promises.writeFile(fixture.cwd + "/release", "done\n");
+      await waitFor(() => fs.existsSync(fixture.cwd + "/completed"), "native shell completes");
+      const before = fixture.events(pane.label).length;
+      broker.store.journal(command, "phone");
+      broker.connections.send(resumed, command);
+      await waitFor(() => broker.store.command(command.commandId)?.status === "persisted", "reload receipt");
+      assert.equal((await fixture.start(pane, before)).id, resumed.sessionId);
+      assert((await connected(resumed.sessionId)).idle);
+      assert(!fixture.events().some(e => e.kind === "unexpected_input"));
       assert.equal(fs.existsSync(fixture.data + "/ownership"), false);
     } catch (error) {
       if (pane) console.error(fixture.screen(pane));

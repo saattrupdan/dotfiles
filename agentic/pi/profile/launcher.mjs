@@ -389,6 +389,10 @@ export function runCli(cli, args, env, identity) {
 					return;
 				}
 				const nextEnv = profileReloadEnvironment(env);
+				delete nextEnv.PI_REMOTE_RELOAD;
+				const { remoteReloadId, sessionId } = message.state;
+				if (typeof remoteReloadId === "string" && typeof sessionId === "string")
+					nextEnv.PI_REMOTE_RELOAD = JSON.stringify({ id: remoteReloadId, sessionId });
 				reloadPlan = { ...plan, id: message.id, env: nextEnv };
 				if (!reply(message.id, { status: "restart" })) rollback();
 			} catch (error) {

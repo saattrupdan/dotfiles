@@ -313,7 +313,7 @@ function harness(
 			emit: (name: string, data: unknown) => { for (const callback of bus.get(name) ?? []) callback(data); },
 		},
 		registerCommand: (name: string, options: { handler: (args: string, ctx: ExtensionContext) => Promise<void> }) => {
-			assert.ok(name === "loop" || name === "implement-all-issues" || name === "rate-limit-retry");
+			assert.ok(!commands.has(name), `Duplicate command /${name}`);
 			commands.set(name, options.handler);
 		},
 		sendUserMessage: (prompt: string) => {

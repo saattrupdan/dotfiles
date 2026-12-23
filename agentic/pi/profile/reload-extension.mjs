@@ -64,6 +64,7 @@ export default function profileReloadExtension(pi) {
 		];
 		try {
 			const result = await requestProfileReload({
+				remoteReloadId: globalThis.__piRemoteReload?.id,
 				sessionFile: ctx.sessionManager.getSessionFile(),
 				sessionId: ctx.sessionManager.getSessionId(),
 				leafId: ctx.sessionManager.getLeafId(),
@@ -85,6 +86,7 @@ export default function profileReloadExtension(pi) {
 			// Graceful quit emits a separate shutdown event, which does not enter this path.
 			await new Promise(() => {});
 		} catch (error) {
+			if (globalThis.__piRemoteReload) globalThis.__piRemoteReload.failed = true;
 			ctx.ui.notify(`Profile reload: ${error.message}`, "error");
 		}
 	});

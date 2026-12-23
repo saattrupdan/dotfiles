@@ -199,7 +199,7 @@ test(
               page.getByRole("textbox", { name: "Message Pi", exact: true }),
             ).toBeDisabled();
             await expect(
-              page.getByRole("button", { name: "Send message", exact: true }),
+              page.getByRole("button", { name: "Attach image", exact: true }),
             ).toBeDisabled();
             await page
               .getByRole("button", { name: "Expand reasoning", exact: true })

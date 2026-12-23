@@ -12,7 +12,7 @@ const paths: Record<string, string> = {
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 6 6",
   compose:
     "M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M10 11l9-9 3 3-9 9-4 1Z",
-  send: "m5 12 7-7 7 7M12 5v15",
+  send: "M3 4l18 8-18 8 2-8-2-8Zm2 8h9",
   image:
     "M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM3 16l6-6 5 5 3-3 4 4M8 7h.01",
   folder: "M3 6h7l2 2h9v12H3ZM3 6V4h7l2 2h9v2",

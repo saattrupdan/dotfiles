@@ -21,6 +21,7 @@ export const Command = z.discriminatedUnion("action", [
     level: z.enum(["off", "minimal", "low", "medium", "high", "xhigh"]),
   }),
   z.object({ action: z.literal("compact") }),
+  z.object({ action: z.literal("reload") }).strict(),
   z.object({
     action: z.literal("slash"),
     name: z.string().regex(/^(?:skill:)?[a-z][a-z0-9-]*$/),

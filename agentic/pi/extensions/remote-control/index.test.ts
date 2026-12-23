@@ -58,6 +58,7 @@ async function fixture(t: TestContext) {
 	for (const guard of ["file-protection", "caffeinate", "question", "conversation-name", "incognito"]) markGuard(guard);
 	extension({
 		events,
+		registerCommand() {},
 		on: (name: string, handler: typeof listeners extends Map<string, infer H> ? H : never) => listeners.set(name, handler),
 		getCommands: () => [], getSessionName: () => "fixture", getThinkingLevel: () => "off",
 		sendUserMessage: (content: unknown) => { injected.push(content); for (const waiter of waiters.splice(0)) waiter(); },

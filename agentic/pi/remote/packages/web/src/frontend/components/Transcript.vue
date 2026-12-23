@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import Icon from "./Icon.vue";
+import MessageMeta from "./MessageMeta.vue";
 import MessageText from "./MessageText.vue";
-import { messageReceipt, receiptLabel } from "../lib/receipts.ts";
+import { messageReceipt } from "../lib/receipts.ts";
 import type { ToolProgress } from "../../../../../../extensions/_tool-display/block-types.ts";
 import type { Message } from "../stores/sessions.ts";
 import {
@@ -243,30 +243,11 @@ function preview(row: ToolRow) {
             :offline="offline"
           />
         </template>
-        <span
-          v-if="messageReceipt(row.message, statuses ?? {})"
-          class="receipt"
-          role="status"
-          :aria-label="receiptLabel(messageReceipt(row.message, statuses ?? {})!)"
-          :title="receiptLabel(messageReceipt(row.message, statuses ?? {})!)"
-        >
-          <span
-            v-if="
-              ['rejected', 'delivery_unknown'].includes(
-                messageReceipt(row.message, statuses ?? {})!,
-              )
-            "
-            >!</span
-          >
-          <Icon
-            v-else
-            :name="
-              messageReceipt(row.message, statuses ?? {}) === 'received'
-                ? 'check'
-                : 'spinner'
-            "
-          />
-        </span>
+        <MessageMeta
+          v-if="row.message.role === 'user' || row.message.role === 'assistant'"
+          :timestamp="row.message.timestamp"
+          :receipt="messageReceipt(row.message, statuses ?? {})"
+        />
       </article>
     </template>
     <p
@@ -303,15 +284,14 @@ function preview(row: ToolRow) {
   color: var(--muted);
   font-size: 13px;
 }
-.receipt {
-  display: flex;
-  justify-content: end;
-  color: #a6c9c2;
-  margin: 3px 0 -2px;
+.message:is(.user, .assistant) {
+  padding-bottom: 6px;
 }
-.receipt :deep(svg) {
-  width: 16px;
-  height: 16px;
+.message:has(> .markdown:first-child:nth-last-child(2)) {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 9px;
+  align-items: flex-end;
 }
 .message.assistant {
   border-radius: 5px 18px 18px;
@@ -356,19 +336,6 @@ function preview(row: ToolRow) {
   text-align: left;
   font-size: 13px;
   line-height: 1.6;
-}
-.tool-summary::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid;
-  border-bottom: 1.5px solid;
-  transform: rotate(45deg);
-  flex: none;
-  margin-left: auto;
-}
-.tool-summary[aria-expanded="true"]::after {
-  transform: rotate(225deg);
 }
 .tool-state {
   flex: none;

@@ -109,6 +109,7 @@ test(
       const commandIds: string[] = [];
       let actionStatus = "persisted";
       let runningJobs: string[] = [];
+      let reloadSupported = false;
       let extraSessions: unknown[] = [];
       let extraFolders: unknown[] = [];
       let extraHistory: unknown[] = [];
@@ -163,7 +164,11 @@ test(
           { name: "review", supported: true },
           { name: "implement", supported: true },
           { name: "skill:python", supported: true },
-          { name: "reload", supported: false, reason: "Use the local terminal" },
+          {
+            name: "reload",
+            supported: reloadSupported,
+            reason: "Use the local terminal",
+          },
         ],
         epoch: stopped ? 0 : 1,
         sequence: promptSequence,
@@ -332,6 +337,8 @@ test(
             ],
             next: null,
           };
+        else if (url.pathname.endsWith("/uploads"))
+          body = { id: "e25ecb86-6672-4616-b293-1f93a24a7913" };
         else if (url.pathname.endsWith("/actions")) {
           deliveryOrder.push("send");
           submissions.push(route.request().postDataJSON().command);
@@ -398,6 +405,35 @@ test(
       );
       await expect(page.getByRole("heading", { name: session().name })).toBeVisible();
       await expect.poll(() => Boolean(socket)).toBe(true);
+      await t.test(
+        "sent and received text show local times without timestamping tools",
+        async () => {
+          for (const [role, index] of [
+            ["assistant", 33],
+            ["user", 34],
+          ] as const) {
+            const message = page
+              .locator(".message." + role)
+              .filter({ hasText: "Transcript message " + index + "." });
+            const local = await page.evaluate(
+              (ms) =>
+                new Date(ms).toLocaleTimeString(undefined, {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                }),
+              index,
+            );
+            await expect(message.locator("time")).toHaveText(local, { timeout: 1000 });
+            await expect(message.locator("time")).toHaveAttribute(
+              "datetime",
+              new Date(index).toISOString(),
+            );
+          }
+          await expect(
+            page.locator(".tool-entry time, .message.custom time"),
+          ).toHaveCount(0);
+        },
+      );
       await t.test(
         "image and message render without internal sizing text",
         async () => {
@@ -2478,10 +2514,101 @@ test(
           const box = (await input.boundingBox())!;
           await page.touchscreen.tap(box.x + 8, box.y + box.height / 2);
           await expect(input).toBeFocused({ timeout: 1000 });
+          await input.fill("");
+          const photo = page.getByRole("button", { name: "Attach image" });
+          const send = page.getByRole("button", { name: "Send message", exact: true });
+          await expect(photo).toBeVisible({ timeout: 1000 });
+          await expect(send).toHaveCount(0);
+          const position = (await photo.boundingBox())!;
+          assert(position.x >= box.x + box.width);
+          await input.fill("Hi");
+          await expect(photo).toHaveCount(0);
+          assert.equal((await send.boundingBox())!.x, position.x);
+          await input.fill("");
           const chooser = page.waitForEvent("filechooser", { timeout: 2000 });
-          await page.locator('input[type="file"]').tap();
-          await chooser;
+          await photo.tap();
+          const file = {
+            name: "photo.png",
+            mimeType: "image/png",
+            buffer: Buffer.from(
+              "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+              "base64",
+            ),
+          };
+          await (await chooser).setFiles(file);
+          await expect(send).toBeEnabled();
+          await expect(photo).toHaveCount(0);
+          await page.getByRole("button", { name: "Remove image 1" }).tap();
+          await expect(photo).toBeVisible();
+          await page.locator('input[type="file"]').setInputFiles(file);
+          await send.tap();
+          await expect(photo).toBeEnabled();
+          assert.deepEqual(submissions.at(-1), {
+            action: "message",
+            text: "",
+            images: ["e25ecb86-6672-4616-b293-1f93a24a7913"],
+          });
           await input.focus();
+        },
+      );
+      await t.test(
+        "reload waits for the new owner and keeps a draft typed during restart",
+        async () => {
+          const input = page.getByRole("textbox", { name: "Message Pi" });
+          const send = page.getByRole("button", { name: "Send message", exact: true });
+          const changed = () =>
+            socket!.send(
+              JSON.stringify({ version: 1, type: "sessions.changed", data: null }),
+            );
+          reloadSupported = true;
+          runningJobs = ["Build"];
+          changed();
+          try {
+            await expect(
+              page.getByRole("button", { name: "1 background job" }),
+            ).toBeVisible();
+            await input.fill("/reload");
+            const before = submissions.length;
+            await send.click();
+            await expect(input).toHaveValue("/reload");
+            assert.equal(submissions.length, before);
+            runningJobs = [];
+            changed();
+            await expect(
+              page.getByRole("button", { name: "1 background job" }),
+            ).toHaveCount(0);
+            actionStatus = "accepted_by_owner";
+            await send.click();
+            await expect(page.getByText("Reloading…", { exact: true })).toBeVisible();
+            assert.deepEqual(submissions.at(-1), { action: "reload" });
+            await input.fill("Next question");
+            await expect(send).toBeDisabled();
+            detailGate = new Promise<void>((resolve) => (detailRelease = resolve));
+            const refreshOwner = page.waitForRequest("**/api/v1/sessions/" + id, {
+              timeout: 3000,
+            });
+            socket!.send(
+              JSON.stringify({
+                version: 1,
+                sessionId: id,
+                type: "command.status",
+                data: { id: commandIds.at(-1), status: "persisted" },
+              }),
+            );
+            await refreshOwner;
+            await expect(send).toBeDisabled();
+            detailRelease();
+            await expect(page.getByText("Pi reloaded", { exact: true })).toBeVisible();
+            await expect(input).toHaveValue("Next question");
+            await expect(send).toBeEnabled();
+          } finally {
+            detailRelease();
+            detailGate = undefined;
+            actionStatus = "persisted";
+            runningJobs = [];
+            reloadSupported = false;
+            changed();
+          }
         },
       );
       await t.test(

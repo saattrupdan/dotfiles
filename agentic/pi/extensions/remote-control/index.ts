@@ -30,7 +30,22 @@ export default function (pi: ExtensionAPI) {
 		process.argv.includes("--print")
 	)
 		return;
-	const processState = globalThis as typeof globalThis & { __piRemoteInstance?: string };
+	const processState = globalThis as typeof globalThis & {
+		__piRemoteInstance?: string;
+		__piRemoteReload?: { sessionId: string; id: string; failed?: boolean };
+	};
+	let receipt = processState.__piRemoteReload;
+	delete processState.__piRemoteReload;
+	if (process.env.PI_REMOTE_RELOAD) {
+		const value = process.env.PI_REMOTE_RELOAD;
+		delete process.env.PI_REMOTE_RELOAD;
+		try {
+			const { id, sessionId } = JSON.parse(value);
+			if (typeof id === "string" && typeof sessionId === "string") receipt = { id, sessionId };
+		} catch {
+			receipt = undefined;
+		}
+	}
 	const instanceId = (processState.__piRemoteInstance ??= randomUUID());
 	let ctx: ExtensionContext;
 	let socket: net.Socket | undefined;
@@ -125,8 +140,43 @@ export default function (pi: ExtensionAPI) {
 		if (status === "persisted" || status === "rejected") inFlight.delete(id);
 		send({ type: "ack", commandId: id, status, error });
 	};
+	const reloadBridge = "pi-remote-reload";
+	let requestedReload: string | undefined;
+	let shellStart: number | undefined;
+	pi.on("user_bash", (_event, current) => {
+		shellStart = current.sessionManager.getEntries().length;
+	});
+	const shellActive = () => {
+		if (shellStart === undefined) return false;
+		const finished = ctx.sessionManager.getEntries().slice(shellStart).some(entry =>
+			entry.type === "message" && entry.message.role === "bashExecution");
+		if (finished) shellStart = undefined;
+		return !finished;
+	};
+	const canReload = () => registered && !stopping && visible() && ctx.mode === "tui" && isIdle() &&
+		!ctx.ui.getEditorText() && !shellActive() &&
+		!ctx.hasPendingMessages() && !currentPrompt() && !isLoopActive() && !inFlight.size && queued <= 1;
+	pi.registerCommand(reloadBridge, {
+		description: "Internal Pi Remote reload handoff",
+		async handler(args, command) {
+			const id = requestedReload;
+			if (!id || args || !canReload() || command.sessionManager.getSessionId() !== ctx.sessionManager.getSessionId()) return;
+			requestedReload = undefined;
+			try {
+				ack(id, "accepted_by_owner");
+				processState.__piRemoteReload = { sessionId: ctx.sessionManager.getSessionId(), id };
+				await command.reload();
+			} finally {
+				if (!stopped) {
+					delete processState.__piRemoteReload;
+					ack(id, "rejected", "reload_failed");
+				}
+			}
+		},
+	});
 	const capabilities = () => {
-		const result = pi.getCommands().map((c) => ({
+		const commands = pi.getCommands();
+		const result = commands.filter(c => c.name !== reloadBridge && c.name !== "reload").map((c) => ({
 			name: c.name,
 			supported: hasRemoteCommand(c.name) || isInputCommand(c),
 			reason:
@@ -142,7 +192,6 @@ export default function (pi: ExtensionAPI) {
 			"fork",
 			"import",
 			"export",
-			"reload",
 			"login",
 			"logout",
 			"settings",
@@ -163,6 +212,8 @@ export default function (pi: ExtensionAPI) {
 						? "Use the dedicated Pi Remote control"
 						: "Requires local terminal interaction",
 				});
+		const supported = ctx.mode === "tui" && commands.some(c => c.name === reloadBridge && c.source === "extension");
+		result.push({ name: "reload", supported, reason: supported ? undefined : "Reload requires an interactive Pi session" });
 		return result;
 	};
 	const register = () => {
@@ -309,7 +360,7 @@ export default function (pi: ExtensionAPI) {
 		}
 		save({ ...journal, [id]: { fingerprint, status: "delivery_unknown" } });
 		const command = envelope.command;
-		if (stopping && !["stop_run", "answer"].includes(command.action)) {
+		if (processState.__piRemoteReload || (stopping && !["stop_run", "answer"].includes(command.action))) {
 			ack(id, "rejected", "session_stopping");
 			return;
 		}
@@ -351,6 +402,17 @@ export default function (pi: ExtensionAPI) {
 					register();
 					break;
 				}
+				case "reload":
+					if (!canReload()) throw new Error("agent_busy");
+					if (!capabilities().some(c => c.name === "reload" && c.supported)) throw new Error("unsupported_command");
+					requestedReload = id;
+					try {
+						pi.sendUserMessage("/" + reloadBridge, { expandPromptTemplates: true });
+						if (requestedReload) throw new Error("reload_unavailable");
+					} finally {
+						requestedReload = undefined;
+					}
+					break;
 				case "compact":
 					if (!isIdle()) throw new Error("agent_busy");
 					ctx.compact({
@@ -363,6 +425,7 @@ export default function (pi: ExtensionAPI) {
 					ack(id, "accepted_by_owner");
 					break;
 				case "slash":
+					if ([reloadBridge, "reload"].includes(command.name)) throw new Error("unsupported_command");
 					if (!hasRemoteCommand(command.name)) {
 						const input = await expandCommandInput(pi, ctx, command.name, command.args);
 						if (input === undefined) throw new Error("unsupported_command");
@@ -433,6 +496,14 @@ export default function (pi: ExtensionAPI) {
 					if (value.type === "registered") {
 						epoch = value.epoch;
 						registered = true;
+						const reload = receipt;
+						if (reload && reload.sessionId === ctx.sessionManager.getSessionId()) {
+							const status = reload.failed ? "rejected" : "persisted";
+							if (journal[reload.id]) {
+								ack(reload.id, status);
+								receipt = undefined;
+							} else send({ type: "ack", commandId: reload.id, status });
+						}
 						if (hasBackgroundJobs()) publishActivity();
 						ctx.ui.setStatus("remote-control", undefined);
 						persisted();
@@ -499,6 +570,7 @@ export default function (pi: ExtensionAPI) {
 		ctx = next;
 		lifecycle++;
 		telemetry.reset();
+		shellStart = undefined;
 		inFlight.clear();
 		for (const [id, entry] of Object.entries(journal)) {
 			if (entry.delivery?.session === ctx.sessionManager.getSessionId() && (entry.status === "delivery_unknown" || entry.status === "accepted_by_owner")) inFlight.add(id);

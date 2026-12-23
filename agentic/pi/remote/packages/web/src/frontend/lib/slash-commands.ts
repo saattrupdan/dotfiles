@@ -95,5 +95,9 @@ export function composerCommand(
     throw new Error(command.reason || `/${name} is only available on your laptop.`);
   if (images.length)
     throw new Error("Remove attached images before running a slash command.");
+  if (name === "reload") {
+    if (match[2]?.trim()) throw new Error("Use /reload without arguments.");
+    return { action: "reload" };
+  }
   return { action: "slash", name, args: match[2] ?? "" };
 }

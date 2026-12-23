@@ -9,7 +9,8 @@ import Transcript from "../components/Transcript.vue";
 import LoadingIndicator from "../components/LoadingIndicator.vue";
 import { isUntitled } from "../lib/conversation-name.ts";
 import Icon from "../components/Icon.vue";
-import { remoteCommandId, receiptLabel } from "../lib/receipts.ts";
+import MessageMeta from "../components/MessageMeta.vue";
+import { remoteCommandId } from "../lib/receipts.ts";
 import type { Command } from "../../../../protocol/src/index.ts";
 import {
   phoneActionName,
@@ -86,6 +87,7 @@ const warnings = computed(() =>
   Object.entries(offline.active ? {} : store.statuses).filter(
     ([commandId, status]) =>
       store.commandSessions[commandId] === id.value &&
+      store.reloads[id.value]?.id !== commandId &&
       ["delivery_unknown", "rejected"].includes(status),
   ),
 );
@@ -96,6 +98,12 @@ const uploading = ref(false);
 const loadError = ref("");
 const images = ref<string[]>([]);
 const previews = ref<string[]>([]);
+const photoPicker = ref<HTMLInputElement>();
+function removeImage(index: number) {
+  URL.revokeObjectURL(previews.value[index]!);
+  previews.value.splice(index, 1);
+  images.value.splice(index, 1);
+}
 const answer = ref("");
 const multi = ref<string[]>([]);
 const provider = ref("");
@@ -126,6 +134,24 @@ watch(providerModels, (models) => {
 });
 const name = ref("");
 const now = ref(Date.now());
+const reload = computed(() => (offline.active ? undefined : store.reloads[id.value]));
+const reloading = computed(
+  () =>
+    !!reload.value &&
+    !reload.value.finished &&
+    now.value - reload.value.started < 30000,
+);
+const reloadNotice = computed(() => {
+  const current = reload.value;
+  if (!current) return;
+  if (reloading.value) return "Reloading…";
+  if (!current.finished) return "Reload unconfirmed. Check Pi on your Mac.";
+  if (store.statuses[current.id] === "persisted")
+    return now.value - current.finished < 3500 ? "Pi reloaded" : undefined;
+  return now.value - current.finished < 10000
+    ? "Reload failed. Check for a draft or running work on your Mac."
+    : undefined;
+});
 const draft = computed({
   get: () => store.drafts[id.value] ?? "",
   set: (value) => (store.drafts[id.value] = value),
@@ -493,7 +519,12 @@ onMounted(() => {
   window.visualViewport?.addEventListener("resize", resized);
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
-watch(id, () => void load());
+watch(id, () => {
+  previews.value.forEach(URL.revokeObjectURL);
+  previews.value = [];
+  images.value = [];
+  void load();
+});
 watch([id, () => auth.visible], () => options.value?.hidePopover?.());
 watch(
   () => offline.active,
@@ -558,7 +589,7 @@ function stopSession() {
     void action({ action: "stop_session" });
 }
 async function action(command: Command) {
-  if (acting.value) return;
+  if (acting.value || reloading.value) return;
   if (recoveryReason.value) {
     error.value = recoveryReason.value;
     return;
@@ -644,6 +675,7 @@ async function send() {
     offline.active ||
     sending.value ||
     uploading.value ||
+    reloading.value ||
     acting.value ||
     opening.value
   )
@@ -667,7 +699,16 @@ async function send() {
       sending.value = false;
       return;
     }
-    await store.ensureOwner(target);
+    if (/^\/reload(?:\s|$)/i.test(text)) {
+      if (
+        session.value?.state !== "idle" ||
+        jobs.value.length ||
+        session.value.loop ||
+        question.value
+      ) {
+        throw new Error("Wait for Pi and background jobs to finish before reloading.");
+      }
+    } else await store.ensureOwner(target);
     if (disposed || id.value !== target || !auth.unlocked || !auth.visible) {
       sending.value = false;
       return;
@@ -1022,22 +1063,10 @@ async function upload(event: Event) {
       >
         {{ pending.images.length }} photo(s)
       </p>
-      <span
-        class="receipt"
-        role="status"
-        :aria-label="
-          receiptLabel(pending.status === 'persisted' ? 'received' : pending.status)
-        "
-        :title="
-          receiptLabel(pending.status === 'persisted' ? 'received' : pending.status)
-        "
-      >
-        <span v-if="['rejected', 'delivery_unknown'].includes(pending.status)">!</span>
-        <Icon
-          v-else
-          :name="pending.status === 'persisted' ? 'check' : 'spinner'"
-        />
-      </span>
+      <MessageMeta
+        :timestamp="pending.timestamp"
+        :receipt="pending.status === 'persisted' ? 'received' : pending.status"
+      />
     </article>
     <div
       v-for="[commandId, status] in warnings"
@@ -1128,6 +1157,16 @@ async function upload(event: Event) {
         >
           <Icon name="spinner" /><span>{{ session.workingMessage }}</span>
         </div>
+      </div>
+      <div
+        v-if="reloadNotice"
+        role="status"
+        class="working-status"
+      >
+        <Icon
+          v-if="reloading"
+          name="spinner"
+        />{{ reloadNotice }}
       </div>
       <p
         v-if="error"
@@ -1248,13 +1287,25 @@ async function upload(event: Event) {
         class="message-form"
         @submit.prevent="send"
       >
-        <div class="previews">
-          <img
-            v-for="preview in previews"
+        <div
+          v-if="previews.length"
+          class="previews"
+        >
+          <button
+            v-for="(preview, index) in previews"
             :key="preview"
-            :src="preview"
-            alt="Image to attach"
-          />
+            type="button"
+            :aria-label="'Remove image ' + (index + 1)"
+            title="Remove image"
+            :disabled="sending || uploading"
+            @click="removeImage(index)"
+          >
+            <img
+              :src="preview"
+              alt="Image to attach"
+            />
+            <Icon name="close" />
+          </button>
         </div>
         <textarea
           ref="composerInput"
@@ -1277,35 +1328,44 @@ async function upload(event: Event) {
           @keydown="composerKeydown"
           @input="growComposer"
         />
-        <div class="row">
-          <label
-            class="image-button icon-button"
-            aria-label="Attach image"
-            title="Attach image"
-            ><Icon :name="uploading ? 'spinner' : 'image'" /><input
-              type="file"
-              :disabled="offline.active || sending || uploading"
-              accept="image/png,image/jpeg,image/webp,image/heic,image/heif"
-              multiple
-              @change="upload" /></label
-          ><button
-            class="primary icon-button"
-            aria-label="Send message"
-            title="Send message"
-            :disabled="
-              offline.active ||
-              sending ||
-              acting ||
-              uploading ||
-              opening ||
-              Boolean(recoveryReason) ||
-              (!draft.trim() && !images.length)
-            "
-            type="submit"
-          >
-            <Icon :name="sending ? 'spinner' : 'send'" />
-          </button>
-        </div>
+        <input
+          ref="photoPicker"
+          class="photo-picker"
+          type="file"
+          :disabled="offline.active || sending || uploading"
+          accept="image/*"
+          multiple
+          @change="upload"
+        />
+        <button
+          v-if="draft.trim() || images.length || uploading || sending"
+          class="composer-action primary icon-button"
+          aria-label="Send message"
+          title="Send message"
+          :disabled="
+            offline.active ||
+            sending ||
+            reloading ||
+            acting ||
+            uploading ||
+            opening ||
+            Boolean(recoveryReason)
+          "
+          type="submit"
+        >
+          <Icon :name="sending || uploading ? 'spinner' : 'send'" />
+        </button>
+        <button
+          v-else
+          type="button"
+          class="composer-action icon-button"
+          aria-label="Attach image"
+          title="Attach image"
+          :disabled="offline.active || opening"
+          @click="photoPicker?.click()"
+        >
+          <Icon name="image" />
+        </button>
       </form>
     </div>
   </section>
@@ -1600,39 +1660,39 @@ h1 {
   background: var(--bg);
   padding: 6px 0 max(8px, env(safe-area-inset-bottom));
 }
-.composer .row {
-  justify-content: space-between;
-}
-.image-button {
-  border: 0;
-  border-radius: 50%;
-  padding: 10px;
-  color: var(--accent);
-  cursor: pointer;
-}
-.image-button input {
-  padding: 0;
-  border: 0;
-  width: 100%;
-  height: 100%;
-  position: absolute;
-  inset: 0;
-  opacity: 0;
-  cursor: pointer;
-  margin: 0;
-}
-.image-button:focus-within {
-  outline: 2px solid var(--accent);
+.photo-picker {
+  display: none;
 }
 .previews {
   display: flex;
   gap: 8px;
+  overflow-x: auto;
+  grid-column: 1 / -1;
+}
+.previews button {
+  flex: none;
+  position: relative;
+  border: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  padding: 0;
 }
 .previews img {
-  flex: none;
-  width: 65px;
-  height: 65px;
+  display: block;
+  width: 72px;
+  height: 72px;
   object-fit: cover;
+}
+.previews :deep(svg) {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 50%;
+  background: #000a;
+  color: white;
 }
 .choices {
   display: flex;
@@ -1659,47 +1719,31 @@ h1 {
   max-height: 140px;
   margin: 0;
 }
-.image-button {
-  min-height: 44px;
-  margin: 0;
-}
 .question h3 {
   margin: 0;
   font-size: 17px;
 }
 .message-form {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 48px;
-  gap: 6px;
+  grid-template-columns: minmax(0, 1fr) 48px;
+  gap: 8px;
   align-items: end;
 }
-.message-form > .row {
-  display: contents;
-}
-.message-form > textarea {
-  grid-column: 2;
+.message-form textarea {
   min-width: 0;
-  grid-row: 2;
+  line-height: 24px;
+  padding-inline: 18px;
 }
-.message-form .image-button {
-  position: relative;
-  overflow: hidden;
-  color: var(--mint);
-  align-self: end;
-  margin-bottom: 2px;
-  grid-column: 1;
-  grid-row: 2;
+.message-form textarea::placeholder {
+  color: var(--muted);
 }
-.message-form button[type="submit"] {
-  grid-column: 3;
-  grid-row: 2;
-  border-radius: 50%;
+.composer-action {
   width: 48px;
   height: 48px;
 }
-.previews {
-  overflow-x: auto;
-  grid-column: 1 / -1;
+.composer-action:not(.primary) {
+  color: var(--mint);
+  background: var(--panel);
 }
 .outgoing-message {
   background: var(--outgoing);
@@ -1713,16 +1757,6 @@ h1 {
 .outgoing-message > p {
   margin: 0;
   white-space: pre-wrap;
-}
-.receipt {
-  display: flex;
-  justify-content: end;
-  color: var(--muted);
-  margin-top: 4px;
-}
-.receipt :deep(svg) {
-  width: 16px;
-  height: 16px;
 }
 .send-warning {
   margin: 12px 0;

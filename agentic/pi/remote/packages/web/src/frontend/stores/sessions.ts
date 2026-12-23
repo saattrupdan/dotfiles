@@ -57,6 +57,7 @@ export const useSessions = defineStore("sessions", () => {
   const hiddenSessions = ref(new Set<string>());
   const isHidden = (id: string) => hiddenSessions.value.has(id);
   function hideSession(id: string) {
+    delete reloads.value[id];
     void offline.remove([id]);
     hiddenSessions.value.add(id);
     if (homePosition.value?.anchor?.key === id) homePosition.value = undefined;
@@ -117,6 +118,12 @@ export const useSessions = defineStore("sessions", () => {
   const historyRequests = new Map<string, number>();
   const olderRequests = new Map<string, Promise<void>>();
   const latestRequests = new Map<string, Promise<void>>();
+  const reloads = ref<
+    Record<
+      string,
+      { id: string; started: number; finished?: number; afterRequest?: number }
+    >
+  >({});
   const statuses = ref<Record<string, string>>({});
   const commandSessions = ref<Record<string, string>>({});
   const drafts = ref<Record<string, string>>({});
@@ -127,6 +134,7 @@ export const useSessions = defineStore("sessions", () => {
       {
         sessionId: string;
         text: string;
+        timestamp: number;
         images: string[];
         status: string;
         command: Command;
@@ -135,6 +143,16 @@ export const useSessions = defineStore("sessions", () => {
   >({});
   const outgoing = ref<typeof pending.value>({});
   function updateStatus(id: string, status: string) {
+    const target = commandSessions.value[id];
+    const reload = target && reloads.value[target];
+    if (target && reload && reload.id === id) {
+      if (reload.finished || reload.afterRequest !== undefined) return;
+      if (status === "rejected") reload.finished = Date.now();
+      if (status === "persisted") {
+        reload.afterRequest = metadataRequest;
+        void detail(target).catch(() => {});
+      }
+    }
     if (statuses.value[id] === "persisted" && status !== "rejected") return;
     statuses.value[id] = status;
     if (outgoing.value[id]) outgoing.value[id]!.status = status;
@@ -204,6 +222,7 @@ export const useSessions = defineStore("sessions", () => {
     olderRequests.clear();
     latestRequests.clear();
     statuses.value = {};
+    reloads.value = {};
     if (!preserveDrafts && !auth.connectionFailed) drafts.value = {};
     prompt.value = {};
     selected = "";
@@ -279,6 +298,17 @@ export const useSessions = defineStore("sessions", () => {
       if (activity !== activityGeneration) {
         row.workingMessage = undefined;
         row.runningJobs = undefined;
+      }
+      const reload = reloads.value[row.sessionId];
+      if (
+        reload?.afterRequest !== undefined &&
+        !reload.finished &&
+        request > reload.afterRequest &&
+        activity === activityGeneration &&
+        row.epoch &&
+        ["idle", "running", "waiting", "answer_needed"].includes(row.state)
+      ) {
+        reload.finished = Date.now();
       }
       prompt.value[row.sessionId] = row.prompt;
       known.set(row.sessionId, row);
@@ -744,7 +774,8 @@ export const useSessions = defineStore("sessions", () => {
     if (isHidden(id)) throw new Error("session_not_found");
     const expected = generation;
     let session = sessions.value.find((s) => s.sessionId === id);
-    if (!session) {
+    const reload = reloads.value[id];
+    if (!session || (reload && !reload.finished)) {
       await detail(id);
       session = sessions.value.find((s) => s.sessionId === id);
     }
@@ -795,9 +826,18 @@ export const useSessions = defineStore("sessions", () => {
     const commandId = crypto.randomUUID();
     commandSessions.value[commandId] = id;
     statuses.value[commandId] = "sending";
+    if (command.action === "reload") {
+      const previous = reloads.value[id];
+      if (previous) {
+        delete statuses.value[previous.id];
+        delete commandSessions.value[previous.id];
+      }
+      reloads.value[id] = { id: commandId, started: Date.now() };
+    }
     if (command.action === "message" || command.action === "slash")
       pending.value[commandId] = {
         sessionId: id,
+        timestamp: Date.now(),
         text:
           command.action === "message"
             ? command.text
@@ -868,6 +908,7 @@ export const useSessions = defineStore("sessions", () => {
     streaming,
     toolProgress,
     statuses,
+    reloads,
     drafts,
     prompt,
     refresh,

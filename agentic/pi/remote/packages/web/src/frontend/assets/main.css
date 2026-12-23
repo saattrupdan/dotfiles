@@ -184,12 +184,11 @@ th {
 }
 button,
 a,
-summary,
-.image-button {
+summary {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
 }
-:is(button:enabled, a, summary, .image-button):active {
+:is(button:enabled, a, summary):active {
   opacity: 0.68;
 }
 .icon-button:not(.primary):not(.new):active {
