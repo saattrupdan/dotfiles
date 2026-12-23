@@ -46,6 +46,32 @@ export const useOffline = defineStore("offline", () => {
     offset: number;
     top: number;
   }>();
+  const logos = ref<Record<string, string>>({});
+  const checked = new Set<string>();
+  let cacheEpoch = 0;
+  function cacheLogo(cwd: string) {
+    if (!suppressed && copies.value.some((copy) => copy.cwd === cwd))
+      void library
+        .icons({ cwd, logo: logos.value[cwd] ?? null, epoch: cacheEpoch })
+        .catch(() => {});
+  }
+  async function loadLogo({ cwd, sessionId }: Session) {
+    if (checked.has(cwd) || !auth.unlocked || !auth.online || active.value) return;
+    checked.add(cwd);
+    const expected = generation;
+    try {
+      const { logo } = await auth.request<{ logo: string | null }>(
+        "/sessions/" + sessionId + "/logo",
+        { offlineSync: true },
+      );
+      if (expected !== generation || !auth.unlocked) return;
+      if (logo && logo.length <= 65536) logos.value[cwd] = logo;
+      else delete logos.value[cwd];
+      cacheLogo(cwd);
+    } catch {
+      checked.delete(cwd);
+    }
+  }
   let suppressed = false;
   let syncing = false;
   let generation = 0;
@@ -57,9 +83,12 @@ export const useOffline = defineStore("offline", () => {
   async function reload() {
     const expected = generation;
     try {
-      const state = await library.read();
+      const [state, icons] = await Promise.all([library.read(), library.icons()]);
       if (expected !== generation) return;
+      cacheEpoch = state.epoch;
       copies.value = state.copies;
+      for (const [cwd, icon] of Object.entries(icons))
+        if (icon && !checked.has(cwd)) logos.value[cwd] = icon;
       error.value = "";
     } catch {
       error.value = "Offline storage is unavailable on this phone.";
@@ -70,12 +99,16 @@ export const useOffline = defineStore("offline", () => {
     generation++;
     suppressed = true;
     copies.value = [];
+    logos.value = {};
+    checked.clear();
     void reload();
   });
   async function clear() {
     generation++;
     suppressed = true;
     copies.value = [];
+    logos.value = {};
+    checked.clear();
     try {
       await library.clear();
       channel?.postMessage("clear");
@@ -86,8 +119,13 @@ export const useOffline = defineStore("offline", () => {
   async function remove(ids: string[]) {
     generation++;
     copies.value = copies.value.filter((r) => !ids.includes(r.sessionId));
+    for (const cwd of Object.keys(logos.value))
+      if (!copies.value.some((copy) => copy.cwd === cwd)) {
+        checked.delete(cwd);
+        delete logos.value[cwd];
+      }
     try {
-      await library.remove(ids);
+      cacheEpoch = (await library.remove(ids)).epoch;
       channel?.postMessage("purge");
     } catch {
       error.value = "Could not remove saved copies. Clear offline storage.";
@@ -167,7 +205,11 @@ export const useOffline = defineStore("offline", () => {
       }
       if (expected !== generation || suppressed || !auth.unlocked) return;
       const state = await library.save(summary, messages, epoch, limited);
-      if (expected === generation && !suppressed) copies.value = state.copies;
+      if (expected === generation && !suppressed) {
+        copies.value = state.copies;
+        cacheEpoch = state.epoch;
+        if (logos.value[summary.cwd]) cacheLogo(summary.cwd);
+      }
     } catch {
       if (expected === generation)
         error.value = "Could not save this conversation for offline reading.";
@@ -263,6 +305,8 @@ export const useOffline = defineStore("offline", () => {
   }
   return {
     copies,
+    logos,
+    loadLogo,
     sessions,
     active,
     error,

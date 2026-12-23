@@ -224,6 +224,12 @@ test(
           }
           stopped = false;
           body = session();
+        } else if (url.pathname.endsWith("/logo")) {
+          body = {
+            logo: !url.pathname.match(/00000000004[123]/)
+              ? "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+              : null,
+          };
         } else if (url.pathname === "/api/v1/sessions") {
           if (url.searchParams.has("folder"))
             folderRequests.push(url.searchParams.get("folder")!);
@@ -371,9 +377,6 @@ test(
             id,
           );
         await route.fulfill({ json: body });
-      });
-      await page.addInitScript({
-        content: `window.__scrollModes=[];const originalScroll=window.scrollTo.bind(window);window.scrollTo=(...args)=>{if(typeof args[0]==="object")window.__scrollModes.push(args[0].behavior);originalScroll(...args);};`,
       });
       await page.clock.setFixedTime(1000);
       await t.test(
@@ -541,11 +544,10 @@ test(
                 window.innerHeight,
             );
           await expect.poll(gap).toBeLessThan(3);
-          assert.equal(
-            await page.evaluate("window.__scrollModes.includes('smooth')"),
-            false,
+          const jump = page.getByRole("button", { name: "Jump to latest" });
+          const initial = await page.evaluate(
+            () => document.documentElement.scrollHeight,
           );
-          await page.evaluate("window.__scrollModes=[]");
           socket!.send(
             JSON.stringify({
               version: 1,
@@ -558,16 +560,35 @@ test(
               },
             }),
           );
-          await expect
-            .poll(() => page.evaluate("window.__scrollModes.includes('smooth')"))
-            .toBe(true);
-          await expect.poll(gap).toBeLessThan(3);
+          const result = await page.evaluate(async (initial) => {
+            let start: number | undefined;
+            const deadline = performance.now() + 2000;
+            while (performance.now() < deadline) {
+              const now = await new Promise<number>((resolve) =>
+                requestAnimationFrame(resolve),
+              );
+              const height = document.documentElement.scrollHeight;
+              if (height <= initial) continue;
+              start ??= now;
+              if (document.querySelector('[aria-label="Jump to latest"]'))
+                return "flashed";
+              if (height - innerHeight - scrollY <= 1) return now - start;
+            }
+            return "timeout";
+          }, initial);
+          assert(typeof result === "number" && result < 350, String(result));
           const reading = await page.evaluate(() => {
             window.dispatchEvent(new WheelEvent("wheel", { deltaY: -36 }));
             window.scrollBy({ top: -36, behavior: "instant" });
             return window.scrollY;
           });
-          const jump = page.getByRole("button", { name: "Jump to latest" });
+          await page.evaluate(
+            () =>
+              new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              ),
+          );
+          await expect(jump).toBeHidden({ timeout: 50 });
           await expect(jump).toBeVisible({ timeout: 1000 });
           const receive = async (text: string) => {
             socket!.send(
@@ -603,7 +624,6 @@ test(
           });
           await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
           await page.waitForTimeout(80);
-          await page.evaluate("window.__scrollModes=[]");
           socket!.send(
             JSON.stringify({
               version: 1,
@@ -624,10 +644,6 @@ test(
           await input.blur();
           await page.waitForTimeout(150);
           assert.equal(await page.evaluate(() => window.scrollY), 0);
-          assert.equal(
-            await page.evaluate("window.__scrollModes.includes('smooth')"),
-            false,
-          );
           await jump.click({ timeout: 2000 });
           await expect.poll(gap).toBeLessThan(3);
           await expect(jump).toBeHidden();
@@ -1539,6 +1555,21 @@ test(
             "Phone layout fixture",
             "Answer needed",
           ]);
+          const avatar = (name: string) =>
+            active.getByRole("link", { name: new RegExp(name) }).locator(".avatar");
+          await expect
+            .poll(() =>
+              avatar("Phone layout fixture")
+                .locator("img")
+                .evaluate((el: HTMLImageElement) => el.naturalWidth),
+            )
+            .toBeGreaterThan(0);
+          const symbol = (name: string) =>
+            avatar(name)
+              .locator("svg")
+              .evaluate((el) => el.innerHTML);
+          assert.equal(await symbol("Newest idle"), await symbol("Older running"));
+          assert.notEqual(await symbol("Newest idle"), await symbol("Answer needed"));
           for (const [name, colour] of [
             ["Older running", "rgb(240, 207, 132)"],
             ["Finished run", "rgb(37, 211, 102)"],
@@ -2675,6 +2706,42 @@ test(
         const input = page.getByRole("textbox", { name: "Message Pi" });
         await expect(input).toHaveJSProperty("placeholder", "", { timeout: 500 });
       });
+      await t.test(
+        "focusing the message field pulses once unless motion is reduced",
+        async () => {
+          const input = page.getByRole("textbox", { name: "Message Pi" });
+          try {
+            for (const reducedMotion of ["no-preference", "reduce"] as const) {
+              await page.emulateMedia({ reducedMotion });
+              await input.blur();
+              await input.tap();
+              await expect(input).toBeFocused();
+              const shades = await input.evaluate((el) => {
+                const frames = new Set<string>();
+                for (const animation of el.getAnimations()) {
+                  if (animation.effect?.getTiming().iterations !== 1) continue;
+                  const duration = Number(
+                    animation.effect.getComputedTiming().duration,
+                  );
+                  for (const fraction of [0, 0.35, 1]) {
+                    animation.currentTime = duration * fraction;
+                    frames.add(getComputedStyle(el).backgroundColor);
+                  }
+                }
+                return [...frames];
+              });
+              assert.equal(
+                shades.length,
+                reducedMotion === "no-preference" ? 3 : 0,
+                JSON.stringify(shades),
+              );
+            }
+          } finally {
+            await input.blur();
+            await page.emulateMedia({ reducedMotion: "no-preference" });
+          }
+        },
+      );
       await t.test(
         "the left edge of the message field focuses text, not attachments",
         async () => {

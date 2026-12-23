@@ -126,6 +126,10 @@ test(
                 body = { paired: true, csrf: "fixture" };
               else if (url.pathname.endsWith("/offline-catalog"))
                 body = { sessions: [summary(), summary(unseen)], removed: [] };
+              else if (url.pathname.endsWith("/logo"))
+                body = {
+                  logo: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+                };
               else if (url.pathname.endsWith("/history"))
                 body = { messages, older: null, revision: "fixture", total: 3 };
               else if (url.pathname === "/api/v1/sessions")
@@ -145,6 +149,7 @@ test(
             });
             let page = await context.newPage();
             await page.goto(origin);
+            await expect(page.locator(".session .avatar img")).toHaveCount(1);
             await page.getByRole("link", { name: "Settings", exact: true }).click();
             await expect(
               page.getByText("2 conversations saved for offline reading."),
@@ -184,6 +189,7 @@ test(
             await expect(
               page.getByRole("button", { name: "New conversation", exact: true }),
             ).toBeDisabled();
+            await expect(page.locator(".session .avatar img")).toHaveCount(2);
             await page.getByRole("link", { name: "Unopened conversation" }).click();
             await expect(
               page.getByRole("heading", { name: "Unopened conversation" }),
@@ -264,6 +270,10 @@ test(
             await expect(
               page.getByText("0 conversations saved for offline reading."),
             ).toBeVisible();
+            const icons = await page.evaluate(
+              `(async()=>{const {OfflineLibrary}=await import('/src/frontend/lib/offline-library.ts');return new OfflineLibrary().icons()})()`,
+            );
+            assert.deepEqual(icons, {});
             await page.reload();
             await expect(
               page.getByRole("heading", { name: "Conversations", exact: true }),

@@ -133,6 +133,14 @@ export class OfflineLibrary {
         result = request.result ?? { epoch: 0, copies: [] };
         if (change) {
           change(result);
+          const icons = store.get("icons");
+          icons.onsuccess = () => {
+            const previous = icons.result?.logos ?? {};
+            const logos = Object.fromEntries(
+              result.copies.map(({ cwd }) => [cwd, previous[cwd] ?? null]),
+            );
+            store.put({ epoch: result.epoch, logos }, "icons");
+          };
           store.put(result, "state");
         }
       };
@@ -143,6 +151,44 @@ export class OfflineLibrary {
   }
   read() {
     return this.state();
+  }
+  async icons(update?: { cwd: string; logo: string | null; epoch: number }) {
+    const db = await this.open();
+    return new Promise<Record<string, string | null>>((resolve, reject) => {
+      const tx = db.transaction("library", update ? "readwrite" : "readonly");
+      const store = tx.objectStore("library");
+      const request = store.get("icons");
+      request.onsuccess = () => {
+        const state = request.result;
+        if (!state && update) {
+          const saved = store.get("state");
+          saved.onsuccess = () => {
+            const previous: LibraryState | undefined = saved.result;
+            if (previous?.epoch !== update.epoch) return;
+            const logos = Object.fromEntries(
+              previous.copies.map(({ cwd }) => [
+                cwd,
+                cwd === update.cwd ? update.logo : null,
+              ]),
+            );
+            store.put({ epoch: previous.epoch, logos }, "icons");
+          };
+          return;
+        }
+        if (
+          !update ||
+          state.epoch !== update.epoch ||
+          !Object.hasOwn(state.logos, update.cwd) ||
+          state.logos[update.cwd] === update.logo
+        )
+          return;
+        state.logos[update.cwd] = update.logo;
+        store.put(state, "icons");
+      };
+      tx.oncomplete = () => resolve(request.result?.logos ?? {});
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
   async save(
     summary: OfflineSummary,

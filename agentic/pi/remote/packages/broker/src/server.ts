@@ -23,7 +23,7 @@ import { Auth, PAIRING_LINK_TTL_MS } from "./auth.ts";
 import { Connections } from "./ipc.ts";
 import { History, RECENT_SESSION_MS } from "./history.ts";
 import { Processes } from "./processes.ts";
-import { browse, imageBlocks, uploadImage } from "./files.ts";
+import { browse, imageBlocks, projectLogo, uploadImage } from "./files.ts";
 import { prepare, type Config } from "./config.ts";
 import { phoneNotificationsAllowed as desktopAllowsPhoneNotifications } from "./desktop-presence.ts";
 import {
@@ -500,6 +500,25 @@ export async function createBroker(
       })),
       removed: ids.filter((id) => store.isPrivate(id) || !accessible.has(id)),
     };
+  });
+  app.get("/api/v1/sessions/:id/logo", async (req) => {
+    const id = sessionId(req);
+    const directory = () => {
+      read(req);
+      const session = store.session(id);
+      if (
+        !session ||
+        store.isPrivate(id) ||
+        store.isPrivate(session.nativeSessionId ?? id) ||
+        !inDeploymentScope(config, session) ||
+        !recent(session)
+      )
+        throw new RemoteError("session_not_found", 404);
+      return session.cwd;
+    };
+    const cwd = directory();
+    const logo = await projectLogo(cwd, config.home);
+    return { logo: directory() === cwd ? logo : null };
   });
   app.get("/api/v1/sessions/:id", async (req) => {
     read(req);

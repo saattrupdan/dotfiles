@@ -39,6 +39,64 @@ export function browse(input: string, home: string) {
       .slice(0, 1000),
   };
 }
+const logoFiles = [
+  "logo.png",
+  "assets/logo.png",
+  "public/logo.png",
+  "public/apple-touch-icon.png",
+  "public/favicon.png",
+  "frontend/public/logo.png",
+  "frontend/public/apple-touch-icon.png",
+  "frontend/public/favicon.png",
+  "favicon.png",
+];
+export async function projectLogo(cwd: string, home: string) {
+  let root: string;
+  try {
+    root = homeDirectory(cwd, home);
+    if (root === fs.realpathSync(home) || !fs.existsSync(path.join(root, ".git")))
+      return null;
+  } catch {
+    return null;
+  }
+  for (const name of logoFiles) {
+    const file = path.join(root, name);
+    try {
+      if (!fs.existsSync(file) || fs.realpathSync(file) !== file) continue;
+      const fd = fs.openSync(
+        file,
+        fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK,
+      );
+      let bytes: Buffer;
+      try {
+        const stat = fs.fstatSync(fd);
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          stat.size > 1024 * 1024 ||
+          stat.size < 8
+        )
+          continue;
+        bytes = Buffer.alloc(stat.size);
+        if (
+          fs.readSync(fd, bytes) !== stat.size ||
+          bytes.toString("hex", 0, 8) !== "89504e470d0a1a0a"
+        )
+          continue;
+      } finally {
+        fs.closeSync(fd);
+      }
+      const icon = await sharp(bytes, { limitInputPixels: 4096 * 4096 })
+        .resize(96, 96, { fit: "contain", background: "transparent" })
+        .png()
+        .toBuffer();
+      return icon.toString("base64");
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
 export async function uploadImage(
   bytes: Buffer,
   session: string,

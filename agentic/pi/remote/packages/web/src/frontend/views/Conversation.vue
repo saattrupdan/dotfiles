@@ -166,7 +166,22 @@ watch(
 const time = setInterval(() => (now.value = Date.now()), 1000);
 let following = true;
 const showLatest = ref(false);
+let latestTimer: ReturnType<typeof setTimeout> | undefined;
+function hideLatest() {
+  clearTimeout(latestTimer);
+  latestTimer = undefined;
+  showLatest.value = false;
+}
+function updateLatest() {
+  if (following || atBottom()) return hideLatest();
+  if (showLatest.value || latestTimer !== undefined) return;
+  latestTimer = setTimeout(() => {
+    latestTimer = undefined;
+    showLatest.value = !following && !atBottom();
+  }, 200);
+}
 function jumpToLatest() {
+  hideLatest();
   following = true;
   upwardIntent = false;
   heldAnchor = undefined;
@@ -307,7 +322,6 @@ function composerKeydown(event: KeyboardEvent) {
     chooseCommand(activeCommand.value);
   }
 }
-let automaticUntil = 0;
 let loadGeneration = 0;
 function atBottom() {
   return (
@@ -315,11 +329,7 @@ function atBottom() {
   );
 }
 function stopFollowing() {
-  if (following && Date.now() < automaticUntil)
-    window.scrollTo({ top: window.scrollY, behavior: "instant" });
   following = false;
-  automaticUntil = 0;
-  smoothPending = false;
   if (scrollFrame !== undefined) {
     cancelAnimationFrame(scrollFrame);
     scrollFrame = undefined;
@@ -374,39 +384,42 @@ function scrolled() {
   // Layout-driven scroll events must not replace the reader's anchor.
   const layoutChanged = height !== lastHeight;
   const moved = Math.abs(window.scrollY - lastScroll) > 2;
+  if (
+    !opening.value &&
+    !paging.value &&
+    !layoutChanged &&
+    scrollFrame === undefined &&
+    window.scrollY < lastScroll - 2 &&
+    !atBottom() &&
+    !composerFocused.value &&
+    !question.value
+  ) {
+    stopFollowing();
+    upwardIntent = true;
+  }
   lastScroll = window.scrollY;
   lastHeight = height;
-  showLatest.value = !atBottom();
-  if (!paging.value && !showLatest.value) {
+  if (!paging.value && atBottom()) {
     following = true;
     upwardIntent = false;
     heldAnchor = undefined;
     // Focus and layout shifts are not reader gestures.
-  } else if (
-    upwardIntent &&
-    Date.now() >= automaticUntil &&
-    !paging.value &&
-    !layoutChanged &&
-    moved
-  ) {
+  } else if (upwardIntent && !paging.value && !layoutChanged && moved) {
     following = false;
     heldAnchor = captureAnchor();
   }
+  updateLatest();
   maybeOlder();
 }
-let smoothPending = false;
 function scrollBottom(smooth = false) {
-  if (
-    paging.value ||
-    (!auth.unlocked && !offline.active) ||
-    !auth.visible ||
-    !following
-  )
-    return;
-  if (opening.value) smoothPending = false;
-  else smoothPending ||= smooth;
-  if (scrollFrame !== undefined) return;
-  scrollFrame = requestAnimationFrame(() => {
+  if (!following || paging.value || scrollFrame !== undefined) return;
+  const animate =
+    smooth &&
+    !opening.value &&
+    !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const start = performance.now();
+  const from = window.scrollY;
+  function step(now: number) {
     scrollFrame = undefined;
     if (
       disposed ||
@@ -416,17 +429,15 @@ function scrollBottom(smooth = false) {
       !following
     )
       return;
-    const animate =
-      smoothPending &&
-      !opening.value &&
-      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    smoothPending = false;
-    automaticUntil = Date.now() + (animate ? 700 : 0);
+    const progress = animate ? Math.min(1, Math.max(0, now - start) / 150) : 1;
+    const end = document.documentElement.scrollHeight - window.innerHeight;
     window.scrollTo({
-      top: document.documentElement.scrollHeight,
-      behavior: animate ? "smooth" : "instant",
+      top: end - (end - from) * (1 - progress) ** 3,
+      behavior: "instant",
     });
-  });
+    if (progress < 1 && !atBottom()) scrollFrame = requestAnimationFrame(step);
+  }
+  scrollFrame = requestAnimationFrame(step);
 }
 watch(
   () => [messages.value, store.streaming[id.value], store.outgoing],
@@ -437,7 +448,7 @@ async function load(initial = true) {
   const expected = ++loadGeneration;
   const target = id.value;
   if (initial) {
-    showLatest.value = false;
+    hideLatest();
     pagingOperation++;
     paging.value = false;
     opening.value = true;
@@ -473,7 +484,6 @@ async function load(initial = true) {
       opening.value = false;
       if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
       scrollFrame = undefined;
-      smoothPending = false;
       const row = [
         ...(content.value?.querySelectorAll<HTMLElement>("[data-history-row]") ?? []),
       ].find((item) => item.dataset.historyRow === savedAnchor.key);
@@ -504,7 +514,7 @@ onMounted(() => {
       if (composer.value)
         composerHeight.value = composer.value.getBoundingClientRect().height;
       if (paging.value) return;
-      showLatest.value = !atBottom();
+      updateLatest();
       if (!following) restoreAnchor(heldAnchor);
       else scrollBottom();
     });
@@ -558,6 +568,7 @@ onUnmounted(() => {
   disposed = true;
   loadGeneration++;
   clearInterval(time);
+  hideLatest();
   resize?.disconnect();
   if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
   window.removeEventListener("scroll", scrolled);
@@ -1800,14 +1811,14 @@ h1 {
   bottom: 0;
   background: var(--bg);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 48px;
+  grid-template-columns: minmax(0, 1fr) 44px;
   gap: 8px;
   align-items: end;
 }
 .message-form textarea {
-  border-block: 14px solid transparent;
-  padding: 0 22px;
-  min-height: 52px;
+  border-block: 10px solid transparent;
+  padding: 0 14px;
+  min-height: 44px;
   caret-color: var(--accent);
   touch-action: manipulation;
   min-width: 0;
@@ -1819,12 +1830,26 @@ h1 {
 }
 @media (prefers-reduced-motion: no-preference) {
   .message-form textarea {
-    transition: background-color 140ms ease;
+    transition: background-color 160ms ease-out;
   }
-}
-.composer-action {
-  width: 48px;
-  height: 48px;
+  .message-form textarea:focus {
+    transition: none;
+    animation: composer-focus 420ms ease-out;
+  }
+  @keyframes composer-focus {
+    from {
+      background-color: var(--panel);
+      box-shadow: 0 0 0 0 var(--panel);
+    }
+    35% {
+      background-color: #3b5049;
+      box-shadow: 0 0 0 3px #3b5049;
+    }
+    to {
+      background-color: #222e2a;
+      box-shadow: 0 0 0 0 #222e2a;
+    }
+  }
 }
 .composer-action:not(.primary) {
   color: var(--mint);

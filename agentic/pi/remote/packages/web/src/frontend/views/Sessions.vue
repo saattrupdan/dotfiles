@@ -241,6 +241,26 @@ const listed = computed(() =>
         ),
 );
 const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
+function emblem(cwd: string) {
+  let seed = 0;
+  for (const char of basename(cwd))
+    seed = (Math.imul(seed, 31) + char.charCodeAt(0)) >>> 0;
+  return {
+    hue: seed % 360,
+    turns: Array.from({ length: 4 }, (_, i) => ((seed >>> (i * 2)) % 4) * 90),
+  };
+}
+const badges = computed(
+  () => new Map(listed.value.map(({ cwd }) => [cwd, emblem(cwd)])),
+);
+watch(
+  listed,
+  (rows) => {
+    if (folder.value !== undefined || offline.active) return;
+    for (const session of rows) void offline.loadLogo(session);
+  },
+  { immediate: true },
+);
 </script>
 <template>
   <section
@@ -367,11 +387,42 @@ const basename = (cwd: string) => cwd.split("/").filter(Boolean).at(-1) || cwd;
           >
             <span
               class="avatar"
-              :style="{ '--hue': (basename(session.cwd).codePointAt(0) ?? 0) * 47 }"
+              :style="{ '--hue': badges.get(session.cwd)?.hue }"
               aria-hidden="true"
-              >{{ Array.from(basename(session.cwd))[0]?.toUpperCase()
-              }}<span :class="['dot', conversationStatus(session)]"
-            /></span>
+            >
+              <template v-if="folder !== undefined">{{
+                Array.from(basename(session.cwd))[0]?.toUpperCase()
+              }}</template>
+              <img
+                v-else-if="offline.logos[session.cwd]"
+                :src="'data:image/png;base64,' + offline.logos[session.cwd]"
+                alt=""
+              />
+              <svg
+                v-else
+                viewBox="0 0 26 26"
+                width="26"
+                height="26"
+                fill="currentColor"
+              >
+                <path
+                  v-for="(turn, i) in badges.get(session.cwd)?.turns"
+                  :key="i"
+                  :transform="
+                    'translate(' +
+                    (i % 2) * 14 +
+                    ' ' +
+                    (i > 1 ? 14 : 0) +
+                    ') rotate(' +
+                    turn +
+                    ' 6 6)'
+                  "
+                  :opacity="i === 1 || i === 2 ? 0.65 : 1"
+                  d="M0 0h4a8 8 0 0 1 8 8v4H8a8 8 0 0 1-8-8Z"
+                />
+              </svg>
+              <span :class="['dot', conversationStatus(session)]" />
+            </span>
             <h3>{{ session.name || "Saved conversation" }}</h3>
             <span class="time">{{ activity(session.lastActivity) }}</span>
             <span class="path">{{
@@ -526,10 +577,17 @@ section[aria-busy] {
   width: 46px;
   height: 46px;
   border-radius: 50%;
-  background: hsl(var(--hue) 26% 18%);
-  color: hsl(var(--hue) 60% 82%);
-  font-size: 19px;
-  font-weight: 600;
+  background: linear-gradient(
+    145deg,
+    hsl(var(--hue) 48% 26%),
+    hsl(calc(var(--hue) + 32) 40% 14%)
+  );
+  color: hsl(var(--hue) 78% 79%);
+}
+.avatar img {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
 }
 .folder .avatar {
   background: var(--panel);

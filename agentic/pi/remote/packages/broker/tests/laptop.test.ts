@@ -11,6 +11,7 @@ import { sessionReference } from "../src/session-reference.ts";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import WebSocket from "ws";
+import sharp from "sharp";
 import type { Session } from "../../protocol/src/index.ts";
 import { ConfigSchema } from "../src/config.ts";
 import { History, RECENT_SESSION_MS } from "../src/history.ts";
@@ -589,6 +590,42 @@ function liveSession(
     lastActivity,
   };
 }
+
+test("project icons expose only small local PNGs for accessible sessions", async (t) => {
+  const f = fixture();
+  const broker = await createBroker(f.config, { ipc: false, history: false });
+  t.after(async () => {
+    await broker.app.close();
+    f.close();
+  });
+  const headers = authentication(broker, f.config.origin);
+  const saved = f.seed(path.join(f.config.agentDir, "sessions/project"));
+  const cwd = path.join(f.root, "project");
+  fs.mkdirSync(path.join(cwd, ".git"), { recursive: true });
+  broker.store.save(liveSession(saved, cwd));
+  const url = "/api/v1/sessions/" + saved.id + "/logo";
+  const get = () => broker.app.inject({ url, headers });
+  assert.equal(
+    (await broker.app.inject({ url, headers: { host: headers.host } })).statusCode,
+    401,
+  );
+  const file = path.join(cwd, "logo.png");
+  const outside = path.join(f.root, "other.png");
+  await sharp({ create: { width: 256, height: 256, channels: 3, background: "red" } })
+    .png()
+    .toFile(outside);
+  fs.symlinkSync(outside, file);
+  assert.equal((await get()).json().logo, null);
+  fs.unlinkSync(file);
+  fs.copyFileSync(outside, file);
+  const result = await get();
+  assert.equal(result.statusCode, 200);
+  const icon = await sharp(Buffer.from(result.json().logo, "base64")).metadata();
+  assert.equal(icon.format, "png");
+  assert(icon.width <= 96);
+  broker.store.hideSession(saved.id);
+  assert.equal((await get()).statusCode, 404);
+});
 
 test("native Neovim IDs share one public reference for live metadata and archived history", async (t) => {
   const f = fixture();
