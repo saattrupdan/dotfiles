@@ -283,7 +283,15 @@ watch(
 );
 </script>
 <template>
-  <div class="shell">
+  <div
+    class="shell"
+    :class="{
+      'chat-shell':
+        route.path.startsWith('/session/') &&
+        (auth.unlocked || offline.active) &&
+        auth.visible,
+    }"
+  >
     <header>
       <button
         v-if="(auth.unlocked || offline.active) && auth.visible && route.path !== '/'"
@@ -629,7 +637,21 @@ header h1 {
   margin-top: 0;
   font-size: 18px;
 }
+.chat-shell {
+  position: fixed;
+  top: var(--view-top, 0px);
+  left: var(--view-left, 0px);
+  right: var(--view-right, 0px);
+  height: var(--view-height, 100dvh);
+  min-height: 0;
+  padding-inline: max(12px, env(safe-area-inset-left))
+    max(12px, env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+}
 main.chat {
+  flex: 1;
+  min-height: 0;
   padding: 0;
 }
 </style>

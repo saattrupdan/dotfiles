@@ -9,6 +9,11 @@ import { ToolDisplay } from "../../broker/src/tool-display.ts";
 import { expect, webkit, type WebSocketRoute, type Route } from "@playwright/test";
 
 const id = "c2d90aba-4820-494b-978d-1991e3e820cf";
+declare global {
+  interface Window {
+    readonly chatPane: HTMLElement;
+  }
+}
 const entry = "/__conversation-fixture.ts";
 const toolDisplay = new ToolDisplay(
   fileURLToPath(new URL("../../../../", import.meta.url)),
@@ -27,6 +32,7 @@ import { useSessions } from '/src/frontend/stores/sessions.ts';
 import '/src/frontend/assets/main.css';
 const pinia = createPinia();
 const auth = useAuth(pinia);
+Object.defineProperty(window,'chatPane',{ get: () => document.querySelector('.history-pane') });
 window.__connectionAuth=auth;
 window.__homeSessions=useSessions(pinia);
 auth.initialize = async () => {};
@@ -461,10 +467,10 @@ test(
             await page.setViewportSize(viewport);
             const positions = await page.evaluate(async () => {
               window.dispatchEvent(new WheelEvent("wheel", { deltaY: -100 }));
-              const end = document.documentElement.scrollHeight - window.innerHeight;
               const positions = [];
               for (const fraction of [0, 0.25, 0.5, 0.75, 1, 0.5, 0, 1]) {
-                window.scrollTo({ top: end * fraction, behavior: "instant" });
+                const end = window.chatPane.scrollHeight - window.chatPane.clientHeight;
+                window.chatPane.scrollTo({ top: end * fraction, behavior: "instant" });
                 await new Promise<void>((resolve) =>
                   requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
                 );
@@ -472,7 +478,7 @@ test(
                   .querySelector(".composer")!
                   .getBoundingClientRect();
                 positions.push({
-                  scrollY: window.scrollY,
+                  scrollY: window.chatPane.scrollTop,
                   gap: window.innerHeight - box.bottom,
                 });
               }
@@ -539,15 +545,13 @@ test(
           const gap = () =>
             page.evaluate(
               () =>
-                document.documentElement.scrollHeight -
-                window.scrollY -
-                window.innerHeight,
+                window.chatPane.scrollHeight -
+                window.chatPane.scrollTop -
+                window.chatPane.clientHeight,
             );
           await expect.poll(gap).toBeLessThan(3);
           const jump = page.getByRole("button", { name: "Jump to latest" });
-          const initial = await page.evaluate(
-            () => document.documentElement.scrollHeight,
-          );
+          const initial = await page.evaluate(() => window.chatPane.scrollHeight);
           socket!.send(
             JSON.stringify({
               version: 1,
@@ -567,20 +571,24 @@ test(
               const now = await new Promise<number>((resolve) =>
                 requestAnimationFrame(resolve),
               );
-              const height = document.documentElement.scrollHeight;
+              const height = window.chatPane.scrollHeight;
               if (height <= initial) continue;
               start ??= now;
               if (document.querySelector('[aria-label="Jump to latest"]'))
                 return "flashed";
-              if (height - innerHeight - scrollY <= 1) return now - start;
+              if (
+                height - window.chatPane.clientHeight - window.chatPane.scrollTop <=
+                1
+              )
+                return now - start;
             }
             return "timeout";
           }, initial);
           assert(typeof result === "number" && result < 350, String(result));
           const reading = await page.evaluate(() => {
             window.dispatchEvent(new WheelEvent("wheel", { deltaY: -36 }));
-            window.scrollBy({ top: -36, behavior: "instant" });
-            return window.scrollY;
+            window.chatPane.scrollBy({ top: -36, behavior: "instant" });
+            return window.chatPane.scrollTop;
           });
           await page.evaluate(
             () =>
@@ -608,10 +616,10 @@ test(
                 requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
               ),
           );
-          assert.equal(await page.evaluate(() => window.scrollY), reading);
+          assert.equal(await page.evaluate(() => window.chatPane.scrollTop), reading);
           await page.evaluate(() =>
-            window.scrollTo({
-              top: document.documentElement.scrollHeight,
+            window.chatPane.scrollTo({
+              top: window.chatPane.scrollHeight,
               behavior: "instant",
             }),
           );
@@ -620,9 +628,11 @@ test(
           await expect.poll(gap).toBeLessThan(3);
           await page.evaluate(() => {
             window.dispatchEvent(new Event("wheel"));
-            window.scrollTo({ top: 0, behavior: "instant" });
+            window.chatPane.scrollTo({ top: 0, behavior: "instant" });
           });
-          await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+          await expect
+            .poll(() => page.evaluate(() => window.chatPane.scrollTop))
+            .toBe(0);
           await page.waitForTimeout(80);
           socket!.send(
             JSON.stringify({
@@ -638,7 +648,7 @@ test(
           );
           await expect(page.getByText(/Streaming message/)).toBeAttached();
           await expect(jump).toBeVisible();
-          assert.equal(await page.evaluate(() => window.scrollY), 0);
+          assert.equal(await page.evaluate(() => window.chatPane.scrollTop), 0);
           const input = page.getByRole("textbox", { name: "Message Pi" });
           const box = (await input.boundingBox())!;
           await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
@@ -646,7 +656,7 @@ test(
           await expect.poll(gap, { timeout: 1000 }).toBeLessThan(3);
           await page.evaluate(() => {
             window.dispatchEvent(new WheelEvent("wheel", { deltaY: -300 }));
-            window.scrollBy({ top: -300, behavior: "instant" });
+            window.chatPane.scrollBy({ top: -300, behavior: "instant" });
           });
           await expect(jump).toBeVisible();
           await input.blur();
@@ -686,8 +696,8 @@ test(
             page.getByText("PRIVATE_REASONING_FIXTURE", { exact: true }),
           ).toBeVisible();
           await page.evaluate(() =>
-            window.scrollTo({
-              top: document.documentElement.scrollHeight,
+            window.chatPane.scrollTo({
+              top: window.chatPane.scrollHeight,
               behavior: "instant",
             }),
           );
@@ -1054,7 +1064,9 @@ test(
         );
       };
       await page.getByRole("textbox", { name: "Message Pi" }).fill("Keep this draft");
-      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+      await page.evaluate(() =>
+        window.chatPane.scrollTo(0, window.chatPane.scrollHeight),
+      );
       const question = {
         id: "question-one",
         title: "Choose blue or green.",
@@ -1131,15 +1143,18 @@ test(
             .poll(() =>
               page.evaluate(
                 () =>
-                  document.documentElement.scrollHeight -
-                  window.scrollY -
-                  window.innerHeight,
+                  window.chatPane.scrollHeight -
+                  window.chatPane.scrollTop -
+                  window.chatPane.clientHeight,
               ),
             )
             .toBeLessThan(3);
           // A browser restoring focus scroll is not a gesture to read older messages.
           await page.evaluate(() => {
-            window.scrollTo({ top: window.scrollY - 185, behavior: "instant" });
+            window.chatPane.scrollTo({
+              top: window.chatPane.scrollTop - 185,
+              behavior: "instant",
+            });
             window.dispatchEvent(new Event("scroll"));
             window.dispatchEvent(new Event("resize"));
           });
@@ -1147,14 +1162,14 @@ test(
             .poll(() =>
               page.evaluate(
                 () =>
-                  document.documentElement.scrollHeight -
-                  window.scrollY -
-                  window.innerHeight,
+                  window.chatPane.scrollHeight -
+                  window.chatPane.scrollTop -
+                  window.chatPane.clientHeight,
               ),
             )
             .toBeLessThan(3);
           const beforeScroll = await panel.evaluate((element) => ({
-            documentY: window.scrollY,
+            documentY: window.chatPane.scrollTop,
             height: element.clientHeight,
             contentHeight: element.scrollHeight,
           }));
@@ -1162,7 +1177,7 @@ test(
           await page.getByRole("checkbox", { name: "Choice 39", exact: true }).check();
           await submit.click();
           const afterScroll = await panel.evaluate((element) => ({
-            documentY: window.scrollY,
+            documentY: window.chatPane.scrollTop,
             panelY: element.scrollTop,
           }));
           assert(afterScroll.panelY > 0);
@@ -1760,9 +1775,9 @@ test(
               .poll(() =>
                 page.evaluate(
                   () =>
-                    document.documentElement.scrollHeight -
-                    window.scrollY -
-                    window.innerHeight,
+                    window.chatPane.scrollHeight -
+                    window.chatPane.scrollTop -
+                    window.chatPane.clientHeight,
                 ),
               )
               .toBeLessThan(3);
@@ -1785,8 +1800,8 @@ test(
               [32, 86, 390, "scroll"],
               [32, 86, 244, "resize"],
             ] as const) {
-              await page.evaluate(
-                ({ left, top, height, event }) => {
+              const gaps = await page.evaluate(
+                async ({ left, top, height, event }) => {
                   const viewport = window.visualViewport!;
                   for (const [key, value] of Object.entries({
                     offsetLeft: left,
@@ -1796,9 +1811,29 @@ test(
                   }))
                     Object.defineProperty(viewport, key, { value, configurable: true });
                   viewport.dispatchEvent(new Event(event));
+                  const gaps = [];
+                  const pane = window.chatPane;
+                  if (top === 0) {
+                    for (let frame = 0; frame < 32; frame++) {
+                      gaps.push(pane.scrollHeight - pane.scrollTop - pane.clientHeight);
+                      if (gaps.at(-1)! <= 1) break;
+                      await new Promise(requestAnimationFrame);
+                    }
+                  }
+                  return gaps;
                 },
                 { left, top, height, event },
               );
+              if (top === 0) {
+                assert(
+                  gaps.some((gap) => gap > 1 && gap < gaps[0]! - 1),
+                  JSON.stringify(gaps),
+                );
+                assert(gaps.at(-1)! <= 1, JSON.stringify(gaps));
+              }
+              await page.evaluate(() => {
+                document.body.style.paddingBottom = "calc(100vh + 180px)";
+              });
               await input.blur();
               const field = (await input.boundingBox())!;
               await page.touchscreen.tap(field.x + 18, field.y + field.height / 2);
@@ -1828,38 +1863,20 @@ test(
                   .poll(() =>
                     page.evaluate(
                       () =>
-                        document.documentElement.scrollHeight -
-                        window.innerHeight -
-                        window.scrollY,
+                        window.chatPane.scrollHeight -
+                        window.chatPane.clientHeight -
+                        window.chatPane.scrollTop,
                     ),
                   )
                   .toBeLessThanOrEqual(1);
-                const movement = await page.evaluate(async () => {
-                  const end = window.scrollY;
-                  window.scrollBy({ top: -40, behavior: "instant" });
-                  for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
-                  window.scrollBy({ top: -110, behavior: "instant" });
-                  const gaps = [end - window.scrollY];
-                  for (let i = 0; i < 32 && gaps.at(-1)! > 1; i++) {
+                const displacement = await page.evaluate(async () => {
+                  for (const offset of [110, 40, 150, 0, 86]) {
+                    window.scrollTo({ top: offset, behavior: "instant" });
                     await new Promise(requestAnimationFrame);
-                    gaps.push(end - window.scrollY);
                   }
-                  return gaps;
+                  return window.scrollY;
                 });
-                assert(
-                  movement.some((gap) => gap > 1 && gap < movement[0]! - 1),
-                  JSON.stringify(movement),
-                );
-                assert(
-                  movement.every((gap, i) => !i || gap <= movement[i - 1]! + 1),
-                  JSON.stringify(movement),
-                );
-                assert(movement.at(-1)! <= 1, JSON.stringify(movement));
-                await page.evaluate(async () => {
-                  await new Promise(requestAnimationFrame);
-                  await new Promise(requestAnimationFrame);
-                  window.scrollBy({ top: -86, behavior: "instant" });
-                });
+                assert(displacement > 0);
               }
               await expect
                 .poll(() =>
@@ -1867,13 +1884,18 @@ test(
                     const last = [...document.querySelectorAll("[data-history-row]")]
                       .filter((row) => row.getBoundingClientRect().height > 0)
                       .at(-1)!;
+                    const top = document
+                      .querySelector(".composer")!
+                      .getBoundingClientRect().top;
+                    const gap = top - last.getBoundingClientRect().bottom;
                     return (
-                      last.getBoundingClientRect().bottom -
-                      document.querySelector(".composer")!.getBoundingClientRect().top
+                      window.chatPane.getBoundingClientRect().bottom <= top &&
+                      gap >= 0 &&
+                      gap < 20
                     );
                   }),
                 )
-                .toBeLessThanOrEqual(0);
+                .toBe(true);
               if (event === "scroll") {
                 const positions = await page.evaluate(async () => {
                   const viewport = window.visualViewport!;
@@ -1909,6 +1931,7 @@ test(
           } finally {
             await page.evaluate(() => {
               const viewport = window.visualViewport!;
+              document.body.style.paddingBottom = "";
               for (const key of ["offsetLeft", "offsetTop", "width", "height"])
                 Reflect.deleteProperty(viewport, key);
               viewport.dispatchEvent(new Event("resize"));
@@ -2278,7 +2301,7 @@ test(
             olderGate = new Promise((resolve) => (release = resolve));
             await page.evaluate(() => {
               window.dispatchEvent(new WheelEvent("wheel", { deltaY: -600 }));
-              window.scrollTo({ top: 600, behavior: "instant" });
+              window.chatPane.scrollTo({ top: 600, behavior: "instant" });
               (window as Window & { releaseFrames?: () => void }).releaseFrames?.();
             });
             await expect.poll(() => olderFetches).toBe(1);
@@ -2286,7 +2309,7 @@ test(
               page.getByText("Loading earlier messages", { exact: true }),
             ).toHaveCount(1);
             assert(
-              await page.evaluate(() => window.scrollY > 100),
+              await page.evaluate(() => window.chatPane.scrollTop > 100),
               "Prefetch must start before the top",
             );
             socket!.send(
@@ -2468,14 +2491,15 @@ test(
             assert(originalY > 190 && originalY < 210);
             assert((await page.evaluate(() => window.scrollY)) > 1000);
             await active.click();
+            await expect(page.locator(".history-pane")).toBeVisible();
             await expect(page.locator(".opening-indicator")).toHaveCount(0);
             await expect
               .poll(() =>
                 page.evaluate(
                   () =>
-                    document.documentElement.scrollHeight -
-                    window.innerHeight -
-                    window.scrollY,
+                    window.chatPane.scrollHeight -
+                    window.chatPane.clientHeight -
+                    window.chatPane.scrollTop,
                 ),
               )
               .toBeLessThan(3);

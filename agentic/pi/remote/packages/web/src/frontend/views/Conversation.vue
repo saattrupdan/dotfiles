@@ -25,8 +25,8 @@ let disposed = false;
 const content = ref<HTMLElement>();
 const options = ref<HTMLElement>();
 const composer = ref<HTMLElement>();
-const transcriptEnd = ref<HTMLElement>();
-let focusRecovery: ReturnType<typeof setTimeout> | undefined;
+const historyPane = ref<HTMLElement>();
+const historyBody = ref<HTMLElement>();
 const composerHeight = ref(80);
 let scrollFrame: number | undefined;
 let resize: ResizeObserver | undefined;
@@ -216,7 +216,7 @@ function restoreAnchor(anchor?: Anchor) {
     ...(content.value?.querySelectorAll<HTMLElement>("[data-history-row]") ?? []),
   ].find((row) => row.dataset.historyRow === anchor.key);
   if (row)
-    window.scrollBy({
+    historyPane.value?.scrollBy({
       top: row.getBoundingClientRect().top - anchor.offset,
       behavior: "instant",
     });
@@ -256,7 +256,12 @@ async function older() {
   });
 }
 function maybeOlder() {
-  if (upwardIntent && window.scrollY < window.innerHeight * 1.5 && !page.value?.error)
+  if (
+    upwardIntent &&
+    (historyPane.value?.scrollTop ?? 0) <
+      (historyPane.value?.clientHeight ?? 0) * 1.5 &&
+    !page.value?.error
+  )
     void older();
 }
 watch(
@@ -330,12 +335,10 @@ function composerKeydown(event: KeyboardEvent) {
 }
 let loadGeneration = 0;
 function atBottom() {
-  return (
-    document.documentElement.scrollHeight - window.innerHeight - window.scrollY <= 1
-  );
+  const pane = historyPane.value;
+  return !pane || pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 1;
 }
 function stopFollowing() {
-  clearTimeout(focusRecovery);
   following = false;
   if (scrollFrame !== undefined) {
     cancelAnimationFrame(scrollFrame);
@@ -387,16 +390,18 @@ function keyScrolled(event: KeyboardEvent) {
   maybeOlder();
 }
 function scrolled() {
-  const height = document.documentElement.scrollHeight;
+  const pane = historyPane.value;
+  if (!pane) return;
+  const height = pane.scrollHeight - pane.clientHeight;
   // Layout-driven scroll events must not replace the reader's anchor.
   const layoutChanged = height !== lastHeight;
-  const moved = Math.abs(window.scrollY - lastScroll) > 2;
+  const moved = Math.abs(pane.scrollTop - lastScroll) > 2;
   if (
     !opening.value &&
     !paging.value &&
     !layoutChanged &&
     scrollFrame === undefined &&
-    window.scrollY < lastScroll - 2 &&
+    pane.scrollTop < lastScroll - 2 &&
     !atBottom() &&
     !composerFocused.value &&
     !question.value
@@ -404,9 +409,9 @@ function scrolled() {
     stopFollowing();
     upwardIntent = true;
   }
-  checkFocusPosition();
-  lastScroll = window.scrollY;
+  lastScroll = pane.scrollTop;
   lastHeight = height;
+  if (composerFocused.value && following && !atBottom()) scrollBottom(true);
   if (!paging.value && atBottom()) {
     following = true;
     upwardIntent = false;
@@ -426,8 +431,10 @@ function scrollBottom(smooth = composerFocused.value) {
     !opening.value &&
     !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const start = performance.now();
-  const from = window.scrollY;
-  function step(now: number) {
+  const pane = historyPane.value;
+  if (!pane) return;
+  const from = pane.scrollTop;
+  const step = (now: number) => {
     scrollFrame = undefined;
     if (
       disposed ||
@@ -438,13 +445,13 @@ function scrollBottom(smooth = composerFocused.value) {
     )
       return;
     const progress = animate ? Math.min(1, Math.max(0, now - start) / 150) : 1;
-    const end = document.documentElement.scrollHeight - window.innerHeight;
-    window.scrollTo({
+    const end = pane.scrollHeight - pane.clientHeight;
+    pane.scrollTo({
       top: end - (end - from) * (1 - progress) ** 3,
       behavior: "instant",
     });
     if (progress < 1 && !atBottom()) scrollFrame = requestAnimationFrame(step);
-  }
+  };
   scrollFrame = requestAnimationFrame(step);
 }
 watch(
@@ -501,7 +508,7 @@ async function load(initial = true) {
         requestAnimationFrame(() => {
           if (!disposed) restoreAnchor(heldAnchor);
         });
-      } else window.scrollTo(0, savedAnchor.top);
+      } else historyPane.value?.scrollTo(0, savedAnchor.top);
       offline.resumeAnchor = undefined;
     } else scrollBottom();
     requestAnimationFrame(() => {
@@ -516,7 +523,6 @@ async function load(initial = true) {
 onMounted(() => {
   resize = new ResizeObserver(() => {
     if (resizeFrame !== undefined) return;
-    // Reserving composer space resizes the observed conversation too.
     resizeFrame = requestAnimationFrame(() => {
       resizeFrame = undefined;
       if (composer.value)
@@ -527,9 +533,9 @@ onMounted(() => {
       else scrollBottom();
     });
   });
-  if (content.value) resize.observe(content.value);
   if (composer.value) resize.observe(composer.value);
-  window.addEventListener("scroll", scrolled, { passive: true });
+  if (historyBody.value) resize.observe(historyBody.value);
+  if (historyPane.value) resize.observe(historyPane.value);
   window.addEventListener("wheel", userScroll, { passive: true });
   window.addEventListener("keydown", keyScrolled);
   window.addEventListener("touchstart", userScroll, { passive: true });
@@ -538,7 +544,6 @@ onMounted(() => {
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("scroll", alignComposer);
-  window.visualViewport?.addEventListener("scroll", checkFocusPosition);
   alignComposer();
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
@@ -577,11 +582,9 @@ onUnmounted(() => {
   disposed = true;
   loadGeneration++;
   clearInterval(time);
-  clearTimeout(focusRecovery);
   hideLatest();
   resize?.disconnect();
   if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
-  window.removeEventListener("scroll", scrolled);
   window.removeEventListener("wheel", userScroll);
   window.removeEventListener("keydown", keyScrolled);
   window.removeEventListener("touchstart", userScroll);
@@ -590,25 +593,22 @@ onUnmounted(() => {
   window.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("scroll", alignComposer);
-  window.visualViewport?.removeEventListener("scroll", checkFocusPosition);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   store.disconnect(true);
   previews.value.forEach(URL.revokeObjectURL);
 });
 function alignComposer() {
   const viewport = window.visualViewport;
-  const style = content.value?.style;
+  const style = content.value?.closest<HTMLElement>(".shell")?.style;
   if (!viewport || !style || !viewport.height || !viewport.width) return;
   const left = Math.max(0, viewport.offsetLeft);
   const right = Math.max(0, window.innerWidth - left - viewport.width);
   const inset = Math.max(0, window.innerHeight - viewport.height);
-  const top = Math.min(inset, Math.max(0, viewport.offsetTop));
-  const bottom = inset - top;
+  const top = Math.max(0, viewport.offsetTop);
   style.setProperty("--view-top", top + "px");
   style.setProperty("--keyboard-inset", inset + "px");
   style.setProperty("--view-left", left + "px");
   style.setProperty("--view-right", right + "px");
-  style.setProperty("--view-bottom", bottom + "px");
   style.setProperty("--view-height", viewport.height + "px");
 }
 function blurOutsideComposer(event: PointerEvent) {
@@ -621,30 +621,10 @@ function blurOutsideComposer(event: PointerEvent) {
     return;
   composerInput.value?.blur();
 }
-function checkFocusPosition() {
-  clearTimeout(focusRecovery);
-  if (!composerFocused.value || !following) return;
-  focusRecovery = setTimeout(() => {
-    if (
-      !composerFocused.value ||
-      !following ||
-      !auth.visible ||
-      !composer.value ||
-      !transcriptEnd.value
-    )
-      return;
-    alignComposer();
-    const overlap =
-      transcriptEnd.value.getBoundingClientRect().bottom -
-      composer.value.getBoundingClientRect().top;
-    if (overlap > 1) scrollBottom(true);
-  }, 50);
-}
 function onComposerFocus() {
   composerFocused.value = true;
   alignComposer();
   jumpToLatest();
-  checkFocusPosition();
 }
 function focusComposer(event: PointerEvent) {
   const input = composerInput.value;
@@ -662,7 +642,6 @@ function focusComposer(event: PointerEvent) {
 function resized() {
   alignComposer();
   scrollBottom();
-  checkFocusPosition();
 }
 watch(draft, (value) => {
   if (!value && composerInput.value) composerInput.value.style.height = "auto";
@@ -883,317 +862,336 @@ async function upload(event: Event) {
     :style="{ '--composer-height': `${composerHeight}px` }"
   >
     <div
-      v-if="opening"
-      class="opening-indicator"
+      ref="historyPane"
+      class="history-pane"
+      @scroll.passive="scrolled"
     >
-      <LoadingIndicator label="Opening conversation" />
-    </div>
-    <div
-      v-if="loadError && !offline.active"
-      class="card"
-      role="alert"
-    >
-      <p>{{ loadError }}</p>
-      <button @click="load()">Try again</button>
-    </div>
-    <p
-      v-if="offline.active && !copy"
-      role="status"
-    >
-      This conversation is not saved on this phone. Reconnect to your Mac to open it.
-    </p>
-    <h1 class="sr-only">
-      {{
-        isUntitled(session?.name) ? "New conversation" : session?.name || "Conversation"
-      }}
-    </h1>
-    <LoadingIndicator
-      v-if="acting && !sending"
-      label="Applying change"
-    />
-    <Teleport
-      defer
-      to="#chat-actions"
-      ><div
-        v-show="auth.visible"
-        class="conversation-toolbar"
+      <div
+        ref="historyBody"
+        class="history-body"
       >
-        <button
-          class="icon-button"
-          popovertarget="chat-options"
-          aria-label="Conversation settings"
-          title="Conversation settings"
-        >
-          <Icon name="sliders" />
-        </button>
         <div
-          id="chat-options"
-          ref="options"
-          popover="auto"
-          class="conversation-settings"
-          role="dialog"
-          aria-label="Conversation settings"
-          @beforetoggle="syncSettings"
+          v-if="opening"
+          class="opening-indicator"
         >
-          <div class="sheet-title">
-            <strong>Conversation settings</strong
-            ><button
-              class="icon-button"
-              aria-label="Close settings"
-              title="Close settings"
-              popovertarget="chat-options"
-              popovertargetaction="hide"
-            >
-              <Icon name="close" />
-            </button>
-          </div>
-          <p
-            v-if="error"
-            class="error"
+          <LoadingIndicator label="Opening conversation" />
+        </div>
+        <div
+          v-if="loadError && !offline.active"
+          class="card"
+          role="alert"
+        >
+          <p>{{ loadError }}</p>
+          <button @click="load()">Try again</button>
+        </div>
+        <p
+          v-if="offline.active && !copy"
+          role="status"
+        >
+          This conversation is not saved on this phone. Reconnect to your Mac to open
+          it.
+        </p>
+        <h1 class="sr-only">
+          {{
+            isUntitled(session?.name)
+              ? "New conversation"
+              : session?.name || "Conversation"
+          }}
+        </h1>
+        <LoadingIndicator
+          v-if="acting && !sending"
+          label="Applying change"
+        />
+        <Teleport
+          defer
+          to="#chat-actions"
+          ><div
+            v-show="auth.visible"
+            class="conversation-toolbar"
           >
-            {{ error }}
-          </p>
-          <div class="display-options">
             <button
-              class="display-option"
-              :aria-label="
-                toolsExpanded ? 'Collapse tool outputs' : 'Expand tool outputs'
-              "
-              :aria-pressed="toolsExpanded"
-              @click="toolsExpanded = !toolsExpanded"
+              class="icon-button"
+              popovertarget="chat-options"
+              aria-label="Conversation settings"
+              title="Conversation settings"
             >
-              <Icon name="tools" />Tool outputs
+              <Icon name="sliders" />
             </button>
-            <button
-              class="display-option"
-              :aria-label="thinkingExpanded ? 'Collapse reasoning' : 'Expand reasoning'"
-              :aria-pressed="thinkingExpanded"
-              @click="thinkingExpanded = !thinkingExpanded"
+            <div
+              id="chat-options"
+              ref="options"
+              popover="auto"
+              class="conversation-settings"
+              role="dialog"
+              aria-label="Conversation settings"
+              @beforetoggle="syncSettings"
             >
-              <Icon name="brain" />Reasoning
-            </button>
-          </div>
-          <fieldset :disabled="offline.active || acting || opening">
-            <form
-              class="setting-row rename"
-              @submit.prevent="canRename && action({ action: 'rename', name })"
-            >
-              <Icon name="pencil" /><input
-                v-model="name"
-                aria-label="Name"
-                placeholder="Conversation name"
-                maxlength="160"
-                enterkeyhint="done"
-              />
-              <button
-                class="icon-button apply"
-                type="submit"
-                v-if="canRename"
-                aria-label="Rename"
-                title="Rename"
-              >
-                <Icon name="check" />
-              </button>
-            </form>
-            <div class="preferences">
-              <label class="setting-row"
-                ><Icon name="server" />Provider<select v-model="provider">
-                  <option
-                    v-if="!providers.length"
-                    value=""
-                  >
-                    No providers available
-                  </option>
-                  <option
-                    v-for="item in providers"
-                    :key="item"
-                    :value="item"
-                  >
-                    {{ item }}
-                  </option>
-                </select></label
-              >
-              <div class="setting-row">
-                <label for="chat-model"><Icon name="model" />Model</label
-                ><select
-                  id="chat-model"
-                  v-model="model"
+              <div class="sheet-title">
+                <strong>Conversation settings</strong
+                ><button
+                  class="icon-button"
+                  aria-label="Close settings"
+                  title="Close settings"
+                  popovertarget="chat-options"
+                  popovertargetaction="hide"
                 >
-                  <option
-                    v-if="!providerModels.length"
-                    value=""
-                  >
-                    No models available
-                  </option>
-                  <option
-                    v-for="item in providerModels"
-                    :key="item.id"
-                    :value="item.id"
-                  >
-                    {{ item.name }}
-                  </option>
-                </select>
-                <button
-                  class="icon-button apply"
-                  aria-label="Set model"
-                  title="Set model"
-                  v-if="provider && model && provider + '/' + model !== session?.model"
-                  @click="action({ action: 'model', provider, model })"
-                >
-                  <Icon name="check" />
+                  <Icon name="close" />
                 </button>
               </div>
-              <label class="setting-row"
-                ><Icon name="brain" />Thinking<select
-                  id="chat-thinking"
-                  :value="session?.thinking ?? 'off'"
-                  @change="
-                    action({
-                      action: 'thinking',
-                      level: ($event.target as HTMLSelectElement).value as 'off',
-                    })
+              <p
+                v-if="error"
+                class="error"
+              >
+                {{ error }}
+              </p>
+              <div class="display-options">
+                <button
+                  class="display-option"
+                  :aria-label="
+                    toolsExpanded ? 'Collapse tool outputs' : 'Expand tool outputs'
                   "
+                  :aria-pressed="toolsExpanded"
+                  @click="toolsExpanded = !toolsExpanded"
                 >
-                  <option
-                    v-for="level in [
-                      'off',
-                      'minimal',
-                      'low',
-                      'medium',
-                      'high',
-                      'xhigh',
-                    ]"
-                    :key="level"
+                  <Icon name="tools" />Tool outputs
+                </button>
+                <button
+                  class="display-option"
+                  :aria-label="
+                    thinkingExpanded ? 'Collapse reasoning' : 'Expand reasoning'
+                  "
+                  :aria-pressed="thinkingExpanded"
+                  @click="thinkingExpanded = !thinkingExpanded"
+                >
+                  <Icon name="brain" />Reasoning
+                </button>
+              </div>
+              <fieldset :disabled="offline.active || acting || opening">
+                <form
+                  class="setting-row rename"
+                  @submit.prevent="canRename && action({ action: 'rename', name })"
+                >
+                  <Icon name="pencil" /><input
+                    v-model="name"
+                    aria-label="Name"
+                    placeholder="Conversation name"
+                    maxlength="160"
+                    enterkeyhint="done"
+                  />
+                  <button
+                    class="icon-button apply"
+                    type="submit"
+                    v-if="canRename"
+                    aria-label="Rename"
+                    title="Rename"
                   >
-                    {{ level }}
-                  </option>
-                </select></label
-              >
-            </div>
-            <p
-              v-if="!session?.availableModels"
-              class="small muted"
-              role="status"
-            >
-              Reload Pi on your Mac to load all available models.
-            </p>
+                    <Icon name="check" />
+                  </button>
+                </form>
+                <div class="preferences">
+                  <label class="setting-row"
+                    ><Icon name="server" />Provider<select v-model="provider">
+                      <option
+                        v-if="!providers.length"
+                        value=""
+                      >
+                        No providers available
+                      </option>
+                      <option
+                        v-for="item in providers"
+                        :key="item"
+                        :value="item"
+                      >
+                        {{ item }}
+                      </option>
+                    </select></label
+                  >
+                  <div class="setting-row">
+                    <label for="chat-model"><Icon name="model" />Model</label
+                    ><select
+                      id="chat-model"
+                      v-model="model"
+                    >
+                      <option
+                        v-if="!providerModels.length"
+                        value=""
+                      >
+                        No models available
+                      </option>
+                      <option
+                        v-for="item in providerModels"
+                        :key="item.id"
+                        :value="item.id"
+                      >
+                        {{ item.name }}
+                      </option>
+                    </select>
+                    <button
+                      class="icon-button apply"
+                      aria-label="Set model"
+                      title="Set model"
+                      v-if="
+                        provider && model && provider + '/' + model !== session?.model
+                      "
+                      @click="action({ action: 'model', provider, model })"
+                    >
+                      <Icon name="check" />
+                    </button>
+                  </div>
+                  <label class="setting-row"
+                    ><Icon name="brain" />Thinking<select
+                      id="chat-thinking"
+                      :value="session?.thinking ?? 'off'"
+                      @change="
+                        action({
+                          action: 'thinking',
+                          level: ($event.target as HTMLSelectElement).value as 'off',
+                        })
+                      "
+                    >
+                      <option
+                        v-for="level in [
+                          'off',
+                          'minimal',
+                          'low',
+                          'medium',
+                          'high',
+                          'xhigh',
+                        ]"
+                        :key="level"
+                      >
+                        {{ level }}
+                      </option>
+                    </select></label
+                  >
+                </div>
+                <p
+                  v-if="!session?.availableModels"
+                  class="small muted"
+                  role="status"
+                >
+                  Reload Pi on your Mac to load all available models.
+                </p>
 
-            <div class="session-actions">
-              <button
-                class="icon-button"
-                aria-label="Compact"
-                title="Compact conversation"
-                @click="action({ action: 'compact' })"
-              >
-                <Icon name="compact" />
-              </button>
-              <button
-                class="icon-button danger"
-                aria-label="Stop session"
-                title="Stop session"
-                @click="stopSession"
-              >
-                <Icon name="power" />
-              </button>
-            </div>
-          </fieldset>
-        </div></div
-    ></Teleport>
-    <p
-      v-if="recoveryReason"
-      class="small muted"
-      role="status"
-    >
-      {{ recoveryReason }}
-    </p>
-    <p
-      v-if="store.historyLimited[id]"
-      class="small muted"
-      role="status"
-    >
-      Showing the latest saved messages from this large conversation.
-    </p>
-    <div
-      v-if="page?.older || page?.loading || page?.error"
-      class="older-history"
-    >
-      <LoadingIndicator
-        v-if="paging || page.loading"
-        label="Loading earlier messages"
-        compact
-      />
-      <button
-        v-else
-        @click="older"
-      >
-        {{
-          page.error ? "Try loading earlier messages again" : "Load earlier messages"
-        }}
-      </button>
-      <p
-        v-if="page.error"
-        class="error small"
-        role="alert"
-      >
-        {{ page.error }}
-      </p>
-    </div>
-    <Transcript
-      :key="id"
-      :messages="messages"
-      :offline="offline.active"
-      :streaming="offline.active ? undefined : store.streaming[id]"
-      :tool-progress="offline.active ? undefined : store.toolProgress[id]"
-      :tools-expanded="toolsExpanded"
-      :thinking-expanded="thinkingExpanded"
-      :statuses="offline.active ? {} : store.statuses"
-    />
-    <article
-      v-for="[commandId, pending] in outgoing"
-      :key="commandId"
-      class="outgoing-message"
-    >
-      <p>{{ pending.text }}</p>
-      <p
-        v-if="pending.images.length"
-        class="small muted"
-      >
-        {{ pending.images.length }} photo(s)
-      </p>
-      <MessageMeta
-        :timestamp="pending.timestamp"
-        :receipt="pending.status === 'persisted' ? 'received' : pending.status"
-      />
-    </article>
-    <div
-      v-for="[commandId, status] in warnings"
-      :key="commandId"
-      class="send-warning"
-      role="status"
-    >
-      <p class="small error">
-        {{
-          status === "delivery_unknown"
-            ? "Delivery unknown"
-            : "Message or command rejected"
-        }}
-        <span v-if="status === 'delivery_unknown'"
-          >. Check the conversation before retrying; another submission may duplicate
-          work.</span
+                <div class="session-actions">
+                  <button
+                    class="icon-button"
+                    aria-label="Compact"
+                    title="Compact conversation"
+                    @click="action({ action: 'compact' })"
+                  >
+                    <Icon name="compact" />
+                  </button>
+                  <button
+                    class="icon-button danger"
+                    aria-label="Stop session"
+                    title="Stop session"
+                    @click="stopSession"
+                  >
+                    <Icon name="power" />
+                  </button>
+                </div>
+              </fieldset>
+            </div></div
+        ></Teleport>
+        <p
+          v-if="recoveryReason"
+          class="small muted"
+          role="status"
         >
-      </p>
-      <button
-        v-if="status === 'delivery_unknown' && store.pending[commandId]"
-        @click="
-          store
-            .command(id, store.pending[commandId]!.command, commandId)
-            .catch((e) => (error = e.message))
-        "
-      >
-        Explicitly retry
-      </button>
+          {{ recoveryReason }}
+        </p>
+        <p
+          v-if="store.historyLimited[id]"
+          class="small muted"
+          role="status"
+        >
+          Showing the latest saved messages from this large conversation.
+        </p>
+        <div
+          v-if="page?.older || page?.loading || page?.error"
+          class="older-history"
+        >
+          <LoadingIndicator
+            v-if="paging || page.loading"
+            label="Loading earlier messages"
+            compact
+          />
+          <button
+            v-else
+            @click="older"
+          >
+            {{
+              page.error
+                ? "Try loading earlier messages again"
+                : "Load earlier messages"
+            }}
+          </button>
+          <p
+            v-if="page.error"
+            class="error small"
+            role="alert"
+          >
+            {{ page.error }}
+          </p>
+        </div>
+        <Transcript
+          :key="id"
+          :messages="messages"
+          :offline="offline.active"
+          :streaming="offline.active ? undefined : store.streaming[id]"
+          :tool-progress="offline.active ? undefined : store.toolProgress[id]"
+          :tools-expanded="toolsExpanded"
+          :thinking-expanded="thinkingExpanded"
+          :statuses="offline.active ? {} : store.statuses"
+        />
+        <article
+          v-for="[commandId, pending] in outgoing"
+          :key="commandId"
+          class="outgoing-message"
+        >
+          <p>{{ pending.text }}</p>
+          <p
+            v-if="pending.images.length"
+            class="small muted"
+          >
+            {{ pending.images.length }} photo(s)
+          </p>
+          <MessageMeta
+            :timestamp="pending.timestamp"
+            :receipt="pending.status === 'persisted' ? 'received' : pending.status"
+          />
+        </article>
+        <div
+          v-for="[commandId, status] in warnings"
+          :key="commandId"
+          class="send-warning"
+          role="status"
+        >
+          <p class="small error">
+            {{
+              status === "delivery_unknown"
+                ? "Delivery unknown"
+                : "Message or command rejected"
+            }}
+            <span v-if="status === 'delivery_unknown'"
+              >. Check the conversation before retrying; another submission may
+              duplicate work.</span
+            >
+          </p>
+          <button
+            v-if="status === 'delivery_unknown' && store.pending[commandId]"
+            @click="
+              store
+                .command(id, store.pending[commandId]!.command, commandId)
+                .catch((e) => (error = e.message))
+            "
+          >
+            Explicitly retry
+          </button>
+        </div>
+      </div>
     </div>
-    <div ref="transcriptEnd" />
     <button
       v-if="showLatest && !opening && !paging"
       class="icon-button latest"
@@ -1522,12 +1520,21 @@ async function upload(event: Event) {
 }
 
 .conversation {
-  overflow-anchor: none;
+  position: relative;
   display: flex;
   flex-direction: column;
-  min-height: calc(100dvh - var(--header-height) - env(safe-area-inset-top));
-  padding-top: var(--view-top, 0px);
-  padding-bottom: calc(var(--composer-height) + var(--view-bottom, 0px));
+  height: 100%;
+}
+.history-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+}
+.history-body {
+  display: flex;
+  flex-direction: column;
 }
 .older-history {
   min-height: 44px;
@@ -1541,8 +1548,8 @@ async function upload(event: Event) {
   font-size: 13px;
 }
 .opening-indicator {
-  position: fixed;
-  inset: calc(var(--header-height) + env(safe-area-inset-top)) 0 var(--composer-height);
+  position: absolute;
+  inset: 0 0 var(--composer-height);
   display: grid;
   place-content: center;
   pointer-events: none;
@@ -1750,9 +1757,9 @@ async function upload(event: Event) {
   min-width: 0;
 }
 .latest {
-  position: fixed;
-  bottom: calc(var(--composer-height) + var(--view-bottom, 0px) + 10px);
-  right: max(calc(var(--view-right, 0px) + 14px), calc(50% - 386px));
+  position: absolute;
+  bottom: calc(var(--composer-height) + 10px);
+  right: 2px;
   z-index: 29;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -1764,12 +1771,8 @@ h1 {
   margin-bottom: 8px;
 }
 .composer {
-  position: fixed;
-  bottom: var(--view-bottom, 0px);
-  left: calc(var(--view-left, 0px) + max(12px, env(safe-area-inset-left)));
-  right: calc(var(--view-right, 0px) + max(12px, env(safe-area-inset-right)));
-  max-width: 776px;
-  margin-inline: auto;
+  flex: none;
+  min-height: 0;
   z-index: 30;
   max-height: max(
     80px,
