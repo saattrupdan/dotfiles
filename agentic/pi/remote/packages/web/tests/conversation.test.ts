@@ -1823,6 +1823,12 @@ test(
                 .toEqual({ left: 12, right: 12, bottom: 8, visible: true });
               await expect(input).toBeFocused();
               await expect(input).toHaveCSS("outline-style", "none");
+              if (event === "scroll") {
+                await page.evaluate(async () => {
+                  for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+                  window.scrollBy({ top: -110, behavior: "instant" });
+                });
+              }
               await expect
                 .poll(() =>
                   page.evaluate(() => {

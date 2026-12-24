@@ -25,6 +25,9 @@ let disposed = false;
 const content = ref<HTMLElement>();
 const options = ref<HTMLElement>();
 const composer = ref<HTMLElement>();
+const transcriptEnd = ref<HTMLElement>();
+let focusRecovery: ReturnType<typeof setTimeout> | undefined;
+let recoverFocus = false;
 const composerHeight = ref(80);
 let scrollFrame: number | undefined;
 let resize: ResizeObserver | undefined;
@@ -333,6 +336,7 @@ function atBottom() {
   );
 }
 function stopFollowing() {
+  recoverFocus = false;
   following = false;
   if (scrollFrame !== undefined) {
     cancelAnimationFrame(scrollFrame);
@@ -414,6 +418,7 @@ function scrolled() {
   }
   updateLatest();
   maybeOlder();
+  checkFocusPosition();
 }
 function scrollBottom(smooth = false) {
   if (!following || scrollFrame !== undefined) return;
@@ -534,6 +539,7 @@ onMounted(() => {
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("scroll", alignComposer);
+  window.visualViewport?.addEventListener("scroll", checkFocusPosition);
   alignComposer();
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
@@ -572,6 +578,7 @@ onUnmounted(() => {
   disposed = true;
   loadGeneration++;
   clearInterval(time);
+  clearTimeout(focusRecovery);
   hideLatest();
   resize?.disconnect();
   if (resizeFrame !== undefined) cancelAnimationFrame(resizeFrame);
@@ -584,6 +591,7 @@ onUnmounted(() => {
   window.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("scroll", alignComposer);
+  window.visualViewport?.removeEventListener("scroll", checkFocusPosition);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   store.disconnect(true);
   previews.value.forEach(URL.revokeObjectURL);
@@ -614,10 +622,34 @@ function blurOutsideComposer(event: PointerEvent) {
     return;
   composerInput.value?.blur();
 }
+function checkFocusPosition() {
+  if (!recoverFocus || !composerFocused.value) return;
+  clearTimeout(focusRecovery);
+  focusRecovery = setTimeout(() => {
+    if (
+      !recoverFocus ||
+      !composerFocused.value ||
+      !following ||
+      !auth.visible ||
+      !composer.value ||
+      !transcriptEnd.value
+    )
+      return;
+    alignComposer();
+    const overlap =
+      transcriptEnd.value.getBoundingClientRect().bottom -
+      composer.value.getBoundingClientRect().top;
+    if (overlap <= 1) return;
+    recoverFocus = false;
+    window.scrollBy({ top: Math.ceil(overlap), behavior: "instant" });
+  }, 100);
+}
 function onComposerFocus() {
   composerFocused.value = true;
+  recoverFocus = true;
   alignComposer();
   jumpToLatest();
+  checkFocusPosition();
 }
 function focusComposer(event: PointerEvent) {
   const input = composerInput.value;
@@ -630,11 +662,12 @@ function focusComposer(event: PointerEvent) {
   )
     return;
   if (document.activeElement !== input) input.focus({ preventScroll: true });
-  alignComposer();
+  else onComposerFocus();
 }
 function resized() {
   alignComposer();
   scrollBottom();
+  checkFocusPosition();
 }
 watch(draft, (value) => {
   if (!value && composerInput.value) composerInput.value.style.height = "auto";
@@ -1165,6 +1198,7 @@ async function upload(event: Event) {
         Explicitly retry
       </button>
     </div>
+    <div ref="transcriptEnd" />
     <button
       v-if="showLatest && !opening && !paging"
       class="icon-button latest"
