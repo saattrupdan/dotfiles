@@ -1824,10 +1824,35 @@ test(
               await expect(input).toBeFocused();
               await expect(input).toHaveCSS("outline-style", "none");
               if (event === "scroll") {
-                await page.evaluate(async () => {
-                  for (let i = 0; i < 6; i++) await new Promise(requestAnimationFrame);
+                await expect
+                  .poll(() =>
+                    page.evaluate(
+                      () =>
+                        document.documentElement.scrollHeight -
+                        window.innerHeight -
+                        window.scrollY,
+                    ),
+                  )
+                  .toBeLessThanOrEqual(1);
+                const movement = await page.evaluate(async () => {
+                  const end = window.scrollY;
                   window.scrollBy({ top: -110, behavior: "instant" });
+                  const gaps = [end - window.scrollY];
+                  for (let i = 0; i < 24 && gaps.at(-1)! > 1; i++) {
+                    await new Promise(requestAnimationFrame);
+                    gaps.push(end - window.scrollY);
+                  }
+                  return gaps;
                 });
+                assert(
+                  movement.some((gap) => gap > 1 && gap < movement[0]! - 1),
+                  JSON.stringify(movement),
+                );
+                assert(
+                  movement.every((gap, i) => !i || gap <= movement[i - 1]! + 1),
+                  JSON.stringify(movement),
+                );
+                assert(movement.at(-1)! <= 1, JSON.stringify(movement));
               }
               await expect
                 .poll(() =>
