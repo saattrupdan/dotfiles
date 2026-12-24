@@ -273,6 +273,7 @@ watch(
   { flush: "pre" },
 );
 const composerInput = ref<HTMLTextAreaElement>();
+const inputSurface = ref<HTMLElement>();
 const commandMenu = ref<HTMLElement>();
 const composerFocused = ref(false);
 const commandsDismissed = ref(false);
@@ -622,7 +623,18 @@ function blurOutsideComposer(event: PointerEvent) {
   composerInput.value?.blur();
 }
 function onComposerFocus() {
+  if (composerFocused.value) return;
   composerFocused.value = true;
+  if (!window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    inputSurface.value?.animate(
+      [
+        { backgroundColor: "var(--panel)", boxShadow: "0 0 0 0 var(--panel)" },
+        { backgroundColor: "#3b5049", boxShadow: "0 0 0 3px #3b5049", offset: 0.35 },
+        { backgroundColor: "#222e2a", boxShadow: "0 0 0 0 #222e2a" },
+      ],
+      { duration: 420, easing: "ease-out" },
+    );
+  }
   alignComposer();
   jumpToLatest();
 }
@@ -637,19 +649,11 @@ function focusComposer(event: PointerEvent) {
   )
     return;
   if (document.activeElement !== input) input.focus({ preventScroll: true });
-  else onComposerFocus();
+  else if (!following) jumpToLatest();
 }
 function resized() {
   alignComposer();
   scrollBottom();
-}
-watch(draft, (value) => {
-  if (!value && composerInput.value) composerInput.value.style.height = "auto";
-});
-function growComposer(event: Event) {
-  const input = event.target as HTMLTextAreaElement;
-  input.style.height = "auto";
-  input.style.height = `${input.scrollHeight + input.offsetHeight - input.clientHeight}px`;
 }
 function syncSettings() {
   name.value = isUntitled(session.value?.name) ? "" : (session.value?.name ?? "");
@@ -1403,27 +1407,32 @@ async function upload(event: Event) {
             <Icon name="close" />
           </button>
         </div>
-        <textarea
-          ref="composerInput"
-          v-model="draft"
-          :readonly="sending"
-          :disabled="offline.active"
-          rows="1"
-          aria-label="Message Pi"
-          aria-autocomplete="list"
-          aria-haspopup="listbox"
-          :aria-controls="commandsVisible ? 'composer-commands' : undefined"
-          :aria-activedescendant="
-            commandsVisible && activeCommand >= 0
-              ? `composer-command-${activeCommand}`
-              : undefined
-          "
-          @pointerup="focusComposer"
-          @focus="onComposerFocus"
-          @blur="composerFocused = false"
-          @keydown="composerKeydown"
-          @input="growComposer"
-        />
+        <div
+          ref="inputSurface"
+          class="input-surface"
+        >
+          <span aria-hidden="true">{{ draft + " " }}</span>
+          <textarea
+            ref="composerInput"
+            v-model="draft"
+            :readonly="sending"
+            :disabled="offline.active"
+            rows="1"
+            aria-label="Message Pi"
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            :aria-controls="commandsVisible ? 'composer-commands' : undefined"
+            :aria-activedescendant="
+              commandsVisible && activeCommand >= 0
+                ? `composer-command-${activeCommand}`
+                : undefined
+            "
+            @pointerup="focusComposer"
+            @focus="onComposerFocus"
+            @blur="composerFocused = false"
+            @keydown="composerKeydown"
+          />
+        </div>
         <input
           ref="photoPicker"
           class="photo-picker"
@@ -1833,17 +1842,6 @@ h1 {
   width: auto;
   margin-right: 10px;
 }
-.composer textarea {
-  appearance: none;
-  border: 0;
-  padding: 12px 18px;
-  background: var(--panel);
-  border-radius: 24px;
-  resize: none;
-  min-height: 48px;
-  max-height: clamp(48px, var(--view-height, 100dvh) * 0.32, 140px);
-  margin: 0;
-}
 .question h3 {
   margin: 0;
   font-size: 17px;
@@ -1858,41 +1856,43 @@ h1 {
   gap: 8px;
   align-items: end;
 }
-.message-form textarea {
-  border-block: 10px solid transparent;
-  padding: 0 14px;
-  min-height: 44px;
-  caret-color: var(--accent);
-  touch-action: manipulation;
+.input-surface {
+  display: grid;
   min-width: 0;
-  line-height: 24px;
+  background: var(--panel);
+  border-radius: 24px;
 }
-.message-form textarea:focus {
-  outline: none;
+.input-surface:focus-within {
   background: #222e2a;
 }
-@media (prefers-reduced-motion: no-preference) {
-  .message-form textarea {
-    transition: background-color 160ms ease-out;
-  }
-  .message-form textarea:focus {
-    transition: none;
-    animation: composer-focus 420ms ease-out;
-  }
-  @keyframes composer-focus {
-    from {
-      background-color: var(--panel);
-      box-shadow: 0 0 0 0 var(--panel);
-    }
-    35% {
-      background-color: #3b5049;
-      box-shadow: 0 0 0 3px #3b5049;
-    }
-    to {
-      background-color: #222e2a;
-      box-shadow: 0 0 0 0 #222e2a;
-    }
-  }
+.input-surface span,
+.input-surface textarea {
+  grid-area: 1/1;
+  font-size: 16px;
+  line-height: 24px;
+  padding: 10px 14px;
+  min-height: 44px;
+  max-height: clamp(44px, var(--view-height, 100dvh) * 0.32, 140px);
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.input-surface span {
+  visibility: hidden;
+  overflow: hidden;
+  pointer-events: none;
+}
+.input-surface textarea {
+  appearance: none;
+  border: 0;
+  border-radius: 24px;
+  resize: none;
+  margin: 0;
+  background: transparent;
+  height: 100%;
+  caret-color: currentColor;
+  touch-action: manipulation;
+  outline: none;
 }
 .composer-action:not(.primary) {
   color: var(--mint);

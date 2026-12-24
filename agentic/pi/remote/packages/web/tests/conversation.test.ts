@@ -2871,7 +2871,8 @@ test(
               await input.blur();
               await input.tap();
               await expect(input).toBeFocused();
-              const shades = await input.evaluate((el) => {
+              const shades = await input.evaluate((input) => {
+                const el = input.parentElement!;
                 const frames = new Set<string>();
                 for (const animation of el.getAnimations()) {
                   if (animation.effect?.getTiming().iterations !== 1) continue;
@@ -2895,6 +2896,39 @@ test(
             await input.blur();
             await page.emulateMedia({ reducedMotion: "no-preference" });
           }
+        },
+      );
+      await t.test(
+        "typing preserves the insertion point without replaying focus feedback",
+        async () => {
+          const input = page.getByRole("textbox", { name: "Message Pi" });
+          await input.tap();
+          await input.fill("first line");
+          const single = (await input.boundingBox())!.height;
+          await input.fill("first line\nlast line");
+          assert((await input.boundingBox())!.height > single);
+          await input.evaluate(async (el: HTMLTextAreaElement) => {
+            await Promise.all(
+              el.form!.getAnimations({ subtree: true }).map((a) => a.finished),
+            );
+            el.setSelectionRange(6, 6);
+          });
+          for (const letter of "new ") {
+            await page.keyboard.insertText(letter);
+            await expect(input).toBeFocused();
+            const state = await input.evaluate(async (el: HTMLTextAreaElement) => {
+              await new Promise(requestAnimationFrame);
+              return {
+                caret: el.selectionStart,
+                animations: el.form!.getAnimations({ subtree: true }).length,
+              };
+            });
+            assert.equal(state.caret, (await input.inputValue()).indexOf("line"));
+            assert.equal(state.animations, 0);
+          }
+          await expect(input).toHaveValue("first new line\nlast line");
+          await input.fill("");
+          await input.blur();
         },
       );
       await t.test(
