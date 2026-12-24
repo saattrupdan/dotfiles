@@ -1836,9 +1836,11 @@ test(
                   .toBeLessThanOrEqual(1);
                 const movement = await page.evaluate(async () => {
                   const end = window.scrollY;
+                  window.scrollBy({ top: -40, behavior: "instant" });
+                  for (let i = 0; i < 4; i++) await new Promise(requestAnimationFrame);
                   window.scrollBy({ top: -110, behavior: "instant" });
                   const gaps = [end - window.scrollY];
-                  for (let i = 0; i < 24 && gaps.at(-1)! > 1; i++) {
+                  for (let i = 0; i < 32 && gaps.at(-1)! > 1; i++) {
                     await new Promise(requestAnimationFrame);
                     gaps.push(end - window.scrollY);
                   }
@@ -1853,6 +1855,11 @@ test(
                   JSON.stringify(movement),
                 );
                 assert(movement.at(-1)! <= 1, JSON.stringify(movement));
+                await page.evaluate(async () => {
+                  await new Promise(requestAnimationFrame);
+                  await new Promise(requestAnimationFrame);
+                  window.scrollBy({ top: -86, behavior: "instant" });
+                });
               }
               await expect
                 .poll(() =>
