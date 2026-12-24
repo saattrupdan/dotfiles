@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { randomUUID, createHash } from "node:crypto";
 import { RemoteError } from "../../protocol/src/index.ts";
 import type { Config } from "./config.ts";
+import { visibleWorkingDirectory } from "./deployment-scope.ts";
 import type { Store } from "./store.ts";
 export function homeDirectory(input: string, home: string) {
   const root = fs.realpathSync(home);
@@ -39,18 +40,67 @@ export function browse(input: string, home: string) {
       .slice(0, 1000),
   };
 }
-const logoFiles = [
-  "logo.png",
-  "assets/logo.png",
-  "public/logo.png",
-  "public/apple-touch-icon.png",
-  "public/favicon.png",
-  "frontend/public/logo.png",
-  "frontend/public/apple-touch-icon.png",
-  "frontend/public/favicon.png",
-  "favicon.png",
-];
-export async function projectLogo(cwd: string, home: string) {
+const dependencies = new Set(["node_modules", "vendor", "venv", "bower_components"]);
+function logoPriority(file: string, repoImage: string) {
+  const name = path.basename(file).toLowerCase();
+  if (name === repoImage) return -1;
+  if (name === "logo.png") return 0;
+  if (name === "icon.png") return 1;
+  return name.endsWith("logo.png") ? 2 : 3;
+}
+async function* projectIcons(root: string, config: Config) {
+  const repoImage = path.basename(root).toLowerCase() + ".png";
+  let directories = [root];
+  let remaining = 512;
+  let entries = 20000;
+  let attempts = 16;
+  while (directories.length && remaining && entries) {
+    const next: string[] = [];
+    const candidates: string[] = [];
+    for (const dir of directories) {
+      if (!remaining || !entries) break;
+      remaining--;
+      try {
+        if (
+          (await fs.promises.realpath(dir)) !== dir ||
+          !visibleWorkingDirectory(config, dir)
+        )
+          continue;
+        const handle = await fs.promises.opendir(dir);
+        for await (const item of handle) {
+          if (!entries) break;
+          entries--;
+          if (item.name.startsWith(".")) continue;
+          if (
+            item.isDirectory() &&
+            next.length < remaining &&
+            !dependencies.has(item.name.toLowerCase())
+          )
+            next.push(path.join(dir, item.name));
+          if (
+            item.isFile() &&
+            (item.name.toLowerCase() === repoImage ||
+              /(?:icon|logo)\.png$/i.test(item.name))
+          )
+            candidates.push(path.join(dir, item.name));
+        }
+      } catch {
+        continue;
+      }
+    }
+    candidates.sort(
+      (a, b) =>
+        logoPriority(a, repoImage) - logoPriority(b, repoImage) || a.localeCompare(b),
+    );
+    for (const file of candidates) {
+      yield file;
+      if (--attempts === 0) return;
+    }
+    directories = next;
+  }
+}
+export async function projectLogo(cwd: string, config: Config) {
+  const { home } = config;
   let root: string;
   try {
     root = homeDirectory(cwd, home);
@@ -59,8 +109,7 @@ export async function projectLogo(cwd: string, home: string) {
   } catch {
     return null;
   }
-  for (const name of logoFiles) {
-    const file = path.join(root, name);
+  for await (const file of projectIcons(root, config)) {
     try {
       if (!fs.existsSync(file) || fs.realpathSync(file) !== file) continue;
       const fd = fs.openSync(

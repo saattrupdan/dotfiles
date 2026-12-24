@@ -623,6 +623,29 @@ test("project icons expose only small local PNGs for accessible sessions", async
   const icon = await sharp(Buffer.from(result.json().logo, "base64")).metadata();
   assert.equal(icon.format, "png");
   assert(icon.width <= 96);
+  fs.unlinkSync(file);
+  const resources = path.join(cwd, "resources");
+  fs.mkdirSync(resources);
+  fs.symlinkSync(resources, path.join(f.config.agentDir, "extensions"));
+  fs.copyFileSync(outside, path.join(resources, "logo.png"));
+  for (const dir of [".private", "node_modules/package"]) {
+    fs.mkdirSync(path.join(cwd, dir), { recursive: true });
+    fs.copyFileSync(outside, path.join(cwd, dir, "logo.png"));
+  }
+  assert.equal((await get()).json().logo, null);
+  const brand = path.join(cwd, "client/desktop/branding");
+  fs.mkdirSync(brand, { recursive: true });
+  fs.copyFileSync(outside, path.join(brand, "Project-LOGO.PNG"));
+  assert.equal((await get()).json().logo, result.json().logo);
+  await sharp({ create: { width: 64, height: 64, channels: 3, background: "blue" } })
+    .png()
+    .toFile(path.join(brand, "icon.png"));
+  const preferred = (await get()).json().logo;
+  assert(preferred);
+  assert.notEqual(preferred, result.json().logo);
+  fs.renameSync(path.join(brand, "icon.png"), path.join(brand, "apple-touch-icon.png"));
+  fs.renameSync(path.join(brand, "Project-LOGO.PNG"), path.join(brand, "PROJECT.png"));
+  assert.equal((await get()).json().logo, result.json().logo);
   broker.store.hideSession(saved.id);
   assert.equal((await get()).statusCode, 404);
 });

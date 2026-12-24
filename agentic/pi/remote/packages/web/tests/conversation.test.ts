@@ -637,13 +637,19 @@ test(
             }),
           );
           await expect(page.getByText(/Streaming message/)).toBeAttached();
+          await expect(jump).toBeVisible();
+          assert.equal(await page.evaluate(() => window.scrollY), 0);
           const input = page.getByRole("textbox", { name: "Message Pi" });
           const box = (await input.boundingBox())!;
           await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
           await expect(input).toBeFocused({ timeout: 1000 });
+          await expect.poll(gap, { timeout: 1000 }).toBeLessThan(3);
+          await page.evaluate(() => {
+            window.dispatchEvent(new WheelEvent("wheel", { deltaY: -300 }));
+            window.scrollBy({ top: -300, behavior: "instant" });
+          });
+          await expect(jump).toBeVisible();
           await input.blur();
-          await page.waitForTimeout(150);
-          assert.equal(await page.evaluate(() => window.scrollY), 0);
           await jump.click({ timeout: 2000 });
           await expect.poll(gap).toBeLessThan(3);
           await expect(jump).toBeHidden();
@@ -1491,8 +1497,44 @@ test(
           }
         },
       );
+      await t.test("browser Back returns to Home without a second slide", async () => {
+        await page
+          .getByRole("link", { name: /Phone layout fixture/ })
+          .first()
+          .click();
+        await expect(page.getByRole("textbox", { name: "Message Pi" })).toBeVisible();
+        await page.evaluate(async () => {
+          await Promise.allSettled(
+            document
+              .getAnimations()
+              .filter((a) => a.effect?.getTiming().iterations !== Infinity)
+              .map((a) => a.finished),
+          );
+          (window as unknown as { __goBack: () => void }).__goBack();
+        });
+        await expect(
+          page.getByRole("heading", { name: "Conversations", exact: true }),
+        ).toBeVisible();
+        const replay = await page.evaluate(async () => {
+          for (let i = 0; i < 5; i++) {
+            await new Promise(requestAnimationFrame);
+            if (
+              document
+                .getAnimations()
+                .some((a) =>
+                  (a.effect as KeyframeEffect)
+                    ?.getKeyframes()
+                    .some((frame) => String(frame.transform).includes("100%")),
+                )
+            )
+              return true;
+          }
+          return false;
+        });
+        assert.equal(replay, false);
+      });
       await t.test(
-        "Home sorts active sessions by repository then name and keeps status colours",
+        "Home sorts active sessions by status, repository and name and keeps status colours",
         async () => {
           extraSessions = [
             {
@@ -1538,6 +1580,12 @@ test(
               },
             },
           ];
+          extraSessions.push({
+            ...session(),
+            sessionId: "00000000-0000-4000-8000-000000000046",
+            name: "Another idle",
+            state: "idle",
+          });
           extraFolders = [
             { cwd: "/Users/fixture/Zebra", count: 1, lastActivity: 2000 },
             { cwd: "/Users/fixture/apple", count: 1, lastActivity: 1 },
@@ -1548,12 +1596,13 @@ test(
           await page.getByRole("link", { name: "Pi Remote", exact: true }).click();
           const active = page.getByRole("region", { name: "Active sessions" });
           await expect(active.locator("h3")).toHaveText([
-            "Newest idle",
-            "Older running",
             "Failed run",
-            "Finished run",
-            "Phone layout fixture",
             "Answer needed",
+            "Finished run",
+            "Older running",
+            "Newest idle",
+            "Another idle",
+            "Phone layout fixture",
           ]);
           const avatar = (name: string) =>
             active.getByRole("link", { name: new RegExp(name) }).locator(".avatar");
@@ -1594,13 +1643,12 @@ test(
         },
       );
       await t.test(
-        "check button marks completed conversations read without opening them",
+        "Home search filters sessions without marking them read",
         async () => {
           const active = page.getByRole("region", { name: "Active sessions" });
           const row = active.getByRole("link", { name: /Phone layout fixture/ });
           const check = page.getByRole("button", { name: "Mark all as read" });
           const before = acknowledgementCount;
-          await expect(check).toBeDisabled();
           completion = {
             id: "00000000-0000-4000-8000-000000000062",
             outcome: "finished",
@@ -1609,20 +1657,13 @@ test(
             JSON.stringify({ version: 1, type: "sessions.changed", data: null }),
           );
           await expect(row.locator(".state")).toHaveText("finished");
-          await expect(check).toBeEnabled();
+          await expect(check).toHaveCount(0);
           const search = page.getByRole("searchbox");
           await search.fill("no matching conversation");
-          await check.click();
-          await expect.poll(() => acknowledgementCount).toBe(before + 1);
-          await expect(check).toBeDisabled();
+          await expect(row).toHaveCount(0);
           await search.fill("");
-          await expect(row.locator(".state")).toHaveText("idle");
-          await expect(
-            page.getByRole("heading", {
-              name: "Conversations",
-              exact: true,
-            }),
-          ).toBeVisible();
+          await expect(row.locator(".state")).toHaveText("finished");
+          assert.equal(acknowledgementCount, before);
         },
       );
       await t.test(
@@ -1782,6 +1823,19 @@ test(
                 .toEqual({ left: 12, right: 12, bottom: 8, visible: true });
               await expect(input).toBeFocused();
               await expect(input).toHaveCSS("outline-style", "none");
+              await expect
+                .poll(() =>
+                  page.evaluate(() => {
+                    const last = [...document.querySelectorAll("[data-history-row]")]
+                      .filter((row) => row.getBoundingClientRect().height > 0)
+                      .at(-1)!;
+                    return (
+                      last.getBoundingClientRect().bottom -
+                      document.querySelector(".composer")!.getBoundingClientRect().top
+                    );
+                  }),
+                )
+                .toBeLessThanOrEqual(0);
             }
           } finally {
             await page.evaluate(() => {
@@ -2425,6 +2479,14 @@ test(
           const model = page.getByRole("combobox", { name: "Model", exact: true });
           await expect(provider).toHaveValue("anthropic");
           await expect(model).toHaveValue("claude-sonnet");
+          const rename = page.getByRole("button", { name: "Rename", exact: true });
+          const name = page.getByRole("textbox", { name: "Name", exact: true });
+          await expect(rename).toBeHidden();
+          await expect(page.getByRole("button", { name: "Set model" })).toBeHidden();
+          await name.fill("Different name");
+          await expect(rename).toBeVisible();
+          await name.fill("Phone layout fixture");
+          await expect(rename).toBeHidden();
           await model.selectOption("claude-opus");
           await page.getByRole("button", { name: "Set model", exact: true }).click();
           await expect

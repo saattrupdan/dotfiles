@@ -7,7 +7,10 @@ import { isUntitled } from "../lib/conversation-name.ts";
 import Icon from "../components/Icon.vue";
 import { useOffline } from "../stores/offline.ts";
 import { useSessions } from "../stores/sessions.ts";
-import { conversationStatus } from "../../../../protocol/src/session-status.ts";
+import {
+  conversationRank,
+  conversationStatus,
+} from "../../../../protocol/src/session-status.ts";
 const store = useSessions();
 const offline = useOffline();
 const folder = computed(() => store.folder);
@@ -26,23 +29,6 @@ function activity(timestamp: number) {
 const filter = ref("all");
 const browseError = ref("");
 const browsing = ref(false);
-const markingRead = ref(false);
-const markReadError = ref("");
-const hasFinished = computed(() =>
-  store.sessions.some((session) => conversationStatus(session) === "finished"),
-);
-async function markAllRead() {
-  if (offline.active || markingRead.value) return;
-  markingRead.value = true;
-  markReadError.value = "";
-  try {
-    await store.acknowledgeAllFinished();
-  } catch (e) {
-    markReadError.value = (e as Error).message;
-  } finally {
-    markingRead.value = false;
-  }
-}
 const error = computed(() =>
   offline.active
     ? ""
@@ -232,6 +218,7 @@ const listed = computed(() =>
         .filter((session) => activeStates.has(session.state))
         .sort(
           (a, b) =>
+            conversationRank(a) - conversationRank(b) ||
             alphabetical.compare(basename(a.cwd), basename(b.cwd)) ||
             alphabetical.compare(
               a.name || "Saved conversation",
@@ -313,17 +300,6 @@ watch(
           @input="cancelRestore"
         />
       </div>
-      <button
-        class="icon-button"
-        aria-label="Mark all as read"
-        title="Mark all as read"
-        :disabled="offline.active || markingRead || !hasFinished"
-        :aria-busy="markingRead"
-        @click="markAllRead"
-      >
-        <Icon :name="markingRead ? 'spinner' : 'check'" />
-      </button>
-
       <select
         v-if="folder !== undefined"
         v-model="filter"
@@ -339,13 +315,6 @@ watch(
         </option>
       </select>
     </div>
-    <p
-      v-if="markReadError"
-      class="error"
-      role="alert"
-    >
-      {{ markReadError }}
-    </p>
     <p
       v-if="error"
       class="error"

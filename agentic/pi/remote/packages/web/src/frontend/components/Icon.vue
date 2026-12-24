@@ -26,7 +26,7 @@ const paths: Record<string, string> = {
   server: "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
   compact: "M3 9h6V3M21 9h-6V3M3 15h6v6M21 15h-6v6M3 3l6 6m6 0 6-6M3 21l6-6m6 0 6 6",
   power: "M12 2v10M6.5 5.5a9 9 0 1 0 11 0",
-  jobs: "m12 3 10 5-10 5L2 8Zm-10 9 10 5 10-5M2 16l10 5 10-5",
+  jobs: "M10 5 8 2m6 3 2-3M9 9a3.2 3.2 0 1 1 6 0M8 15C1 18 0 7 5 8q2 0 4 3m7 4c7 3 8-8 3-7q-2 0-4 3M12 9c-6 0-6 10 0 12 6-2 6-12 0-12Zm-4 4h8m-8 4h8m-4 4v1",
   stop: "M6 6h12v12H6Z",
   plus: "M12 4v16M4 12h16",
   bookmark: "M6 3h12v18l-6-4-6 4Z",

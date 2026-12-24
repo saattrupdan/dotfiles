@@ -517,7 +517,7 @@ export async function createBroker(
       return session.cwd;
     };
     const cwd = directory();
-    const logo = await projectLogo(cwd, config.home);
+    const logo = await projectLogo(cwd, config);
     return { logo: directory() === cwd ? logo : null };
   });
   app.get("/api/v1/sessions/:id", async (req) => {

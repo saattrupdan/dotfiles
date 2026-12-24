@@ -231,19 +231,23 @@ async function older() {
   const target = id.value;
   const expected = loadGeneration;
   const operation = ++pagingOperation;
+  stopFollowing();
   paging.value = true;
   prependAnchor = undefined;
   try {
     await store.loadOlder(target);
     await nextTick();
-    if (!disposed && expected === loadGeneration && target === id.value) {
+    if (!disposed && expected === loadGeneration && target === id.value && !following) {
       restoreAnchor(prependAnchor);
       heldAnchor = captureAnchor();
     }
   } catch (e) {
     if (!disposed) error.value = (e as Error).message;
   } finally {
-    if (operation === pagingOperation) paging.value = false;
+    if (operation === pagingOperation) {
+      paging.value = false;
+      if (following) scrollBottom();
+    }
   }
   requestAnimationFrame(() => {
     if (!disposed && target === id.value) maybeOlder();
@@ -412,7 +416,7 @@ function scrolled() {
   maybeOlder();
 }
 function scrollBottom(smooth = false) {
-  if (!following || paging.value || scrollFrame !== undefined) return;
+  if (!following || scrollFrame !== undefined) return;
   const animate =
     smooth &&
     !opening.value &&
@@ -421,13 +425,7 @@ function scrollBottom(smooth = false) {
   const from = window.scrollY;
   function step(now: number) {
     scrollFrame = undefined;
-    if (
-      disposed ||
-      paging.value ||
-      (!auth.unlocked && !offline.active) ||
-      !auth.visible ||
-      !following
-    )
+    if (disposed || (!auth.unlocked && !offline.active) || !auth.visible || !following)
       return;
     const progress = animate ? Math.min(1, Math.max(0, now - start) / 150) : 1;
     const end = document.documentElement.scrollHeight - window.innerHeight;
@@ -529,7 +527,7 @@ onMounted(() => {
   document.addEventListener("pointerup", blurOutsideComposer, true);
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
-  window.visualViewport?.addEventListener("scroll", alignComposer);
+  window.visualViewport?.addEventListener("scroll", resized);
   alignComposer();
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
@@ -579,7 +577,7 @@ onUnmounted(() => {
   document.removeEventListener("pointerup", blurOutsideComposer, true);
   window.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("resize", resized);
-  window.visualViewport?.removeEventListener("scroll", alignComposer);
+  window.visualViewport?.removeEventListener("scroll", resized);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   store.disconnect(true);
   previews.value.forEach(URL.revokeObjectURL);
@@ -605,6 +603,11 @@ function blurOutsideComposer(event: PointerEvent) {
   )
     return;
   composerInput.value?.blur();
+}
+function onComposerFocus() {
+  composerFocused.value = true;
+  alignComposer();
+  jumpToLatest();
 }
 function focusComposer(event: PointerEvent) {
   const input = composerInput.value;
@@ -637,6 +640,9 @@ function syncSettings() {
   provider.value = parts.shift() ?? "";
   model.value = parts.join("/");
 }
+const canRename = computed(
+  () => Boolean(name.value.trim()) && name.value.trim() !== session.value?.name,
+);
 function stopSession() {
   if (window.confirm("Stop this session and return to conversations?"))
     void action({ action: "stop_session" });
@@ -932,7 +938,7 @@ async function upload(event: Event) {
           <fieldset :disabled="offline.active || acting || opening">
             <form
               class="setting-row rename"
-              @submit.prevent="action({ action: 'rename', name })"
+              @submit.prevent="canRename && action({ action: 'rename', name })"
             >
               <Icon name="pencil" /><input
                 v-model="name"
@@ -944,7 +950,7 @@ async function upload(event: Event) {
               <button
                 class="icon-button apply"
                 type="submit"
-                :disabled="!name.trim() || name.trim() === session?.name"
+                v-if="canRename"
                 aria-label="Rename"
                 title="Rename"
               >
@@ -993,9 +999,7 @@ async function upload(event: Event) {
                   class="icon-button apply"
                   aria-label="Set model"
                   title="Set model"
-                  :disabled="
-                    !provider || !model || provider + '/' + model === session?.model
-                  "
+                  v-if="provider && model && provider + '/' + model !== session?.model"
                   @click="action({ action: 'model', provider, model })"
                 >
                   <Icon name="check" />
@@ -1378,7 +1382,7 @@ async function upload(event: Event) {
               : undefined
           "
           @pointerup="focusComposer"
-          @focus="composerFocused = true"
+          @focus="onComposerFocus"
           @blur="composerFocused = false"
           @keydown="composerKeydown"
           @input="growComposer"
@@ -1627,10 +1631,6 @@ async function upload(event: Event) {
 }
 .setting-row .apply {
   background: #a4eacb16;
-}
-.setting-row .apply:disabled {
-  background: none;
-  opacity: 0.35;
 }
 .session-actions {
   justify-content: space-between;

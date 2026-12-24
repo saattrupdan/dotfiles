@@ -112,6 +112,7 @@ const removeSlideGuard = router.beforeResolve((to, from) => {
   slide?.skipTransition();
   if (
     !from.matched.length ||
+    router.options.history.location === to.fullPath ||
     to.path.startsWith("/session/") === from.path.startsWith("/session/") ||
     !auth.visible ||
     (!auth.unlocked && !offline.active) ||
