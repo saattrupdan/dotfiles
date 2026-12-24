@@ -425,7 +425,13 @@ function scrollBottom(smooth = false) {
   const from = window.scrollY;
   function step(now: number) {
     scrollFrame = undefined;
-    if (disposed || (!auth.unlocked && !offline.active) || !auth.visible || !following)
+    if (
+      disposed ||
+      (!auth.unlocked && !offline.active) ||
+      !auth.visible ||
+      !following ||
+      atBottom()
+    )
       return;
     const progress = animate ? Math.min(1, Math.max(0, now - start) / 150) : 1;
     const end = document.documentElement.scrollHeight - window.innerHeight;
@@ -527,7 +533,7 @@ onMounted(() => {
   document.addEventListener("pointerup", blurOutsideComposer, true);
   window.addEventListener("resize", resized);
   window.visualViewport?.addEventListener("resize", resized);
-  window.visualViewport?.addEventListener("scroll", resized);
+  window.visualViewport?.addEventListener("scroll", alignComposer);
   alignComposer();
   void load(offline.resumeAnchor?.sessionId !== id.value);
 });
@@ -577,7 +583,7 @@ onUnmounted(() => {
   document.removeEventListener("pointerup", blurOutsideComposer, true);
   window.removeEventListener("resize", resized);
   window.visualViewport?.removeEventListener("resize", resized);
-  window.visualViewport?.removeEventListener("scroll", resized);
+  window.visualViewport?.removeEventListener("scroll", alignComposer);
   if (scrollFrame !== undefined) cancelAnimationFrame(scrollFrame);
   store.disconnect(true);
   previews.value.forEach(URL.revokeObjectURL);
@@ -588,7 +594,11 @@ function alignComposer() {
   if (!viewport || !style || !viewport.height || !viewport.width) return;
   const left = Math.max(0, viewport.offsetLeft);
   const right = Math.max(0, window.innerWidth - left - viewport.width);
-  const bottom = Math.max(0, window.innerHeight - viewport.offsetTop - viewport.height);
+  const inset = Math.max(0, window.innerHeight - viewport.height);
+  const top = Math.min(inset, Math.max(0, viewport.offsetTop));
+  const bottom = inset - top;
+  style.setProperty("--view-top", top + "px");
+  style.setProperty("--keyboard-inset", inset + "px");
   style.setProperty("--view-left", left + "px");
   style.setProperty("--view-right", right + "px");
   style.setProperty("--view-bottom", bottom + "px");
@@ -1487,6 +1497,7 @@ async function upload(event: Event) {
   display: flex;
   flex-direction: column;
   min-height: calc(100dvh - var(--header-height) - env(safe-area-inset-top));
+  padding-top: var(--view-top, 0px);
   padding-bottom: calc(var(--composer-height) + var(--view-bottom, 0px));
 }
 .older-history {
@@ -1739,7 +1750,7 @@ h1 {
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--bg);
-  padding: 6px 0 max(8px, env(safe-area-inset-bottom) - var(--view-bottom, 0px));
+  padding: 6px 0 max(8px, env(safe-area-inset-bottom) - var(--keyboard-inset, 0px));
 }
 .photo-picker {
   display: none;

@@ -1836,6 +1836,37 @@ test(
                   }),
                 )
                 .toBeLessThanOrEqual(0);
+              if (event === "scroll") {
+                const positions = await page.evaluate(async () => {
+                  const viewport = window.visualViewport!;
+                  await new Promise(requestAnimationFrame);
+                  await new Promise(requestAnimationFrame);
+                  const positions = [];
+                  for (const offset of [0, 86, 0, 86, 0, 86]) {
+                    Object.defineProperty(viewport, "offsetTop", {
+                      value: offset,
+                      configurable: true,
+                    });
+                    viewport.dispatchEvent(new Event("scroll"));
+                    await new Promise(requestAnimationFrame);
+                    await new Promise(requestAnimationFrame);
+                    const last = document.querySelectorAll("[data-history-row]");
+                    positions.push({
+                      scroll: window.scrollY,
+                      bottom:
+                        last[last.length - 1]!.getBoundingClientRect().bottom - offset,
+                    });
+                  }
+                  return positions;
+                });
+                for (const key of ["scroll", "bottom"] as const) {
+                  const values = positions.map((p) => p[key]);
+                  assert(
+                    Math.max(...values) - Math.min(...values) <= 1,
+                    JSON.stringify(positions),
+                  );
+                }
+              }
             }
           } finally {
             await page.evaluate(() => {
