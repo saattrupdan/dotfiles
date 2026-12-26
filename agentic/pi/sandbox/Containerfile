@@ -14,8 +14,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 RUN CXXFLAGS=-std=c++20 npm_config_build_from_source=true npm install \
       --prefix /opt/pi-deps --omit=dev \
       better-sqlite3@12.4.1 tree-sitter@0.21.1 tree-sitter-javascript@0.21.4 \
-      tree-sitter-python@0.21.0 tree-sitter-typescript@0.23.2 && \
-    for name in better-sqlite3 tree-sitter tree-sitter-javascript tree-sitter-python tree-sitter-typescript; do \
+      tree-sitter-python@0.21.0 tree-sitter-typescript@0.23.2 @aliou/sh@0.4.1 && \
+    for name in better-sqlite3 tree-sitter tree-sitter-javascript tree-sitter-python tree-sitter-typescript @aliou; do \
       ln -s /opt/pi-deps/node_modules/$name /opt/node_modules/$name; \
     done
 COPY entrypoint.sh /usr/local/bin/pi-sandbox-entrypoint
