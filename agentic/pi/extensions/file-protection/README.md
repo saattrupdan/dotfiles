@@ -1,16 +1,11 @@
 # File Protection Extension for Pi
 
-**Status:** Production-ready
-
-This extension provides strong file protection against accidental or malicious deletion by AI agents. It ensures your files are safe even if the model starts trying to remove things it shouldn't.
-
 ## Features
 
-### 1. APFS Snapshots (🔒 Instant Rollback)
-- Creates a Time Machine local snapshot **before every agent run**
-- Instant rollback if something goes wrong
-- No performance impact during normal operation
-- Automatic cleanup of old snapshots
+### 1. APFS snapshots
+
+Pi checks hourly, daily and weekly slots on interactive agent starts. This is
+not a backup service. Use Time Machine for file recovery.
 
 ### 2. Dangerous Command Detection (🛑 Blocked)
 Automatically blocks destructive commands:
@@ -41,7 +36,7 @@ swift build
 
 By default, the extension is **enabled** and protects every agent run:
 
-1. Creates APFS snapshot before agent starts
+1. Refreshes due APFS snapshot slots in the background
 2. Monitors all bash commands
 3. Blocks dangerous operations; `/protect` commands report via temporary notifications, not footer status
 
@@ -53,7 +48,6 @@ By default, the extension is **enabled** and protects every agent run:
 /protect off        # Disable protection  
 /protect snapshot   # Create manual snapshot
 /protect snapshots  # List available snapshots
-/protect rollback <name>  # Rollback to snapshot
 ```
 
 ### Configuration
@@ -78,32 +72,10 @@ Add to `~/.pi/agent/settings.json`:
 
 ## How It Works
 
-### Before Agent Run
-1. Creates APFS snapshot via `tmutil localsnapshot`
-2. Keeps the snapshot for potential rollback
-
 ### During Agent Run
 1. Intercepts every `bash` tool call
 2. Analyzes command for dangerous patterns
 3. Blocks dangerous commands and reports the reason in the tool result
-
-### After Agent Run
-- Keeps snapshot for rollback if needed
-- Cleans up old snapshots automatically
-
-### Rollback
-
-If something goes wrong:
-
-```bash
-# List available snapshots
-/protect snapshots
-
-# Rollback to specific snapshot
-/protect rollback pi-protect-2026-06-07T14-00-57Z
-```
-
-This deletes all newer snapshots, effectively rolling back to that point.
 
 ## Security Model
 
@@ -129,23 +101,12 @@ Agent: rm -rf /
 Tool result: BLOCKED: Critical pattern detected
 ```
 
-### Disaster Recovery
-
-```
-# After accidental deletion:
-/protect snapshots
-# Output: pi-protect-2026-06-07T14-00-57Z
-
-/protect rollback pi-protect-2026-06-07T14-00-57Z
-# Output: ✅ Rolled back to pi-protect-2026-06-07T14-00-57Z
-```
-
 ## Performance
 
 - **Snapshot creation:** ~0.5 seconds (before first agent run)
 - **Command checking:** ~5ms per bash call
 - **Memory overhead:** Negligible
-- **Disk usage:** ~1GB per snapshot (APFS copy-on-write, so minimal)
+- **Disk usage:** Depends on changed and deleted blocks retained by APFS.
 
 ## Troubleshooting
 
@@ -212,10 +173,15 @@ for c in 'rm -rf /' 'dd if=/dev/zero of=/tmp/x' 'mkfs -t apfs /dev/disk3'; do $B
 
 ### Snapshot Management
 
-Snapshots are named `pi-protect-<timestamp>` and automatically cleaned up:
-- Kept for 7 days
-- Deleted after successful rollback
-- Limited to 10 per project
+The first interactive run creates one snapshot for all three slots. Subsequent
+runs refresh slots after 1, 24 or 168 hours, sharing one new snapshot when
+several are due. Sessions share the schedule under
+`.local/state/pi-file-protection/` in the user's home directory.
+
+Below 50 GiB free, Pi skips automatic creation and prunes its own automatic
+snapshots oldest first until space recovers or none remain. Manual snapshots
+and snapshots from before the upgrade are not tracked. macOS can purge local
+snapshots independently. Deleting snapshots does not restore files.
 
 ## License
 
@@ -264,10 +230,10 @@ The agent can easily:
 
 ### What This Provides ✅
 
-- **APFS Snapshots** — Instant rollback before each agent run
+- **APFS Snapshots** — Recovery points shared by interactive sessions
 - **Command Pattern Detection** — Blocks obvious dangerous commands (`rm -rf /`, `dd`, `mkfs`)
 - **Path Warnings** — Alerts on writes outside project directory
-- **Automatic Cleanup** — Keeps last 10 snapshots (~1-2 GB disk usage)
+- **Automatic Cleanup** — Retains up to three automatic snapshots
 
 ### What This Does NOT Provide ❌
 

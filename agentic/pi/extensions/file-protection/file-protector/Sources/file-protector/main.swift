@@ -1,59 +1,85 @@
 import Foundation
+
 @main struct Main {
     static func main() {
+        do { try run() } catch {
+            FileHandle.standardError.write(Data("\(error)\n".utf8))
+            exit(1)
+        }
+    }
+
+    static func run() throws {
         let a = CommandLine.arguments
         guard a.count > 1 else { exit(0) }
         switch a[1] {
-        case "snapshot": snapshot()
-        case "list-snapshots", "list": list()
-        case "rollback": if a.count > 2 { rollback(a[2]) }
-        case "cleanup": cleanup(maxKeep: a.count > 2 ? Int(a[2]) ?? 10 : 10)
-        case "check-command": if a.count > 2 { checkCommand(Array(a.dropFirst(2))) }
-        default: exit(0)
-        }
-    }
-    
-    static func snapshot() {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil"); p.arguments = ["localsnapshot", "/"]
-        let o = Pipe(), e = Pipe(); p.standardOutput = o; p.standardError = e
-        try? p.run(); p.waitUntilExit()
-        let time = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-").replacingOccurrences(of: ".", with: "-")
-        print(p.terminationStatus == 0 ? "{\"status\":\"success\",\"snapshotName\":\"pi-protect-\(time)\"}" : "{\"status\":\"error\"}")
-    }
-    
-    static func list() {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil"); p.arguments = ["listlocalsnapshots", "/"]
-        let o = Pipe(); p.standardOutput = o; try? p.run(); p.waitUntilExit()
-        let s = String(data: o.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.split(separator: "\n").map(String.init).filter{$0.contains("TimeMachine")}.sorted() ?? []
-        print("{\"status\":\"success\",\"snapshots\":\(s)}")
-    }
-    
-    static func rollback(_ n: String) {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil"); p.arguments = ["listlocalsnapshots", "/"]
-        let o = Pipe(); p.standardOutput = o; try? p.run(); p.waitUntilExit()
-        let all = String(data: o.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.split(separator: "\n").map(String.init).filter{$0.contains("TimeMachine")}.sorted() ?? []
-        if let i = all.firstIndex(of: n) {
-            // Delete NEWER snapshots (after target), not older ones
-            for x in all[(i+1)...] {
-                let d = x.replacingOccurrences(of: "com.apple.TimeMachine.", with: "").replacingOccurrences(of: ".local", with: "")
-                let q = Process(); q.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil"); q.arguments = ["deletelocalsnapshots", d]; try? q.run(); q.waitUntilExit()
+        case "snapshot", "scheduled-snapshot":
+            let directory = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent(".local/state/pi-file-protection")
+            let schedule = SnapshotSchedule(directory: directory, list: { Set(try inventory().values) }, create: automaticSnapshot, remove: remove) {
+                let size = try FileManager.default.attributesOfFileSystem(forPath: "/System/Volumes/Data")[.systemFreeSize]
+                guard let bytes = size as? NSNumber else { throw CocoaError(.fileReadUnknown) }
+                return bytes.uint64Value
             }
-            print("{\"status\":\"success\",\"deleted\":\(all.count - i - 1)}")
-        } else { print("{\"status\":\"error\",\"error\":\"not found: \(n)\"}") }
-    }
-    
-    static func cleanup(maxKeep: Int) {
-        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil"); p.arguments = ["listlocalsnapshots", "/"]
-        let o = Pipe(); p.standardOutput = o; try? p.run(); p.waitUntilExit()
-        let all = String(data: o.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.split(separator: "\n").map(String.init).filter{$0.contains("TimeMachine")}.sorted() ?? []
-        let toDelete = max(0, all.count - maxKeep)
-        for x in all[..<toDelete] {
-            let d = x.replacingOccurrences(of: "com.apple.TimeMachine.", with: "").replacingOccurrences(of: ".local", with: "")
-            let q = Process(); q.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil"); q.arguments = ["deletelocalsnapshots", d]; try? q.run(); q.waitUntilExit()
+            try schedule.refresh(at: Date())
+            print(#"{"status":"success"}"#)
+        case "manual-snapshot":
+            let name = try snapshot()
+            print("{\"status\":\"success\",\"snapshotName\":\"\(name)\"}")
+        case "list-snapshots", "list":
+            print("{\"status\":\"success\",\"snapshots\":\(try inventory().keys.sorted())}")
+        case "check-command": if a.count > 2 { checkCommand(Array(a.dropFirst(2))) }
+        default: exit(1)
         }
-        print("{\"status\":\"success\",\"deleted\":\(toDelete),\"kept\":\(min(all.count, maxKeep))}")
     }
-    
+
+    static func execute(_ executable: String, _ arguments: [String]) throws -> Data {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        try process.run()
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw CocoaError(.fileWriteUnknown) }
+        return data
+    }
+
+    static func snapshot() throws -> String {
+        let output = String(decoding: try execute("/usr/bin/tmutil", ["localsnapshot", "/"]), as: UTF8.self)
+        guard let date = output.split(whereSeparator: { $0.isWhitespace }).last,
+              date.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}$"#, options: .regularExpression) != nil
+        else { throw CocoaError(.fileReadCorruptFile) }
+        return "com.apple.TimeMachine.\(date).local"
+    }
+
+    static func inventory() throws -> [String: String] {
+        struct Inventory: Decodable {
+            struct Entry: Decodable {
+                let SnapshotName: String
+                let SnapshotUUID: UUID
+            }
+            let Snapshots: [Entry]
+        }
+        let data = try execute("/usr/sbin/diskutil", ["apfs", "listSnapshots", "/System/Volumes/Data", "-plist"])
+        let inventory = try PropertyListDecoder().decode(Inventory.self, from: data)
+        var result: [String: String] = [:]
+        for entry in inventory.Snapshots where entry.SnapshotName.hasPrefix("com.apple.TimeMachine.") {
+            result[entry.SnapshotName] = entry.SnapshotUUID.uuidString
+        }
+        return result
+    }
+
+    static func automaticSnapshot() throws -> String {
+        let name = try snapshot()
+        guard let id = try inventory()[name] else { throw CocoaError(.fileReadNoSuchFile) }
+        return id
+    }
+
+    static func remove(_ id: String) throws {
+        _ = try execute("/usr/sbin/diskutil", ["apfs", "deleteSnapshot", "/System/Volumes/Data", "-uuid", id])
+    }
+
     static func checkCommand(_ args: [String]) {
         let cmd = args.joined(separator: " ")
         var (c, h, m) = (false, false, false)

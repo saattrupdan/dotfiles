@@ -3,14 +3,7 @@ import { markGuard } from "../_remote_bridge/guards.ts";
  * File Protection Extension for Pi
  *
  * Provides strong file protection against accidental or malicious deletion:
- * - APFS snapshots before each agent run (instant rollback)
  * - Intercepts destructive bash commands (rm, mv, dd, etc.)
- * - Manual snapshot and rollback commands
- *
- * Commands that only touch paths outside the project are deliberately not
- * flagged: the snapshot taken before every run already covers them, and the
- * warning was pure noise (see the note in `tool_execution_start`).
- *
  * Configuration (settings.json):
  * ```json
  * {
@@ -83,31 +76,13 @@ function errorMessage(error: unknown): string {
 	return error instanceof Error ? error.message : String(error);
 }
 
-function errorStdout(error: unknown): string | undefined {
-	if (!error || typeof error !== 'object' || !('stdout' in error)) return undefined;
-	const stdout = (error as { stdout?: unknown }).stdout;
-	return typeof stdout === 'string' ? stdout : undefined;
-}
-
 interface FileProtectionConfig {
 	enabled: boolean;
 	autoSnapshot: boolean;
 	blockCriticalCommands: boolean;
 }
 
-interface ActiveProtection {
-	/** False once the background check finds no APFS/tmutil support. */
-	supported: boolean;
-}
-
-function protectionKey(ctx: ExtensionContext): string {
-	return ctx.sessionManager.getSessionId();
-}
-
 export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: string) => Promise<{ safe: boolean; reason?: string }> } = {}) {
-	const activeProtections = new Map<string, ActiveProtection>();
-	/** Background snapshot work per run, joined before it is depended upon. */
-	const pendingProtections = new Map<string, Promise<void>>();
 	/** Resolved once: tmutil is not going to appear mid-session. */
 	let systemSupport: Promise<{ supported: boolean; reason?: string }> | null = null;
 	let config: FileProtectionConfig = {
@@ -150,28 +125,6 @@ export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: 
 			})();
 		}
 		return systemSupport;
-	}
-
-	/**
-	 * Create APFS snapshot
-	 */
-	async function createSnapshot(): Promise<string | null> {
-		if (!config.autoSnapshot) return null;
-
-		try {
-			const { stdout } = await execFileAsync(FILE_PROTECTOR_PATH, ['snapshot']);
-			// tmutil outputs a NOTE message to stdout before the JSON, so extract only the JSON line
-			const jsonLine = stdout.trim().split('\n').find(line => line.startsWith('{'));
-			if (!jsonLine) return null;
-			const result = JSON.parse(jsonLine);
-			if (result.status === 'success') {
-				return result.snapshotName;
-			}
-			return null;
-		} catch {
-			// Non-fatal - continue without snapshot
-			return null;
-		}
 	}
 
 	/**
@@ -233,83 +186,20 @@ export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: 
 	// Load config
 	loadConfig();
 
-	// Hook into agent lifecycle
-	//
-	// The snapshot is taken in the background rather than awaited here: pi
-	// awaits every agent_start handler before it emits turn_start, which is
-	// when the submitted message becomes visible, so awaiting `tmutil
-	// localsnapshot` delays the message by 0.1-0.3 s per turn (and up to the
-	// 8 s exec timeout if tmutil stalls). Nothing needs the snapshot before the
-	// agent's first tool call, which always follows a model round trip; the
-	// places that do depend on it join pendingProtections first.
 	pi.on('agent_start', (_event, ctx) => {
-		if (!config.enabled) return;
-		if (!ctx.hasUI) return;
-
-		const key = protectionKey(ctx);
-		// Registered synchronously so tool_execution_start never mistakes a
-		// half-started run for "protection off".
-		activeProtections.set(key, { supported: true });
-		pendingProtections.set(key, takeProtectionSnapshot(key, ctx));
+		if (config.enabled && config.autoSnapshot && ctx.hasUI) void refreshSnapshots(ctx);
 	});
 
-	async function takeProtectionSnapshot(key: string, ctx: ExtensionContext): Promise<void> {
-		const protection = activeProtections.get(key);
-		if (!protection) return;
-
-		const systemCheck = await checkSystemSupport();
-		if (!systemCheck.supported) {
-			protection.supported = false;
-			ctx.ui.notify(`File protection unavailable: ${systemCheck.reason}`, 'warning');
-			return;
-		}
-
+	async function refreshSnapshots(ctx: ExtensionContext) {
+		const system = await checkSystemSupport();
+		if (!system.supported) return;
 		try {
-			await createSnapshot();
+			const { stdout } = await execFileAsync(FILE_PROTECTOR_PATH, ['scheduled-snapshot']);
+			if (JSON.parse(stdout).status !== 'success') throw new Error('Snapshot schedule unavailable');
 		} catch {
-			// Only the snapshot failed. `supported` means "this machine can protect
-			// files" and still holds, so the dangerous-command guard in
-			// tool_execution_start must stay on: with the volume under heavy I/O (a
-			// migration saturating APFS) `tmutil localsnapshot` blocks past the 8 s
-			// timeout, and clearing `supported` here silently disarmed the guard for
-			// the whole run. Rollback is unavailable; blocking still works.
-			ctx.ui.notify('No rollback point (snapshot timed out)', 'warning');
+			ctx.ui.notify('Automatic snapshot maintenance failed', 'warning');
 		}
 	}
-
-	pi.on('agent_end', async (_event, ctx) => {
-		if (!ctx.hasUI) return;
-		const key = protectionKey(ctx);
-		if (!activeProtections.has(key)) return;
-
-		// Give this run's snapshot a moment to land so cleanup cannot prune (or
-		// race) a snapshot tmutil is still creating. Bounded: `tmutil
-		// localsnapshot` blocks indefinitely while the volume is saturated, and
-		// awaiting it here would keep the session "busy" long after the answer.
-		const protection = activeProtections.get(key);
-		const pending = pendingProtections.get(key);
-		let snapshotLanded = true;
-		if (pending) {
-			const timer = new Promise<boolean>((resolve) => {
-				const t = setTimeout(() => resolve(false), 1000);
-				t.unref?.();
-			});
-			snapshotLanded = await Promise.race([
-				pending.then(() => true, () => true),
-				timer,
-			]);
-		}
-		activeProtections.delete(key);
-		pendingProtections.delete(key);
-		// Cleanup old snapshots (keep last 10)
-		if (protection?.supported && snapshotLanded) {
-			try {
-				await execFileAsync(FILE_PROTECTOR_PATH, ['cleanup']);
-			} catch {
-				// Cleanup is best-effort.
-			}
-		}
-	});
 
 	// Intercept bash tool calls to check for dangerous commands
 	pi.on('tool_call', async (event, _ctx) => {
@@ -327,10 +217,10 @@ export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: 
 
 	// Register slash command for file protection control
 	pi.registerCommand('protect', {
-		description: 'Control file protection and rollback',
+		description: 'Control file protection and snapshots',
 		handler: async (args, ctx) => {
 			if (!ctx.hasUI) return;
-			const subcommand = args[0] || 'status';
+			const subcommand = args.trim().split(/\s+/)[0] || 'status';
 
 			switch (subcommand) {
 				case 'status': {
@@ -343,7 +233,6 @@ export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: 
 						`- Block critical commands: ${config.blockCriticalCommands}`,
 						`- System support: ${systemCheck.supported ? '✅' : '❌'}${systemCheck.reason ? ` (${systemCheck.reason})` : ''}`,
 						`- Recent snapshots: ${snapshots.length > 0 ? snapshots.slice(-5).join(', ') : 'None'}`,
-						`- Active protections: ${activeProtections.size}`,
 					].join('\n');
 					ctx.ui.notify(message, 'info');
 					break;
@@ -369,35 +258,14 @@ export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: 
 					break;
 				}
 
-				case 'rollback': {
-					const snapshotName = args[1];
-					if (!snapshotName) {
-						ctx.ui.notify('Usage: /protect rollback <snapshot-name>', 'warning');
-						return;
-					}
-					try {
-						const { stdout } = await execFileAsync(FILE_PROTECTOR_PATH, ['rollback', snapshotName]);
-						const result = JSON.parse(stdout);
-						if (result.status === 'success') {
-							ctx.ui.notify(result.message, 'info');
-						} else {
-							ctx.ui.notify(result.error, 'error');
-						}
-					} catch (error) {
-						const stdout = errorStdout(error);
-						if (stdout) {
-							const result = JSON.parse(stdout);
-							ctx.ui.notify(`${result.error}. Available: ${result.available?.join(', ') || 'none'}`, 'error');
-						} else {
-							ctx.ui.notify(`Rollback failed: ${errorMessage(error)}`, 'error');
-						}
-					}
+				case 'rollback':
+					ctx.ui.notify('Rollback unavailable. Use Time Machine to recover files.', 'warning');
 					break;
-				}
 
 				case 'snapshot':
 					try {
-						const snapshotName = await createSnapshot();
+						const { stdout } = await execFileAsync(FILE_PROTECTOR_PATH, ['manual-snapshot']);
+						const { snapshotName } = JSON.parse(stdout);
 						if (snapshotName) {
 							ctx.ui.notify(`Snapshot created: ${snapshotName}`, 'info');
 						} else {
@@ -409,7 +277,7 @@ export default function (pi: ExtensionAPI, overrides: { checkSafety?: (command: 
 					break;
 
 				default:
-					ctx.ui.notify('Usage: /protect [status|on|off|snapshots|rollback|snapshot]', 'warning');
+					ctx.ui.notify('Usage: /protect [status|on|off|snapshots|snapshot]', 'warning');
 			}
 		},
 	});

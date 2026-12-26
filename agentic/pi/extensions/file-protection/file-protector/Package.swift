@@ -14,6 +14,7 @@ let package = Package(
         .executableTarget(
             name: "file-protector",
             dependencies: []
-        )
+        ),
+        .testTarget(name: "RetentionTests", dependencies: ["file-protector"])
     ]
 )
