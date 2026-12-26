@@ -31,8 +31,9 @@ Official CLI to GitHub. Install from https://cli.github.com/
 ## Auth
 
 On Dan's Mac, use plain `gh` through Pi's launcher. It authenticates as saattrupdan
-via Dan's Pi Agent. Never switch to a personal token or browser to bypass missing
-app permissions. For fork branch updates, see below. Otherwise report missing access.
+via Dan's Pi Agent. The only personal login exception is the PR media upload
+below. Never switch accounts, supply tokens or use a browser to bypass missing
+permissions. For fork branch updates, see below. Otherwise report missing access.
 If authorization expires, run `gh pi-login`, approve on GitHub, then run `gh pi-confirm`.
 Never print tokens or inspect the session file. Restart watches after token expiry.
 
@@ -134,14 +135,31 @@ Capture the actual running application or rendered artifact with the change appl
 Do not substitute a mockup, recreated slide, or staged illustration for the real UI.
 Inspect the capture before uploading it, and show the interaction and resulting state.
 
-`gh` v2.99.0 or newer supports `--attach` on `pr create`, `pr edit`, and `pr comment`.
-For an existing PR, write the updated body to a temporary file, then upload and embed
-the recording in one command:
+GitHub rejects uploads from third-party Apps (cli/cli#14495). On Dan's Mac,
+create the PR and make ordinary edits with plain `gh` first. Use Dan's existing
+personal CLI login only for the identity check and `pr edit --attach` on that PR.
+Confirm the App can edit the target PR; never use this to extend repository access.
+Keep the latest body intact except for media and captions. Review it before upload.
+Stop if the active login is not saattrupdan or authentication fails.
 
 ```bash
-gh --version  # Check for v2.99.0 or newer.
-gh pr edit <N> --body-file /tmp/pr-body.md --attach /tmp/ui-demo.webm
-gh pr view <N> --json body --jq .body  # Check for the user-attachments URL.
+gh --version  # Requires v2.99.0 or newer.
+gh pr view "$pr" -R "$repo" --json body --jq .body > "$body"
+cat "$body"
+```
+
+After review, use an explicit `owner/repo` and PR number. Repeat `--attach` for
+multiple captures. Verify with the App, including after a partial upload.
+
+```bash
+login=$(env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
+  auth status --active --hostname github.com --json hosts \
+  --jq '.hosts["github.com"][] | select(.state == "success") | .login')
+if [ "$login" = saattrupdan ]; then
+  env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
+    pr edit "$pr" -R "$repo" --body-file "$body" --attach "$video"
+fi
+gh pr view "$pr" -R "$repo" --json body --jq .body
 ```
 
 An unreferenced attachment is appended to the body; replace an obsolete demo link in

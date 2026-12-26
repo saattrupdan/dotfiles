@@ -17,6 +17,15 @@ replace the owner-only session outside the checkout. Fail rather than retry with
 personal credentials. Keep Git transport unchanged and request a co-author trailer
 in the commit skill rather than replacing repository hooks.
 
+## PR media exception (2026-12-26)
+
+GitHub rejects attachment uploads from third-party Apps even with write access
+([cli/cli#14495](https://github.com/cli/cli/issues/14495#issuecomment-6159411769)).
+The GitHub skill may use Dan's existing personal CLI login for an identity check
+and a media-only `gh pr edit --attach` on a PR the App can already edit. This edit
+is attributed to Dan without the App. The wrapper still never falls back to
+personal credentials. Creation, ordinary edits and verification use the App.
+
 ## Consequences
 
 GitHub limits access to the intersection of app and user permissions. Other owners
