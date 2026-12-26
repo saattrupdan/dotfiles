@@ -31,9 +31,9 @@ Official CLI to GitHub. Install from https://cli.github.com/
 ## Auth
 
 On Dan's Mac, use plain `gh` through Pi's launcher. It authenticates as saattrupdan
-via Dan's Pi Agent. The only personal login exception is the PR media upload
-below. Never switch accounts, supply tokens or use a browser to bypass missing
-permissions. For fork branch updates, see below. Otherwise report missing access.
+via Dan's Pi Agent. Use Dan's personal login only as described below for repository
+creation and PR media uploads. Never switch accounts, supply tokens or use a browser
+to bypass missing permissions. See below for fork updates. Report other access gaps.
 If authorization expires, run `gh pi-login`, approve on GitHub, then run `gh pi-confirm`.
 Never print tokens or inspect the session file. Restart watches after token expiry.
 
@@ -302,8 +302,23 @@ in external repos to avoid accidental creation in the wrong place.
 
 ## Repositories
 
+On Dan's Mac, the App lacks repository administration access. For a requested
+GitHub.com repository, use Dan's existing personal login for the identity check
+and creation only. Set `$repo` to the explicit `owner/name` and use the requested
+visibility (private shown). Stop if the identity check or creation fails.
+
 ```bash
-gh repo create NAME --public [--clone] [--description "desc"] [--template tpl]
+login=$(env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
+  api user --jq .login) &&
+  [ "$login" = saattrupdan ] &&
+  env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
+    repo create "$repo" --private
+```
+
+Don't combine creation with `--push` or `--clone`. Verify with plain
+`gh repo view "$repo"` and report missing App access. Use normal Git transport for pushes.
+
+```bash
 gh repo clone owner/repo [-- --depth 1]
 gh repo fork owner/repo
 
