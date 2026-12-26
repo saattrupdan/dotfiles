@@ -266,10 +266,6 @@ export function runCli(cli, args, env, identity) {
 		const supervised = identity && profileReloadEnabled(identity.userArgs);
 		const token = supervised ? randomUUID() : undefined;
 		const childEnv = { ...env };
-		if (identity?.profile.name === "main" && process.platform === "darwin") {
-			const github = fileURLToPath(new URL("../github", import.meta.url));
-			childEnv.PATH = [github, ...(env.PATH ?? "").split(path.delimiter).filter(dir => dir && dir !== github)].join(path.delimiter);
-		}
 		if (identity) childEnv.PI_USAGE_AGENT = identity.profile.name;
 		else delete childEnv.PI_USAGE_AGENT;
 		delete childEnv.PI_PROFILE_SKILL_WARNINGS;

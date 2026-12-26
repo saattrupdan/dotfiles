@@ -1,6 +1,6 @@
 # 0009: Attribute Pi's GitHub CLI actions to a GitHub App
 
-- Status: Accepted
+- Status: Superseded by [0010](0010-use-personal-github-cli.md)
 - Date: 2026-12-22
 
 ## Context

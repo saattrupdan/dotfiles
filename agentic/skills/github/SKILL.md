@@ -30,12 +30,10 @@ Official CLI to GitHub. Install from https://cli.github.com/
 
 ## Auth
 
-On Dan's Mac, use plain `gh` through Pi's launcher. It authenticates as saattrupdan
-via Dan's Pi Agent. Use Dan's personal login only as described below for repository
-creation and PR media uploads. Never switch accounts, supply tokens or use a browser
-to bypass missing permissions. See below for fork updates. Report other access gaps.
-If authorization expires, run `gh pi-login`, approve on GitHub, then run `gh pi-confirm`.
-Never print tokens or inspect the session file. Restart watches after token expiry.
+Use plain `gh` with Dan's existing personal GitHub.com login (`saattrupdan`).
+Before writing, verify `gh api user --jq .login` returns `saattrupdan`. Stop and
+report a different login, authentication failure or missing access. Never switch
+accounts, supply or print tokens, or bypass missing permissions.
 
 The following manual login examples are not for Pi:
 
@@ -135,12 +133,7 @@ Capture the actual running application or rendered artifact with the change appl
 Do not substitute a mockup, recreated slide, or staged illustration for the real UI.
 Inspect the capture before uploading it, and show the interaction and resulting state.
 
-GitHub rejects uploads from third-party Apps (cli/cli#14495). On Dan's Mac,
-create the PR and make ordinary edits with plain `gh` first. Use Dan's existing
-personal CLI login only for the identity check and `pr edit --attach` on that PR.
-Confirm the App can edit the target PR; never use this to extend repository access.
-Keep the latest body intact except for media and captions. Review it before upload.
-Stop if the active login is not saattrupdan or authentication fails.
+Keep the latest PR body intact except for media and captions. Review it before upload.
 
 ```bash
 gh --version  # Requires v2.99.0 or newer.
@@ -149,16 +142,10 @@ cat "$body"
 ```
 
 After review, use an explicit `owner/repo` and PR number. Repeat `--attach` for
-multiple captures. Verify with the App, including after a partial upload.
+multiple captures. Verify the body even after a partial upload.
 
 ```bash
-login=$(env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
-  auth status --active --hostname github.com --json hosts \
-  --jq '.hosts["github.com"][] | select(.state == "success") | .login')
-if [ "$login" = saattrupdan ]; then
-  env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
-    pr edit "$pr" -R "$repo" --body-file "$body" --attach "$video"
-fi
+gh pr edit "$pr" -R "$repo" --body-file "$body" --attach "$video"
 gh pr view "$pr" -R "$repo" --json body --jq .body
 ```
 
@@ -182,13 +169,12 @@ Auto-close: `Fixes #N`, `Closes #N`, `Resolves #N` in body. Aliases: `gh pr new`
 
 ### Updating a contributor's fork branch
 
-Only for an explicitly requested branch update or fix, never for a review: if
-Dan's Pi Agent lacks write access to the contributor's fork, use Git over SSH for
-that branch update only. Keep using `gh` for PR inspection, reviews and comments.
+Only update a contributor's fork over SSH for an explicitly requested branch update
+or fix, never for a review. Use `gh` for PR inspection, reviews and comments.
 
 1. Check `gh api repos/OWNER/REPO/pulls/NUMBER` on the base repository. Confirm
    `head.repo` is the external fork and `maintainer_can_modify` is true. Otherwise
-   don't use this fallback. A 403 alone isn't enough.
+   stop. A 403 alone isn't enough.
 2. Fetch the exact `head.ref` from `head.repo.ssh_url` and verify its tip matches
    `head.sha`. Build the requested change on that tip. Push only the updated commit
    to `refs/heads/<head.ref>` on that fork, never the base repository. Don't force-push.
@@ -302,23 +288,11 @@ in external repos to avoid accidental creation in the wrong place.
 
 ## Repositories
 
-On Dan's Mac, the App lacks repository administration access. For a requested
-GitHub.com repository, use Dan's existing personal login for the identity check
-and creation only. Set `$repo` to the explicit `owner/name` and use the requested
-visibility (private shown). Stop if the identity check or creation fails.
+Use an explicit `owner/name` and the requested visibility (private shown).
 
 ```bash
-login=$(env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
-  api user --jq .login) &&
-  [ "$login" = saattrupdan ] &&
-  env -u GH_TOKEN -u GITHUB_TOKEN GH_HOST=github.com /opt/homebrew/bin/gh \
-    repo create "$repo" --private
-```
-
-Don't combine creation with `--push` or `--clone`. Verify with plain
-`gh repo view "$repo"` and report missing App access. Use normal Git transport for pushes.
-
-```bash
+gh repo create owner/name --private
+gh repo view owner/name
 gh repo clone owner/repo [-- --depth 1]
 gh repo fork owner/repo
 

@@ -7,7 +7,7 @@ last-updated: 2026-06-02
 
 ## Commit Conventions
 
-When committing through Dan's Pi Agent, preserve the human author and include this
+When committing from Pi, preserve the human author and include this
 trailer once, unless the repository prohibits co-authorship:
 
 ```text
