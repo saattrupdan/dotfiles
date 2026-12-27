@@ -30,9 +30,10 @@ Never elevate privileges or bypass repository rules without authorization.
    unmarked > low; within each tier, prefer partially completed parent groups,
    then older issues. Skip decision-blocked issues and explicit deferrals.
    Parents are eligible only when all children are closed. Skip issues with
-   an existing open PR; never resume it or create a duplicate. Split oversized
-   issues into linked sub-issues and select one actionable leaf. Already
+   an existing open PR; never resume it or create a duplicate. Already
    delivered issues need verification and closure, not artificial PRs.
+   Work from existing issues only. Do not create GitHub issues or sub-issues
+   to divide or defer work, even for large issues or existing sub-issues.
    Read the issue body and labels AND any associated PR body and labels for
    explicit permission to merge without human review. A clear authorization
    label such as `can-be-automatically-reviewed-and-merged` on EITHER the issue
@@ -45,7 +46,10 @@ Never elevate privileges or bypass repository rules without authorization.
    candidate; otherwise stop and report uncertainty. Never bypass the helper,
    take over existing assignments, or clear another session’s lock.
 
-3. Implement the full scope and resolve routine technical choices yourself.
+3. Implement the full scope of the claimed issue. Break large tasks into
+   steps in your local plan, not separate tickets. Work through those steps
+   on the same PR until the issue’s acceptance criteria are met. Resolve
+   routine technical choices yourself.
    Run relevant checks and tests; investigate failures and attempt reasonable
    fixes without endless retries. For a failed check, distinguish a product
    defect from a harness/environment problem using targeted evidence; an
