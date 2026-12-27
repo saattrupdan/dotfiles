@@ -472,23 +472,30 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			else nextOrStop(loop);
 		} catch (error) {
 			if (active !== loop) return;
-			if (error && typeof error === "object" && "code" in error && error.code === LOOP_MAIN_DIRTY) {
-				say("Loop waiting: main has uncommitted changes; retrying in 30s. The feature branch and main checkout are preserved. Use /loop stop to cancel.");
-				startCountdown(loop, MAIN_RETURN_RETRY_MS);
-				const retry = () => {
-					timer = undefined;
-					if (active !== loop) return;
-					if (background(ctx) || !ctx.isIdle() || ctx.hasPendingMessages()) {
-						timer = setTimer(retry, 1_000);
-						return;
-					}
-					void returnToMain(loop, ctx, complete);
-				};
-				timer = setTimer(retry, MAIN_RETURN_RETRY_MS);
-			} else {
-				stop(`${complete ? "Loop complete, but" : "Loop stopped:"} could not return to main (${String(error)}).`, "failed");
-			}
+			const dirtyMain = error && typeof error === "object" && "code" in error && error.code === LOOP_MAIN_DIRTY;
+			say(dirtyMain
+				? "Loop waiting: main has uncommitted changes; retrying in 30s. The feature branch and main checkout are preserved. Use /loop stop to cancel."
+				: `Loop waiting: cleanup failed (${String(error)}); retrying in 30s. Use /loop stop to cancel.`);
+			startCountdown(loop, MAIN_RETURN_RETRY_MS);
+			const retry = () => {
+				timer = undefined;
+				if (active !== loop) return;
+				if (background(ctx) || !ctx.isIdle() || ctx.hasPendingMessages()) {
+					timer = setTimer(retry, 1_000);
+					return;
+				}
+				void returnToMain(loop, ctx, complete);
+			};
+			timer = setTimer(retry, MAIN_RETURN_RETRY_MS);
 		}
+	}
+	function recoverIssue(loop: ActiveLoop, ctx: ExtensionContext, reason: string): boolean {
+		if (!loop.returnToBase || !hasLoopReturnToBase()) return false;
+		say(`Issue run failed (${reason}); returning to main before continuing.`);
+		loop.phase = "waiting";
+		updateStatus(ctx);
+		void returnToMain(loop, ctx, false);
+		return true;
 	}
 	async function evaluate(loop: ActiveLoop, ctx: ExtensionContext, controller: AbortController) {
 		let verdict: Verdict;
@@ -504,7 +511,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 					updateStatus(ctx);
 					void evaluate(loop, ctx, controller);
 				}, isRateLimitError(error) ? "rate limited" : isTimeoutError(error) ? "timed out" : "GitHub unavailable");
-			} else if (active === loop) stop(`Loop stopped: completion check failed (${String(error)}).`, "failed");
+			} else if (active === loop && !recoverIssue(loop, ctx, String(error))) stop(`Loop stopped: completion check failed (${String(error)}).`, "failed");
 			return;
 		}
 		if (checker === controller) checker = undefined;
@@ -524,7 +531,6 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			return;
 		}
 		if (loop.returnToBase) {
-			// Leave the completed PR branch intact, but run the next issue from main.
 			loop.phase = "waiting";
 			loop.compacted = false;
 			updateStatus(ctx);
@@ -543,6 +549,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			return;
 		}
 		if (loop.failed || loop.lastOutput === undefined) {
+			if (!loop.aborted && recoverIssue(loop, ctx, "iteration failed")) return;
 			stop("Loop stopped: iteration failed or was interrupted.", loop.aborted ? undefined : "failed");
 			return;
 		}

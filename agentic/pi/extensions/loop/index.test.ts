@@ -964,16 +964,45 @@ for (const cancel of ["stop", "session_shutdown"]) {
 	});
 }
 
-test("return errors other than dirty main stop without retrying", async () => {
+for (const failure of ["iteration", "checker"]) {
+	test(`a failed ${failure} returns an issue branch to main before continuing`, async () => {
+		const h = harness(async () => { throw new Error("checker failed"); });
+		let phase: string | undefined;
+		try {
+			setLoopReturnToBase(async (ctx) => {
+				phase = getLoopHandoff(ctx.sessionManager.getSessionFile()!)?.phase;
+				suspendLoopForHandoff();
+			});
+			await h.command("", "implement-all-issues");
+			await h.finish("incomplete", failure === "iteration" ? "error" : "stop");
+			await settle();
+			assert.equal(phase, "waiting");
+			assert.equal(h.sent.length, 1);
+		} finally {
+			await h.command("stop");
+			setLoopReturnToBase(undefined);
+		}
+	});
+}
+
+test("issue cleanup retries before another issue can start", async () => {
 	const h = harness(async () => ({ done: false, evidence: "more issues remain" }));
 	try {
-		setLoopReturnToBase(async () => { throw new Error("The managed worktree is not clean; the feature branch was preserved."); });
+		let attempts = 0;
+		setLoopReturnToBase(async () => {
+			if (++attempts === 1) throw new Error("Git lock busy");
+			suspendLoopForHandoff();
+		});
 		await h.command("", "implement-all-issues");
 		await h.finish();
 		await settle();
-		assert.equal(isLoopActive(), false);
+		assert.equal(isLoopActive(), true);
+		assert.match(h.notices.at(-1) ?? "", /Git lock busy/);
+		assert.equal(h.tick(), 30_000);
+		await settle();
+		assert.equal(attempts, 2);
+		assert.equal(h.sent.length, 1);
 		assert.equal(h.timers.size, 0);
-		assert.match(h.notices.at(-1) ?? "", /Loop stopped: could not return to main.*managed worktree is not clean/);
 	} finally {
 		await h.command("stop");
 		setLoopReturnToBase(undefined);

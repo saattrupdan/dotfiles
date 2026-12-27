@@ -33,6 +33,7 @@ export interface SessionManifest {
 	targetRef: string;
 	/** Branch explicitly created by isolated_new_branch; only this branch is eligible for cleanup. */
 	createdBranch?: string;
+	issueLoopId?: string;
 	baseSha: string;
 	publishedHead: string;
 	launchSnapshotCommit?: string;
@@ -841,7 +842,7 @@ async function consolidateManagedSessionDirectories(
 	}
 }
 
-export async function createLaunchPlan(cwd: string, agentDir?: string, newBranch?: string): Promise<LaunchPlan> {
+export async function createLaunchPlan(cwd: string, agentDir?: string, newBranch?: string, issueLoopId?: string): Promise<LaunchPlan> {
 	const repoRoot = await findRepoRoot(cwd);
 	if (!repoRoot) throw new Error(`${cwd} is not inside a Git working tree.`);
 	if (newBranch !== undefined) {
@@ -949,7 +950,7 @@ export async function createLaunchPlan(cwd: string, agentDir?: string, newBranch
 			agentDir: root,
 			targetBranch,
 			targetRef: `refs/heads/${targetBranch}`,
-			...(newBranch ? { createdBranch: newBranch } : {}),
+			...(newBranch ? { createdBranch: newBranch, issueLoopId } : {}),
 			baseSha,
 			publishedHead: detachedLaunch || newBranch ? snapshot.startSha : baseSha,
 			...(snapshot.workingTree && snapshot.indexTree && snapshot.indexCommit
@@ -1184,6 +1185,34 @@ export async function prepareBranchReturn(manifest: SessionManifest): Promise<st
 	return mainRoot;
 }
 
+const pendingIssueDeletes = new WeakMap<SessionManifest, () => Promise<string>>();
+
+export async function returnIssueBranch(manifest: SessionManifest, sessionFile: string, activeLoopId: () => string | undefined): Promise<string> {
+	const loopId = activeLoopId();
+	const checkOwner = () => {
+		if (!loopId || activeLoopId() !== loopId) throw new Error("Issue loop stopped or changed; cleanup cancelled.");
+	};
+	if (!loopId || manifest.issueLoopId !== loopId) {
+		const mainRoot = await prepareBranchReturn(manifest);
+		checkOwner();
+		await rewriteSessionCwd(sessionFile, mainRoot);
+		return mainRoot;
+	}
+	const pending = pendingIssueDeletes.get(manifest);
+	if (pending) return pending();
+	const { mainRoot, branchSha } = await prepareBranchDiscard(manifest);
+	checkOwner();
+	const cwd = process.cwd();
+	const inside = cwd === manifest.worktreeRoot || cwd.startsWith(manifest.worktreeRoot + path.sep);
+	if (inside) process.chdir(mainRoot);
+	try {
+		return await finishBranchDiscard(manifest, sessionFile, mainRoot, branchSha, checkOwner);
+	} catch (error) {
+		if (inside && fs.existsSync(cwd)) process.chdir(cwd);
+		throw error;
+	}
+}
+
 /** Fetch main, fast-forward its checkout when safe, and prove this branch adds no missing changes. */
 export async function prepareBranchCleanup(manifest: SessionManifest): Promise<{ mainRoot: string; branchSha: string; branchExists: boolean }> {
 	const branch = manifest.createdBranch ?? manifest.targetBranch;
@@ -1271,7 +1300,7 @@ export async function finishBranchCleanup(
 
 /** Abandon unmerged commits and all local files without changing main or linked targets. */
 export async function finishBranchDiscard(
-	manifest: SessionManifest, sessionFile: string, mainRoot: string, expectedSha: string,
+	manifest: SessionManifest, sessionFile: string, mainRoot: string, expectedSha: string, checkOwner?: () => void,
 ): Promise<string> {
 	// Git checkout/reset/commit take index.lock; HEAD.lock also blocks direct
 	// symbolic-ref changes. Hold both through migration and forced removal.
@@ -1285,7 +1314,7 @@ export async function finishBranchDiscard(
 		if (prepared.branchSha !== expectedSha || prepared.mainRoot !== mainRoot) {
 			throw new Error("The feature branch or main worktree moved during discard; nothing was removed.");
 		}
-		return await finishBranchRemoval(manifest, sessionFile, mainRoot, expectedSha, true, true);
+		return await finishBranchRemoval(manifest, sessionFile, mainRoot, expectedSha, true, true, checkOwner);
 	} finally {
 		for (const { file, handle } of locks.reverse()) {
 			const owned = await handle.stat();
@@ -1297,7 +1326,7 @@ export async function finishBranchDiscard(
 }
 
 async function finishBranchRemoval(
-	manifest: SessionManifest, sessionFile: string, mainRoot: string, expectedSha: string, branchExists: boolean, discard: boolean,
+	manifest: SessionManifest, sessionFile: string, mainRoot: string, expectedSha: string, branchExists: boolean, discard: boolean, checkOwner?: () => void,
 ): Promise<string> {
 	const branch = manifest.createdBranch ?? manifest.targetBranch;
 	const ref = branch ? `refs/heads/${branch}` : "";
@@ -1355,6 +1384,7 @@ async function finishBranchRemoval(
 			worktreeFiles.add(file);
 			await leaseOtherSession(file);
 		}
+		checkOwner?.();
 		// Protected resume refs make a partial failure recoverable until all
 		// transcripts have been moved. An owned branch remains until then.
 		const checkpointed: SessionResumeRecord[] = [];
@@ -1397,13 +1427,18 @@ async function finishBranchRemoval(
 			}
 		}
 		await removeManagedWorktree(manifest, discard);
-		if (branchExists && manifest.createdBranch) {
+		if (!branchExists || !manifest.createdBranch) return destination;
+		const deleteBranch = async () => {
 			if ((await listWorktrees(manifest.repoRoot)).some((entry) => entry.branch === branch)) {
 				throw new Error(`The feature branch ${branch} is still checked out elsewhere; the worktree was released but the branch was preserved.`);
 			}
+			checkOwner?.();
 			await git(mainRoot, ["update-ref", "-d", ref, expectedSha]);
-		}
-		return destination;
+			pendingIssueDeletes.delete(manifest);
+			return destination;
+		};
+		if (checkOwner) pendingIssueDeletes.set(manifest, deleteBranch);
+		return await deleteBranch();
 	} finally {
 		for (const release of releases.reverse()) await release();
 	}

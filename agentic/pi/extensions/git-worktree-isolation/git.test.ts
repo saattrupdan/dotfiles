@@ -37,6 +37,7 @@ import {
 	prepareBranchCleanup,
 	prepareBranchDiscard,
 	prepareBranchReturn,
+	returnIssueBranch,
 	finishBranchCleanup,
 	finishBranchDiscard,
 	reapStaleWorktrees,
@@ -189,6 +190,49 @@ function createRepo(): { root: string; agentDir: string } {
 
 afterEach(() => {
 	for (const root of temporaryRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
+});
+
+test("issue handoff removes local work even after a failed push and preserves the remote PR head", async () => {
+	const { root, agentDir } = createRepo();
+	const remote = path.join(path.dirname(root), "origin.git");
+	command(root, ["init", "--bare", remote]);
+	command(root, ["remote", "add", "origin", remote]);
+	command(root, ["push", "origin", "main"]);
+	const plan = await createLaunchPlan(root, agentDir, "feat/issue", "loop-id");
+	const session = path.join(sessionDirectoryForCwd(plan.childCwd, agentDir), "current.jsonl");
+	fs.writeFileSync(session, JSON.stringify({ type: "session", cwd: plan.childCwd }) + "\n");
+	fs.writeFileSync(path.join(plan.childCwd, "base.txt"), "feature\n");
+	command(plan.childCwd, ["commit", "-am", "feat: issue"]);
+	const sha = command(plan.childCwd, ["rev-parse", "HEAD"]);
+	command(plan.childCwd, ["push", "origin", "HEAD"]);
+	const other = path.join(path.dirname(session), "other.jsonl");
+	fs.copyFileSync(session, other);
+	await returnIssueBranch(plan.manifest, other, () => "another-loop");
+	assert.equal(command(plan.childCwd, ["rev-parse", "HEAD"]), sha);
+	fs.writeFileSync(path.join(plan.childCwd, "base.txt"), "not pushed\n");
+	command(plan.childCwd, ["commit", "-am", "feat: local only"]);
+	fs.writeFileSync(path.join(plan.childCwd, "untracked"), "unfinished");
+	fs.writeFileSync(path.join(root, "base.txt"), "other session\n");
+	assert.equal(await returnIssueBranch(plan.manifest, session, () => "loop-id"), fs.realpathSync(root));
+	assert.equal(fs.existsSync(plan.childCwd), false);
+	assert.equal(command(root, ["branch", "--list", "feat/issue"]), "");
+	assert.equal(command(remote, ["rev-parse", "refs/heads/feat/issue"]), sha);
+	assert.equal(fs.readFileSync(path.join(root, "base.txt"), "utf8"), "other session\n");
+	assert.equal(await sessionCwd(session), fs.realpathSync(root));
+});
+
+test("issue cleanup retries a locked branch deletion after removing the worktree", async () => {
+	const { root, agentDir } = createRepo();
+	const plan = await createLaunchPlan(root, agentDir, "feat/locked", "owner");
+	const session = path.join(sessionDirectoryForCwd(plan.childCwd, agentDir), "current.jsonl");
+	fs.writeFileSync(session, JSON.stringify({ type: "session", cwd: plan.childCwd }) + "\n");
+	const lock = path.join(root, ".git", "refs", "heads", "feat", "locked.lock");
+	fs.writeFileSync(lock, "");
+	await assert.rejects(returnIssueBranch(plan.manifest, session, () => "owner"), /lock/);
+	assert.equal(fs.existsSync(plan.childCwd), false);
+	fs.unlinkSync(lock);
+	assert.equal(await returnIssueBranch(plan.manifest, session, () => "owner"), fs.realpathSync(root));
+	assert.equal(command(root, ["branch", "--list", "feat/locked"]), "");
 });
 
 test("returning to main preserves an unmerged PR branch and refuses dirty checkouts", async () => {

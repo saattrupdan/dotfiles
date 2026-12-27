@@ -1,16 +1,11 @@
 Implement one issue. Follow repository rules; if they prohibit this PR workflow,
 report the incompatibility and stop rather than bypassing them.
 
-PARAMOUNT — LOCAL CLEANUP IS A FINISHING REQUIREMENT, NOT A SUCCESS STEP.
-Before finishing this issue or advancing to another, remove EVERY task-owned
-local feature branch and worktree, including subagents’ copies. This applies
-equally after a blocker, failure, pause, successful PR publication or merge.
-An open PR, failed push or unpushed work is NOT an exception. Plan for cleanup
-from the start: record the base checkout and all task-owned branches/worktrees
-as they are created or reused, and reserve time to execute and verify step 7.
-Never let an early-return or error path bypass cleanup. Preserve unrelated
-user work and remote branches/PRs; this requirement concerns task-owned LOCAL
-resources only.
+Track the base checkout and task-owned local branches and worktrees from
+creation. Complete step 7 on every exit, including failure or an open PR.
+Use isolated_new_branch for the issue, not ad hoc Git worktrees. Local
+issue work is disposable, including unpublished changes. Preserve unrelated
+work and remote branches.
 
 Candidates: {{PI_ISSUE_CANDIDATES}}
 
@@ -148,34 +143,19 @@ Never elevate privileges or bypass repository rules without authorization.
      First attempt applicable authorized recovery; then report the exact
      restriction and failed action, never a generic "merge blocked" status.
 
-7. PARAMOUNT: execute cleanup BEFORE finishing, reporting a blocker/failure,
-   or advancing to the next issue. Cleanup is mandatory on EVERY exit,
-   including an open PR awaiting human
-   review, failure, pause or interruption. Never defer cleanup until PR merge
-   or leave it “pending until merged”. Push implementation commits and verify
-   the PR head when possible. Return to the base checkout and remove all
-   task-owned local branches/worktrees, including subagents’ copies, even if
-   publication failed and unpushed work is lost. An open/unmerged PR or remote
-   branch is never a reason to retain its task-local branch/worktree. Do not archive them as a
-   fallback. Preserve remote branches/PRs and unrelated user work.
-   Stop all task-created servers and background processes, close task-created
-   apps and browser instances, and delete their task-created temporary files,
-   profiles and other resources. Do not close unrelated user apps or servers.
-   Release only this task’s confirmed issue assignment. Before the final
-   response, inspect the base checkout’s current branch, `git branch --list`
-   and `git worktree list --porcelain`; verify every task-owned local branch
-   and worktree is absent. Do not merely promise cleanup or infer it from a
-   pushed commit. If cleanup fails, attempt recovery and report the exact
-   remaining resource and error; never claim it succeeded or describe the task
-   as fully complete. A blocker in implementation, publication or merge does
-   not block cleanup: perform cleanup first, then report that blocker. Report
-   publication failures too.
-
-Final-response gate: explicitly state whether task-owned LOCAL worktrees and
-feature branches were removed and their absence verified. A PR URL or merge
-confirmation alone does not satisfy this gate. If removal genuinely remains
-impossible after recovery attempts, name each remaining local resource and
-the exact cleanup error; do not silently leave stale worktrees or branches.
+7. Stop task-created processes and remove task-created temporary files and
+   build outputs. Release only this task’s confirmed issue assignment.
+   Push implementation commits and verify the PR head when possible.
+   Failed publication does not postpone cleanup: any unpublished local
+   work on the issue branch will be lost. Do not archive it.
+   For a Pi-managed branch created for this issue, leave removal to the
+   guarded return to main after your response, even for an open PR. Never
+   force-delete it or call discard_isolated_branch. Report this cleanup as
+   pending handoff, not completed. For other task-owned local branches and
+   worktrees, remove them safely and verify absence with git branch --list
+   and git worktree list --porcelain. Report any remaining resources and
+   exact blockers, including publication failures. Never claim unverified
+   cleanup succeeded.
 
 Report the PR URL, confirmed merge status, check outcomes, blockers, attempted
 fixes and remaining work or risks in PR comments and the final response, not

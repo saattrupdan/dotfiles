@@ -34,7 +34,7 @@ import {
 	inspectBranchRemoval,
 	prepareBranchCleanup,
 	prepareBranchDiscard,
-	prepareBranchReturn,
+	returnIssueBranch,
 	finishBranchCleanup,
 	finishBranchDiscard,
 	rewriteSessionCwd,
@@ -386,8 +386,10 @@ function registerManagedSession(pi: ExtensionAPI, manifest: SessionManifest): vo
 			if (background()) throw new Error("Wait for background jobs before returning to main.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("A saved Pi session is required to return to main.");
-			const mainRoot = await prepareBranchReturn(manifest);
-			await rewriteSessionCwd(sessionFile, mainRoot);
+			const mainRoot = await returnIssueBranch(manifest, sessionFile, () => {
+				if (background() || ctx.sessionManager.getSessionFile() !== sessionFile) return undefined;
+				return getLoopHandoff(sessionFile)?.completionId;
+			});
 			await releaseTranscript();
 			process.chdir(mainRoot);
 			await resumeInManagedWorktree(sessionFile, mainRoot, undefined, false, ctx, true);
@@ -821,7 +823,8 @@ export default async function (pi: ExtensionAPI) {
 			if (pending) throw new Error("A branch transition is already in progress.");
 			const sessionFile = ctx.sessionManager.getSessionFile();
 			if (!sessionFile) throw new Error("Save this Pi session before creating an isolated branch.");
-			const plan = await createLaunchPlan(ctx.cwd, undefined, name);
+			const loop = getLoopHandoff(sessionFile);
+			const plan = await createLaunchPlan(ctx.cwd, undefined, name, loop?.returnToBase ? loop.completionId : undefined);
 			pending = { plan, sessionFile };
 			return { content: [{ type: "text", text: `Created ${name} at ${plan.childCwd}. Continuing this session there now; do not perform more work in the original checkout. Do not call isolated_new_branch again for this request.` }], details: { worktreeHandoff: true }, terminate: true };
 		},
