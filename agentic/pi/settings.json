@@ -2,7 +2,7 @@
   "lastChangelogVersion": "1.11.0",
   "radiusIntroShown": true,
   "defaultProvider": "openai-codex",
-  "defaultModel": "gpt-6.3-astra",
+  "defaultModel": "gpt-6.2-sol",
   "defaultThinkingLevel": "medium",
   "httpIdleTimeoutMs": 0,
   "hideThinkingBlock": true,
