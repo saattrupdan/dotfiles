@@ -337,6 +337,42 @@ test(
 );
 
 test(
+	"Bitwarden shortcut reaches the owned Firefox when another Firefox runs",
+	{ skip: process.platform !== "darwin" || process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
+	async () => {
+		const root = await mkdtemp(join(tmpdir(), "pi-firefox-shortcut-"));
+		const other = new FirefoxSession(join(root, "other"));
+		const browser = new FirefoxSession(join(root, "target"));
+		const server = createServer((_request, response) => {
+			response.setHeader("content-type", "text/html; charset=utf-8");
+			response.end(`<!doctype html><title>Login</title><input aria-label="Username">
+				<script>document.querySelector("input").onkeydown = event => {
+					if (event.metaKey && event.shiftKey && event.code === "KeyL") {
+						event.preventDefault();
+						document.title = "Shortcut received";
+					}
+				}</script>`);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const address = server.address() as AddressInfo;
+		try {
+			await other.start("headless");
+			await browser.start("headed");
+			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
+			await writeFile(join(browser.profilePath, "extensions.json"), JSON.stringify({
+				addons: [{ id: "{446900e4-71c2-419f-a6a7-df9c091e268b}", active: true }],
+			}));
+			await browser.execute(parseCommand("autofill @e1"), async () => false);
+			assert.match(await browser.execute(parseCommand("wait 250"), async () => false), /# Shortcut received/);
+		} finally {
+			await Promise.all([browser.shutdown(), other.shutdown()]);
+			server.close();
+			await rm(root, { recursive: true, force: true });
+		}
+	},
+);
+
+test(
 	"Bitwarden autofill refuses a login field that opens another tab when focused",
 	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
 	async () => {
