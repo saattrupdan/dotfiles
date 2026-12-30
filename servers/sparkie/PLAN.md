@@ -44,11 +44,11 @@ Caddy, with databases private and backups stored offsite.
   free and Docker is enabled at boot. Daily local analytics/Caddy backups and an initial
   verified copy on the Mac are in place. Controlled restart and recovery checks passed;
   no host reboot has been performed.
-- Step 2: installed privately; public HTTPS blocked on DNS. Umami and its private
-  PostgreSQL database are healthy. A strong administrator login is verified, the default
-  password is rejected, and all three websites are registered separately. An isolated
-  backup restore recovered login and website records. Public dashboard HTTPS is pending
-  a DNS-only A record for analytics.saattrupdan.com pointing to 2.110.88.139; the
-  Cloudflare dashboard requires manual sign-in. The Caddy analytics route remains
-  inactive until DNS is ready. No tracking scripts have been installed.
+- Step 2: complete. Umami and its private PostgreSQL database are healthy. The dashboard
+  is live at https://analytics.saattrupdan.com with a valid Let’s Encrypt certificate,
+  using the DNS-only A record pointing to 2.110.88.139. Public administrator login and
+  separate records for all three websites are verified; default credentials and
+  unauthenticated dashboard API access are rejected. An isolated backup restore
+  recovered login and website records. The tracker script is available, but no tracking
+  scripts have been installed on the websites and no test visits were inserted.
 - Steps 3–6: not started; require subsequent authorisation.

@@ -56,12 +56,13 @@ rejection, and register all three websites before publishing a route. Do not ena
 public sharing or install tracking scripts until the relevant migration steps are
 authorised.
 
-The intended public dashboard is analytics.saattrupdan.com. The tracked
-ingress/analytics.caddy is an activation template, not an active route. Install it as
-ingress/caddy/sites/analytics.caddy only after a DNS-only A record reaches Sparkie and
-the strong account is verified. Do not proxy the DNS record through Cloudflare: direct
-TLS-ALPN validation needs to reach Caddy. Existing website and API DNS records are not
-changed.
+The public dashboard is https://analytics.saattrupdan.com. Its active route is tracked
+at ingress/caddy/sites/analytics.caddy and included by the shared Caddyfile. The owner
+added a DNS-only A record pointing to Sparkie before activation; public HTTPS and
+administrator login were then verified. Keep this DNS record unproxied: direct TLS-ALPN
+certificate validation needs to reach Caddy. The website and API DNS records are
+unchanged. Reinitialised or restored installations must pass the strong-account check
+before their public route is enabled.
 
 ## Consequences
 
