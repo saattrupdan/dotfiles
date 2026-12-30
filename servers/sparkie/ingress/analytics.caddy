@@ -1,0 +1,14 @@
+analytics.saattrupdan.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:3005 {
+		header_up -CF-Connecting-IP
+		header_up -Forwarded
+		header_up X-Forwarded-For {remote_host}
+		header_up X-Real-IP {remote_host}
+	}
+}

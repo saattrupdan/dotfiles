@@ -1,0 +1,72 @@
+name: sparkie-umami
+services:
+  umami:
+    image: ghcr.io/umami-software/umami@sha256:3a7d6bc4a873db874c0674fd38cddb2507d416dc7beccacd19e2d196d02222a0
+    init: true
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 2
+    ports:
+      - "127.0.0.1:3005:3000"
+    environment:
+      DATABASE_URL:
+        postgresql://umami:${POSTGRES_PASSWORD:?set private runtime.env}@db:5432/umami
+      APP_SECRET: ${APP_SECRET:?set private runtime.env}
+      TWO_FACTOR_ENCRYPTION_KEY: ${TWO_FACTOR_ENCRYPTION_KEY:?set private runtime.env}
+      PRIVATE_MODE: "1"
+      DISABLE_TELEMETRY: "1"
+      DISABLE_UPDATES: "1"
+      CLIENT_IP_HEADER: x-real-ip
+      SKIP_LOCATION_HEADERS: "1"
+      TZ: UTC
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          "curl --fail --silent http://127.0.0.1:3000/api/heartbeat >/dev/null",
+        ]
+      interval: 15s
+      timeout: 5s
+      start_period: 60s
+      retries: 5
+    networks:
+      - state
+      - egress
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+  db:
+    image: postgres@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1
+    environment:
+      POSTGRES_DB: umami
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set private runtime.env}
+      TZ: UTC
+    volumes:
+      - umami-data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U umami -d umami"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - state
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+networks:
+  state:
+    internal: true
+  egress: {}
+volumes:
+  umami-data: {}

@@ -1,0 +1,37 @@
+name: sparkie-ingress
+services:
+  caddy:
+    image: docker.io/library/caddy@sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120
+    network_mode: host
+    extra_hosts:
+      - api.euroeval.com:127.0.0.1
+    restart: unless-stopped
+    tmpfs:
+      - /run/caddy:mode=0700
+    healthcheck:
+      test:
+        [
+          CMD-SHELL,
+          "test -S /run/caddy/admin.sock && wget -q -O /dev/null
+          https://api.euroeval.com:8443/api/worker/release-info?architecture=amd64",
+        ]
+      interval: 10s
+      timeout: 5s
+      start_period: 5s
+      retries: 3
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  caddy-data:
+    external: true
+    name: euroeval-api-caddy-data
+  caddy-config:
+    external: true
+    name: euroeval-api-caddy-config

@@ -1,0 +1,25 @@
+{
+	admin unix//run/caddy/admin.sock
+	http_port 8080
+	https_port 8443
+	auto_https disable_redirects
+	default_sni api.euroeval.com
+	servers {
+		protocols h1 h2
+	}
+}
+
+api.euroeval.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:3002 {
+		header_up -CF-Connecting-IP
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+import sites/*.caddy
