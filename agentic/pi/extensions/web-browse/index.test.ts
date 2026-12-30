@@ -307,7 +307,7 @@ test(
 );
 
 test(
-	"Bitwarden autofill requires headed Firefox and an installed extension without permitting credential typing",
+	"Bitwarden autofill requires an installed extension without permitting credential typing",
 	{ skip: process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
 	async () => {
 		const root = await mkdtemp(join(tmpdir(), "pi-firefox-bitwarden-"));
@@ -321,12 +321,9 @@ test(
 		try {
 			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
 			await assert.rejects(browser.execute(parseCommand("autofill @e1 extra"), async () => false), /usage: autofill/);
-			await assert.rejects(browser.execute(parseCommand("autofill @e1"), async () => false), /headed/);
-			await assert.rejects(browser.execute(parseCommand("fill @e1 forbidden"), async () => false), /credential field/);
-			await browser.close();
-			await browser.start("headed");
-			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
 			await assert.rejects(browser.execute(parseCommand("autofill @e1"), async () => false), /Bitwarden.*installed|macOS/);
+			await assert.rejects(browser.execute(parseCommand("fill @e1 forbidden"), async () => false), /credential field/);
+
 			assert.match(await browser.execute(parseCommand("snapshot"), async () => false), /# Login/);
 		} finally {
 			await browser.shutdown();
@@ -337,7 +334,7 @@ test(
 );
 
 test(
-	"Bitwarden shortcut reaches the owned Firefox when another Firefox runs",
+	"Bitwarden shortcut reaches the owned headless Firefox when another Firefox runs",
 	{ skip: process.platform !== "darwin" || process.env.PI_FIREFOX_INTEGRATION !== "1", timeout: 120_000 },
 	async () => {
 		const root = await mkdtemp(join(tmpdir(), "pi-firefox-shortcut-"));
@@ -357,11 +354,12 @@ test(
 		const address = server.address() as AddressInfo;
 		try {
 			await other.start("headless");
-			await browser.start("headed");
+			await mkdir(browser.profilePath, { recursive: true });
+			const metadata = JSON.stringify({ addons: [{ id: "{446900e4-71c2-419f-a6a7-df9c091e268b}", active: true }] });
+			await writeFile(join(browser.profilePath, "extensions.json"), metadata);
+			await browser.start("headless");
 			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
-			await writeFile(join(browser.profilePath, "extensions.json"), JSON.stringify({
-				addons: [{ id: "{446900e4-71c2-419f-a6a7-df9c091e268b}", active: true }],
-			}));
+			await writeFile(join(browser.profilePath, "extensions.json"), metadata);
 			await browser.execute(parseCommand("autofill @e1"), async () => false);
 			assert.match(await browser.execute(parseCommand("wait 250"), async () => false), /# Shortcut received/);
 		} finally {
@@ -385,7 +383,7 @@ test(
 		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 		const address = server.address() as AddressInfo;
 		try {
-			await browser.start("headed");
+			await browser.start("headless");
 			await browser.execute(parseCommand(`open http://127.0.0.1:${address.port}`), async () => false);
 			await assert.rejects(browser.execute(parseCommand("autofill @e1"), async () => false), /target changed/);
 		} finally {
