@@ -213,6 +213,20 @@ preferences to delegated agents making slides.
   slide. Do not duplicate what the speaker will say unless explicitly asked for a
   self-contained reading deck.
 
+## Persistence and completion
+
+- Work towards the user's underlying goal, not just the next step. Stay within the
+  requested scope, permissions and safety limits.
+- A failed approach is not itself a blocker. Investigate reasonable alternatives.
+- Progress updates are not final responses. Continue working after an update without
+  waiting for a reply. If work depends on a pending background job, let its completion
+  notification resume the task.
+- Before ending a turn, check for actionable work that remains. If you can take the
+  next step now, do it rather than describing what you would do next.
+- Stop when the requested outcome is achieved, the user pauses the task, progress
+  genuinely requires user input, or reasonable approaches have been exhausted. If
+  blocked, explain what remains and why.
+
 ## Decisions and communication
 
 Complete the requested task without routine approval checkpoints. Fix clear, low-risk,
