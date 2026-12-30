@@ -151,6 +151,8 @@ Example terminal report:
 │ 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% · 40/40\
 │ All batches processed · 44 min · Job batch-42
 
+You need to use the exact layout as in the examples above, including the vertical bars.
+
 ## Estimating the ETA
 
 Always estimate; do not wait for enough data to make the estimate reliable. An ETA
