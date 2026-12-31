@@ -1,3 +1,7 @@
+http://saattrupdan.com, http://www.saattrupdan.com {
+	redir https://{host}{uri} 308
+}
+
 saattrupdan.com, www.saattrupdan.com {
 	tls {
 		issuer acme {
