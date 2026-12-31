@@ -1,6 +1,6 @@
 # Sparkie hosting migration
 
-Steps 1–3 are complete. Step 4 is authorised. Steps 5–6 remain out of scope.
+Steps 1–4 are complete. Steps 5–6 remain out of scope.
 
 ## Exact agreed plan
 
@@ -57,11 +57,11 @@ Caddy, with databases private and backups stored offsite.
   seven hosting checks passed on both public hostnames after the cutover.
   saattrupdan-com.pages.dev is still available for rollback; analytics and the EuroEval
   API remain healthy.
-- Step 4: staged. The website, API and Redis share Sparkie's existing euroeval-api
-  Compose project. The website uses 127.0.0.1:3003 and the existing public API; the API
-  and Redis were not restarted. Umami is installed on the staged website. The website's
-  Caddy route is validated but inactive until DNS cutover. The existing
-  euroeval-git.pages.dev deployment remains online for rollback.
+- Step 4: complete. EuroEval is live on Sparkie over HTTPS, with HTTP upgraded and www
+  redirected to the apex. The website, API and Redis share the existing euroeval-api
+  Compose project; the API and Redis were not restarted. Public hosting tests, the
+  evaluation queue API, Umami markup and atomic website publishing were verified. The
+  euroeval-git.pages.dev deployment remains available for rollback.
 - Steps 5–6: not started; require subsequent authorisation.
 
 ### Step 3 cutover
