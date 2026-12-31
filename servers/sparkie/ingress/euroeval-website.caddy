@@ -1,0 +1,15 @@
+http://euroeval.com, http://www.euroeval.com {
+	redir https://euroeval.com{uri} 308
+}
+
+www.euroeval.com, euroeval.com {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+	}
+	@www host www.euroeval.com
+	redir @www https://euroeval.com{uri} 301
+	reverse_proxy 127.0.0.1:3003
+}

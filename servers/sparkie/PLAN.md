@@ -1,6 +1,6 @@
 # Sparkie hosting migration
 
-Steps 1–3 are complete. Steps 4–6 remain out of scope.
+Steps 1–3 are complete. Step 4 is authorised. Steps 5–6 remain out of scope.
 
 ## Exact agreed plan
 
@@ -57,7 +57,12 @@ Caddy, with databases private and backups stored offsite.
   seven hosting checks passed on both public hostnames after the cutover.
   saattrupdan-com.pages.dev is still available for rollback; analytics and the EuroEval
   API remain healthy.
-- Steps 4–6: not started; require subsequent authorisation.
+- Step 4: staged. The website, API and Redis share Sparkie's existing euroeval-api
+  Compose project. The website uses 127.0.0.1:3003 and the existing public API; the API
+  and Redis were not restarted. Umami is installed on the staged website. The website's
+  Caddy route is validated but inactive until DNS cutover. The existing
+  euroeval-git.pages.dev deployment remains online for rollback.
+- Steps 5–6: not started; require subsequent authorisation.
 
 ### Step 3 cutover
 
@@ -72,3 +77,16 @@ personal-website.caddy under ingress/caddy/sites, validate and reload shared Cad
 its Unix socket. Verify both public TLS hostnames, the hosting test suite, the Umami
 tracker and the existing analytics and EuroEval endpoints. If the switch cannot be
 verified, restore the saved Pages DNS records and leave the Pages project intact.
+
+### Step 4 cutover
+
+Save the EuroEval apex and www DNS records, including proxy status and TTL. Keep both
+Pages custom domains and their existing deployment attached to euroeval-git. Replace
+only apex and www with DNS-only A records to Sparkie's public IPv4 (2.110.88.139);
+remove conflicting AAAA records. Leave api.euroeval.com and other records in place.
+
+Once both authoritative nameservers return Sparkie's IP, activate euroeval-website.caddy
+under ingress/caddy/sites, validate and reload shared Caddy. Check public TLS, the HTTP
+upgrade, the www-to-apex redirect, the website tests, Umami markup and existing
+API/Redis health. If cutover fails, restore the saved Pages DNS settings and verify the
+Pages custom domains before relying on them.
