@@ -1,6 +1,6 @@
 # Sparkie hosting migration
 
-Steps 1 and 2 are complete. Step 3 is authorised; steps 4–6 remain out of scope.
+Steps 1–3 are complete. Steps 4–6 remain out of scope.
 
 ## Exact agreed plan
 
@@ -50,13 +50,13 @@ Caddy, with databases private and backups stored offsite.
   separate records for all three websites are verified; default credentials and
   unauthenticated dashboard API access are rejected. An isolated backup restore
   recovered login and website records.
-- Step 3: staged on Sparkie as the independent sparkie-personal-website Compose project
-  at 127.0.0.1:3007, built from website commit dc135fd. The main site uses Umami;
-  standalone presentation files are unmodified. The build, Vite parity, seven HTTP
-  hosting checks, 21 existing tests and Firefox navigation checks passed. Public DNS
-  still points to Cloudflare Pages, and saattrupdan-com.pages.dev is available for
-  rollback. The validated personal-website.caddy fragment is staged outside Caddy’s
-  active sites directory.
+- Step 3: complete. Both personal website hostnames now point directly to Sparkie and
+  serve valid HTTPS through shared Caddy. The independent sparkie-personal-website
+  Compose project listens on 127.0.0.1:3007, built from website commit dc135fd. Umami is
+  installed on the main site, and standalone presentation files are unmodified. All
+  seven hosting checks passed on both public hostnames after the cutover.
+  saattrupdan-com.pages.dev is still available for rollback; analytics and the EuroEval
+  API remain healthy.
 - Steps 4–6: not started; require subsequent authorisation.
 
 ### Step 3 cutover
