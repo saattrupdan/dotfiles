@@ -1,6 +1,6 @@
 # Sparkie hosting migration
 
-Only steps 1 and 2 are authorised for implementation in this task.
+Steps 1 and 2 are complete. Step 3 is authorised; steps 4–6 remain out of scope.
 
 ## Exact agreed plan
 
@@ -49,6 +49,26 @@ Caddy, with databases private and backups stored offsite.
   using the DNS-only A record pointing to 2.110.88.139. Public administrator login and
   separate records for all three websites are verified; default credentials and
   unauthenticated dashboard API access are rejected. An isolated backup restore
-  recovered login and website records. The tracker script is available, but no tracking
-  scripts have been installed on the websites and no test visits were inserted.
-- Steps 3–6: not started; require subsequent authorisation.
+  recovered login and website records.
+- Step 3: staged on Sparkie as the independent sparkie-personal-website Compose project
+  at 127.0.0.1:3007, built from website commit dc135fd. The main site uses Umami;
+  standalone presentation files are unmodified. The build, Vite parity, seven HTTP
+  hosting checks, 21 existing tests and Firefox navigation checks passed. Public DNS
+  still points to Cloudflare Pages, and saattrupdan-com.pages.dev is available for
+  rollback. The validated personal-website.caddy fragment is staged outside Caddy’s
+  active sites directory.
+- Steps 4–6: not started; require subsequent authorisation.
+
+### Step 3 cutover
+
+Record the current apex and www DNS records (including proxy setting and TTL) before
+editing them. Keep both custom domains attached to the existing Pages project and keep
+its Git deployment enabled. Replace only apex and www with DNS-only A records pointing
+to Sparkie’s current public IPv4 (2.110.88.139); neither should have a separate AAAA
+record pointing elsewhere. Leave analytics and all other DNS records alone.
+
+Once both authoritative nameservers return Sparkie’s IPv4, activate
+personal-website.caddy under ingress/caddy/sites, validate and reload shared Caddy via
+its Unix socket. Verify both public TLS hostnames, the hosting test suite, the Umami
+tracker and the existing analytics and EuroEval endpoints. If the switch cannot be
+verified, restore the saved Pages DNS records and leave the Pages project intact.
