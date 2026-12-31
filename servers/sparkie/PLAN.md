@@ -62,19 +62,17 @@ Caddy, with databases private and backups stored offsite.
   Compose project; the API and Redis were not restarted. Public hosting tests, the
   evaluation queue API, Umami markup and atomic website publishing were verified. The
   euroeval-git.pages.dev deployment remains available for rollback.
-- Step 5: complete. Job-bot's website and API use shared Caddy and the jobbot-sparkie
-  Compose project. The final database matched Hetzner before the switch. Ingestion and
-  digest schedules are active only on Sparkie. Hetzner's original database is retained,
-  and its backup schedule pulls from Sparkie. A rollback after Sparkie has accepted
-  writes requires a fresh data migration.
-- Step 6: the 31 December Job-bot dump from Sparkie was published to Jottacloud through
-  Hetzner, downloaded, checked with SHA-256, and restored into isolated PostgreSQL. It
-  recovered 14 tables and 735,306 job ads, with the expected Qwen schema and no invalid
-  indexes. Umami also passed an isolated restore; its dump and the shared ingress
-  snapshot were verified on a separate machine. Sparkie's native Jottacloud service and
-  timers are staged. Authenticate the Sparkie client, verify a native upload and
-  restore, and switch the schedule before retiring Hetzner. Keep the Cloudflare DNS
-  zones and Pages rollbacks; production web traffic already reaches Sparkie directly.
+- Step 5: complete. Job-bot uses the jobbot-sparkie Compose project and shared Caddy.
+  Ingestion and digest schedules are active only on Sparkie. Hetzner’s frozen database
+  is retained. A rollback after Sparkie writes requires a fresh data migration.
+- Step 6: Job-bot uploaded its 31 December backup directly from Sparkie to Jottacloud,
+  then downloaded, checked, and restored the same archive into isolated PostgreSQL.
+  Sparkie owns the daily backup and weekly restore-test timers. Hetzner’s relay schedule
+  and live-database access are disabled. The Umami restore passed, and its dump and the
+  shared ingress snapshot were verified on a separate machine. Recurring offsite
+  shared-state backups and recovery of current EuroEval Redis data are not yet verified.
+  Cloudflare DNS and Pages rollbacks are unchanged. Hetzner remains a frozen reference
+  pending retirement.
 
 ### Step 3 cutover
 
