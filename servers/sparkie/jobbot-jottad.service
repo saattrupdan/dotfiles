@@ -1,0 +1,11 @@
+[Unit]
+Description=Job-bot Jottacloud backup daemon
+
+[Service]
+Type=notify
+UMask=0077
+ExecStart=%h/.local/libexec/jobbot-jotta/jottad datadir %h/.local/state/jobbot-jotta
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

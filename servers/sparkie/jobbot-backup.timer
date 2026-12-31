@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily Job-bot offsite backup
+
+[Timer]
+OnCalendar=*-*-* 02:30:00 UTC
+Unit=jobbot-backup@backup.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

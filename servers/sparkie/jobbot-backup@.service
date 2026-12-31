@@ -1,0 +1,10 @@
+[Unit]
+Description=Job-bot offsite backup task (%i)
+After=jobbot-jottad.service
+Requires=jobbot-jottad.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.config/sparkie/jobbot-backup.sh %i
+TimeoutStartSec=2h
