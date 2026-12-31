@@ -1,6 +1,6 @@
 # Sparkie hosting migration
 
-Steps 1–5 are complete. Step 6 remains out of scope.
+Steps 1–5 are complete. Step 6 is in progress.
 
 ## Exact agreed plan
 
@@ -67,7 +67,14 @@ Caddy, with databases private and backups stored offsite.
   digest schedules are active only on Sparkie. Hetzner's original database is retained,
   and its backup schedule pulls from Sparkie. A rollback after Sparkie has accepted
   writes requires a fresh data migration.
-- Step 6: not started; requires subsequent authorisation.
+- Step 6: the 31 December Job-bot dump from Sparkie was published to Jottacloud through
+  Hetzner, downloaded, checked with SHA-256, and restored into isolated PostgreSQL. It
+  recovered 14 tables and 735,306 job ads, with the expected Qwen schema and no invalid
+  indexes. Umami also passed an isolated restore; its dump and the shared ingress
+  snapshot were verified on a separate machine. Sparkie's native Jottacloud service and
+  timers are staged. Authenticate the Sparkie client, verify a native upload and
+  restore, and switch the schedule before retiring Hetzner. Keep the Cloudflare DNS
+  zones and Pages rollbacks; production web traffic already reaches Sparkie directly.
 
 ### Step 3 cutover
 
