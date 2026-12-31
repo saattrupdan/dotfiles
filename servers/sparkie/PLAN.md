@@ -1,6 +1,6 @@
 # Sparkie hosting migration
 
-Steps 1–4 are complete. Steps 5–6 remain out of scope.
+Steps 1–5 are complete. Step 6 remains out of scope.
 
 ## Exact agreed plan
 
@@ -62,7 +62,12 @@ Caddy, with databases private and backups stored offsite.
   Compose project; the API and Redis were not restarted. Public hosting tests, the
   evaluation queue API, Umami markup and atomic website publishing were verified. The
   euroeval-git.pages.dev deployment remains available for rollback.
-- Steps 5–6: not started; require subsequent authorisation.
+- Step 5: complete. Job-bot's website and API use shared Caddy and the jobbot-sparkie
+  Compose project. The final database matched Hetzner before the switch. Ingestion and
+  digest schedules are active only on Sparkie. Hetzner's original database is retained,
+  and its backup schedule pulls from Sparkie. A rollback after Sparkie has accepted
+  writes requires a fresh data migration.
+- Step 6: not started; requires subsequent authorisation.
 
 ### Step 3 cutover
 

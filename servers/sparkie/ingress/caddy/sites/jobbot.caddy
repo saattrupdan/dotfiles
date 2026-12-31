@@ -1,0 +1,37 @@
+http://job-bot.dk, http://www.job-bot.dk {
+	redir https://job-bot.dk{uri} 308
+}
+
+http://api.job-bot.dk {
+	redir https://api.job-bot.dk{uri} 308
+}
+
+(jobbot_tls) {
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			disable_http_challenge
+		}
+	}
+}
+
+job-bot.dk {
+	import jobbot_tls
+	reverse_proxy 127.0.0.1:18080 {
+		header_up -CF-Connecting-IP
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+api.job-bot.dk {
+	import jobbot_tls
+	reverse_proxy 127.0.0.1:18081 {
+		header_up -CF-Connecting-IP
+		header_up X-Real-IP {remote_host}
+	}
+}
+
+www.job-bot.dk {
+	import jobbot_tls
+	redir https://job-bot.dk{uri} 301
+}
