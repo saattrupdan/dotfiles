@@ -79,9 +79,9 @@ login and all three websites; its containers, networks and volume were removed
 afterward.
 
 An initial checksum-verified snapshot and private login were copied over SSH to
-~/.local/share/sparkie/ on the Mac. This is not recurring offsite protection: continuous
-offsite backups, monitoring and full-host recovery remain step 6. EuroEval's Redis state
-is outside this new analytics backup scope.
+~/.local/share/sparkie/ on the Mac. Daily encrypted offsite copies now also include
+EuroEval Redis, as described in [ADR 0015](0015-sparkie-shared-offsite-backup.md).
+Full-host recovery remains untested.
 
 ### Operations
 

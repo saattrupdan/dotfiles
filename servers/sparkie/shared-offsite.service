@@ -1,0 +1,10 @@
+[Unit]
+Description=Encrypted offsite backup of Sparkie shared services
+After=jobbot-jottad.service
+Requires=jobbot-jottad.service
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart=%h/.config/sparkie/shared-offsite.sh
+TimeoutStartSec=30min
