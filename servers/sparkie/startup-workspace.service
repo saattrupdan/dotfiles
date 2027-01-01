@@ -1,0 +1,12 @@
+[Unit]
+Description=Sparkie production tmux workspace
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=%h/.config/sparkie/startup-workspace.sh
+TimeoutStartSec=20min
+UMask=0077
+
+[Install]
+WantedBy=default.target
