@@ -67,7 +67,7 @@ Caddy, with databases private and backups stored offsite.
   is retained. A rollback after Sparkie writes requires a fresh data migration.
 - Step 6: Job-bot uploaded its 31 December backup directly from Sparkie to Jottacloud,
   then downloaded, checked, and restored the same archive into isolated PostgreSQL.
-  Sparkie owns the daily backup and weekly restore-test timers. Hetzner’s relay schedule
+  Sparkie owns the daily backup timer. Restore tests are manual only. Hetzner’s relay schedule
   and live-database access are disabled. The Umami restore passed, and its dump and the
   shared ingress snapshot were verified on a separate machine. Recurring offsite
   shared-state backups and recovery of current EuroEval Redis data are not yet verified.
