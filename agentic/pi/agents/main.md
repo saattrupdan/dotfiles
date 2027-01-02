@@ -76,6 +76,7 @@ extensions:
   - conversation-name
   - copy-paste
   - edit
+  - elevenlabs
   - fast
   - file-protection
   - final-answer-highlight

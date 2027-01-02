@@ -42,6 +42,7 @@ await jiti.import(path.join(root, "skill", "index.test.ts"), { default: false })
 await jiti.import(path.join(root, "usage-tracker", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "skills-update", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "mcp-collapse", "index.test.ts"), { default: false });
+await jiti.import(path.join(root, "elevenlabs", "index.test.ts"), { default: false });
 await jiti.import(path.join(root, "memory", "store.test.ts"), { default: false });
 await import(path.join(root, "memory", "migrate.test.mjs"));
 await import(path.join(root, "memory", "activate.test.mjs"));
