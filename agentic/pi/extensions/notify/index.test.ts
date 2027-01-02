@@ -224,6 +224,28 @@ test("verified Holi origin survives new, fork, reload, and a worktree process ha
 	}
 });
 
+test("blocked loop questions do not send a question alert", { skip: process.platform !== "darwin" }, async () => {
+	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
+	const notifications: string[] = [];
+	const pi = {
+		on: (name: string, handler: (event: unknown, ctx: ExtensionContext) => unknown) => handlers.set(name, handler),
+		events: new EventEmitter(),
+	} as unknown as ExtensionAPI;
+	const ctx = { hasUI: true, sessionManager: { getSessionId: () => "test" } } as ExtensionContext;
+	notifyExtension(pi, (title) => { notifications.push(title); });
+	await handlers.get("session_start")!({}, ctx);
+	const call = { toolName: "question", input: { question: "Proceed?" } };
+	try {
+		setLoopActive(true, ctx);
+		await handlers.get("tool_call")!(call, ctx);
+		assert.deepEqual(notifications, []);
+	} finally {
+		setLoopActive(false, ctx);
+	}
+	await handlers.get("tool_call")!(call, ctx);
+	assert.deepEqual(notifications, ["Pi has a question"]);
+});
+
 test("headless sessions never discover Holi or deliver notifications", { skip: process.platform !== "darwin" }, async () => {
 	const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
 	const pi = {

@@ -230,13 +230,15 @@ function askViaBridge(
 	});
 }
 
+const LOOP_QUESTION_BLOCKED = "Questions are disabled while a loop is running.";
+
 export async function dispatchAsk(
 	ctx: { hasUI: boolean; ui: ExtensionUIContext },
 	questions: QuestionItem[],
 	signal: AbortSignal | undefined,
 ): Promise<{ answers?: string[]; error?: string }> {
 	if (process.env[LOOP_NO_QUESTIONS_ENV] === "1") {
-		return { error: "Questions are disabled while a loop is running." };
+		return { error: LOOP_QUESTION_BLOCKED };
 	}
 	if (remotePromptsEnabled()) {
 		const answers: string[] = [];
@@ -315,6 +317,9 @@ export default function (pi: ExtensionAPI) {
 }
 
 function buildResult(item: QuestionItem, out: { answers?: string[]; error?: string }): AgentToolResult<unknown> {
+	if (out.error === LOOP_QUESTION_BLOCKED) {
+		return { content: [{ type: "text", text: `${out.error} Do not assume an answer. If the decision blocks progress, state the question in chat and ask the user to run /loop stop before continuing.` }], details: undefined };
+	}
 	if (out.error) {
 		return { content: [{ type: "text", text: out.error === "answer needed"
 			? "Answer needed: the question expired without an answer. The run has been stopped."

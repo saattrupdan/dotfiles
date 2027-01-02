@@ -50,7 +50,7 @@ import * as os from "node:os";
 import { isAbsolute } from "node:path";
 
 import type { AgentEndEvent, ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isLoopActive, onLoopCompletion } from "../_loop_state/state.ts";
+import { isLoopActive, LOOP_NO_QUESTIONS_ENV, onLoopCompletion } from "../_loop_state/state.ts";
 import { createNotificationDelivery, type NotificationDelivery, type NotificationOrigin, type NotificationSender, type NotificationTrace } from "./delivery.ts";
 import { isTransientCodexError, isTransientWebSocketClosure, RETRY_STATE_EVENT } from "../rate-limit-retry/index.ts";
 
@@ -379,7 +379,7 @@ export default function (
 	});
 
 	pi.on("tool_call", async (event) => {
-		if (event.toolName !== "question") return;
+		if (event.toolName !== "question" || process.env[LOOP_NO_QUESTIONS_ENV] === "1") return;
 		const input = event.input as { questions?: Array<{ question?: unknown }> } | undefined;
 		const first = input?.questions?.[0]?.question;
 		const preview = typeof first === "string" && first.length > 0 ? truncate(first) : "Pi needs your input.";

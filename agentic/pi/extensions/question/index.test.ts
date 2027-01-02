@@ -8,6 +8,7 @@ import { CONFIG, PttEditor, cleanup, getState } from "../_voice-input/ptt.ts";
 import { test } from "node:test";
 import { initTheme, ExtensionInputComponent, type ExtensionAPI, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import registerQuestion, { askLocally } from "./index.ts";
+import { LOOP_NO_QUESTIONS_ENV } from "../_loop_state/state.ts";
 import { configurePrompts, respondPrompt } from "../_remote_bridge/prompts.ts";
 
 initTheme("dark", false);
@@ -109,6 +110,21 @@ test("repeated single-choice questions still use the native selector", async () 
 	const item = { ...question, multiSelect: false };
 	assert.deepEqual(await askLocally(ui, [item, item], undefined), { answers: [item.options[0], item.options[0]] });
 	assert.equal(calls, 2);
+});
+
+test("loop-blocked questions explain how to ask again without guessing", async (t) => {
+	const previous = process.env[LOOP_NO_QUESTIONS_ENV];
+	process.env[LOOP_NO_QUESTIONS_ENV] = "1";
+	t.after(() => {
+		if (previous === undefined) delete process.env[LOOP_NO_QUESTIONS_ENV];
+		else process.env[LOOP_NO_QUESTIONS_ENV] = previous;
+	});
+	let tool: Parameters<ExtensionAPI["registerTool"]>[0] | undefined;
+	registerQuestion({ registerTool: (value) => { tool = value; } } as ExtensionAPI);
+	const result = await tool!.execute("question", { ...question, multiSelect: false }, undefined, undefined, { hasUI: false } as never);
+	const guidance = result.content.flatMap((part) => part.type === "text" ? [part.text] : []).join(" ");
+	assert.match(guidance, /\/loop stop/);
+	assert.doesNotMatch(guidance, /proceed with a reasonable default/i);
 });
 
 test("successful question results preserve only the full question and submitted answer for transcript rendering", async () => {
