@@ -112,6 +112,23 @@ test("repeated single-choice questions still use the native selector", async () 
 	assert.equal(calls, 2);
 });
 
+test("unattended turns tell the model questions are unavailable before it can ask", (t) => {
+	const previous = process.env[LOOP_NO_QUESTIONS_ENV];
+	t.after(() => {
+		if (previous === undefined) delete process.env[LOOP_NO_QUESTIONS_ENV];
+		else process.env[LOOP_NO_QUESTIONS_ENV] = previous;
+	});
+	const handlers = new Map<string, (event: unknown) => void>();
+	registerQuestion({ registerTool() {}, on: (name: string, handler: (event: unknown) => void) => handlers.set(name, handler) } as unknown as ExtensionAPI);
+	const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
+	process.env[LOOP_NO_QUESTIONS_ENV] = "1";
+	handlers.get("before_agent_start")?.(event);
+	assert.match(Object.values(event.systemPromptOptions.sections).join(" "), /questions are disabled/i);
+	delete process.env[LOOP_NO_QUESTIONS_ENV];
+	handlers.get("before_agent_start")?.(event);
+	assert.doesNotMatch(Object.values(event.systemPromptOptions.sections).join(" "), /questions are disabled/i);
+});
+
 test("loop-blocked questions explain how to ask again without guessing", async (t) => {
 	const previous = process.env[LOOP_NO_QUESTIONS_ENV];
 	process.env[LOOP_NO_QUESTIONS_ENV] = "1";
@@ -120,7 +137,7 @@ test("loop-blocked questions explain how to ask again without guessing", async (
 		else process.env[LOOP_NO_QUESTIONS_ENV] = previous;
 	});
 	let tool: Parameters<ExtensionAPI["registerTool"]>[0] | undefined;
-	registerQuestion({ registerTool: (value) => { tool = value; } } as ExtensionAPI);
+	registerQuestion({ registerTool: (value) => { tool = value; }, on() {} } as ExtensionAPI);
 	const result = await tool!.execute("question", { ...question, multiSelect: false }, undefined, undefined, { hasUI: false } as never);
 	const guidance = result.content.flatMap((part) => part.type === "text" ? [part.text] : []).join(" ");
 	assert.match(guidance, /\/loop stop/);
@@ -129,7 +146,7 @@ test("loop-blocked questions explain how to ask again without guessing", async (
 
 test("successful question results preserve only the full question and submitted answer for transcript rendering", async () => {
 	let tool: Parameters<ExtensionAPI["registerTool"]>[0] | undefined;
-	registerQuestion({ registerTool: (value) => { tool = value; } } as ExtensionAPI);
+	registerQuestion({ registerTool: (value) => { tool = value; }, on() {} } as ExtensionAPI);
 	configurePrompts({
 		publish: (prompt) => { if (prompt.state === "pending") respondPrompt(prompt.id, "My own restriction"); },
 		expire: () => { assert.fail("Question expired"); },

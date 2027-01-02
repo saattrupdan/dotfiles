@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { collapseCodemodeRenderers } from "../_tool-display/renderers.ts";
 import { installCompactCodemodeLayout } from "./layout.ts";
 import { captureQuestionAnswers } from "./questions.ts";
+import { LOOP_NO_QUESTIONS_ENV } from "../_loop_state/state.ts";
 
 function describeInput(description: string): string {
 	const input = description.replace("the input is the raw body of an async function (not JSON, no code fence)", "Pass a JSON object with required `description` (brief single-line action label; aim for 1–5 words) and `code` (JavaScript source, no code fence). Code runs as an async function body").replace(
@@ -16,6 +17,10 @@ function describeInput(description: string): string {
 export default function (pi: ExtensionAPI): Promise<void> {
 	createCodemodeExtension()({
 		...pi,
+		getAllTools() {
+			const tools = pi.getAllTools();
+			return process.env[LOOP_NO_QUESTIONS_ENV] === "1" ? tools.filter(tool => tool.name !== "question") : tools;
+		},
 		registerTool(tool) {
 			const parameters = Type.Object({
 				description: Type.String({
@@ -30,7 +35,10 @@ export default function (pi: ExtensionAPI): Promise<void> {
 			pi.registerTool({
 				...captured,
 				async execute(id, input, signal, onUpdate, ctx) {
-					const result = await captured.execute(id, input, signal, onUpdate, ctx);
+					const scriptContext = ctx && process.env[LOOP_NO_QUESTIONS_ENV] === "1"
+						? Object.create(ctx, { tools: { get: () => ctx.tools.filter(tool => tool.name !== "question") } }) as typeof ctx
+						: ctx;
+					const result = await captured.execute(id, input, signal, onUpdate, scriptContext);
 					const output = result.content.filter(part => part.type === "text").map(part => part.text).join("\n");
 					if (!result.isError || !/SyntaxError|literal NUL/.test(output)) return result;
 					return { ...result, content: [...result.content, { type: "text" as const, text: "Recovery: Prefer native read/edit/Python tools or split the script into short calls. Use String.raw for embedded code and escaped NULs, not literal NUL bytes. Inspect returned types before JSON.parse; concatenate raw_batch.text following nextOffset until eof before parsing. Do not replay completed mutations: inspect the native call outcomes above and retry only unfinished work. The original error and completed calls are preserved." }] };

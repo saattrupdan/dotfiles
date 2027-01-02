@@ -28,8 +28,10 @@ start the next run immediately after the previous run (and check) settles. The
 first run always starts immediately. There is one active loop per Pi session.
 
 The `question` tool is blocked in the orchestrator and its subagents for the
-loop's full lifetime, including delays and completion checks. Questions become
-available again when the loop stops. Iteration prompts are sent unchanged.
+loop's full lifetime, including delays and completion checks. Every turn sees an
+unattended-loop notice, and Codemode omits the tool until the loop stops. Agents
+report decisions that block progress instead of waiting for a reply. Iteration
+prompts are sent unchanged.
 On macOS, caffeinate treats the whole loop (including delays, compaction, and
 completion checks) as a live session, so a shut lid does not put the laptop to
 sleep between runs when caffeinate is configured and enabled. If the loop ends

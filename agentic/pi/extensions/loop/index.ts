@@ -379,7 +379,7 @@ export default function (pi: ExtensionAPI, deps: Dependencies = {}) {
 			}
 			if (command === "status") {
 				say(active
-					? `Loop: ${active.phase}, run ${active.runs}${active.maxRuns ? `/${active.maxRuns}` : ""}, ${active.intervalMs ? `${active.intervalMs / 1_000}s delay` : "no delay"}${active.condition ? ", checking --until" : ""}.`
+					? `Loop: ${active.phase}, run ${active.runs}${active.maxRuns ? `/${active.maxRuns}` : ""}, ${active.intervalMs ? `${active.intervalMs / 1_000}s delay` : "no delay"}${active.condition ? ", checking --until" : ""}. Questions disabled until the loop stops.`
 					: "No loop is active.");
 				return;
 			}

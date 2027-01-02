@@ -13,6 +13,7 @@ import { stripVTControlCharacters } from "node:util";
 
 import codemodeCollapse from "./index.ts";
 import registerRead from "../read/index.ts";
+import { LOOP_NO_QUESTIONS_ENV } from "../_loop_state/state.ts";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -88,6 +89,32 @@ test("codemode requires a brief single-line description alongside code", () => {
 		assert.equal(Value.Check(tool.parameters, { description, code: "text(42);" }), false);
 	}
 	assert.equal(Value.Check(tool.parameters, { description: "Inspecting rendering" }), false);
+});
+
+test("Codemode hides loop-blocked questions from its catalogue and sandbox", async (t) => {
+	const previous = process.env[LOOP_NO_QUESTIONS_ENV];
+	t.after(() => {
+		if (previous === undefined) delete process.env[LOOP_NO_QUESTIONS_ENV];
+		else process.env[LOOP_NO_QUESTIONS_ENV] = previous;
+	});
+	const ctx = questionContext("loop-question", "Keep");
+	const { tool, handlers } = registration(ctx.tools);
+	const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
+	const inspect = async () => {
+		handlers.get("before_agent_start")!(event);
+		const result = await tool!.execute("loop-question", {
+			description: "Check question availability",
+			code: 'return Object.keys(tools).includes("question") ? await tools.question({ question: "Proceed?" }) : "Unavailable";',
+		}, undefined, undefined, ctx as never);
+		assert.notEqual(result.isError, true, JSON.stringify(result.content));
+		return result.content.flatMap((part) => part.type === "text" ? [part.text] : []).join(" ");
+	};
+	process.env[LOOP_NO_QUESTIONS_ENV] = "1";
+	assert.match(await inspect(), /Unavailable/);
+	assert.doesNotMatch(event.systemPromptOptions.sections.codemode ?? "", /\bquestion\b/);
+	delete process.env[LOOP_NO_QUESTIONS_ENV];
+	assert.match(await inspect(), /Keep/);
+	assert.match(event.systemPromptOptions.sections.codemode, /\bquestion\b/);
 });
 
 test("codemode keeps native discovery guidance and executes scripts with options", async () => {

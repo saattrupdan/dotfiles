@@ -287,6 +287,12 @@ export async function dispatchAsk(
 }
 
 export default function (pi: ExtensionAPI) {
+	pi.on("before_agent_start", (event) => {
+		const { sections } = event.systemPromptOptions;
+		if (process.env[LOOP_NO_QUESTIONS_ENV] === "1") {
+			sections.loop = "## Unattended loop\n\n" + LOOP_QUESTION_BLOCKED + " Do not ask for a reply or wait for one. Continue independent work. If a decision or approval is required, report the blocker in your summary and leave that work pending.";
+		} else delete sections.loop;
+	});
 	pi.registerTool({
 		name: "question",
 		exposure: "codemode",
@@ -302,6 +308,7 @@ export default function (pi: ExtensionAPI) {
 			"`options` (list of choices with 'Other…' auto-appended). Pass `multiSelect: true` for " +
 			"checkbox-list multi-select (↑↓ navigate, Space toggle, Enter submit).",
 		parameters: Params,
+		prepareLoadout: () => process.env[LOOP_NO_QUESTIONS_ENV] === "1" ? { hiddenDeclarations: ["question"] } : undefined,
 		// Ask batches in order: the next question is posed once the current one is
 		// answered, which is what makes back-to-back calls safe.
 		executionMode: "sequential",
@@ -318,7 +325,7 @@ export default function (pi: ExtensionAPI) {
 
 function buildResult(item: QuestionItem, out: { answers?: string[]; error?: string }): AgentToolResult<unknown> {
 	if (out.error === LOOP_QUESTION_BLOCKED) {
-		return { content: [{ type: "text", text: `${out.error} Do not assume an answer. If the decision blocks progress, state the question in chat and ask the user to run /loop stop before continuing.` }], details: undefined };
+		return { content: [{ type: "text", text: `${out.error} Do not assume an answer or wait for a reply. Continue independent work and report any decision that blocks the rest. Interactive questions are available after /loop stop.` }], details: undefined };
 	}
 	if (out.error) {
 		return { content: [{ type: "text", text: out.error === "answer needed"
